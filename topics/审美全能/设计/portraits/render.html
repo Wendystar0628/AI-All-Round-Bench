@@ -14,7 +14,9 @@
     const img = new Image();
     img.src = src;
     await img.decode();
-    const cv = VX.ae.relight(img, VX.ae.LIGHT[light], { height: img.naturalHeight, file });
+    // 网站上的选手立绘比片子里的逆光亮一档（片子里的 sun 不动）：曝光提高、头到脚少暗一些、灯色叠少一点
+    const L = light === 'sun' ? Object.assign({}, VX.ae.LIGHT.sun, { exposure: 0.86, fall: 0.3, tint: 0.26, sat: 0.8 }) : VX.ae.LIGHT[light];
+    const cv = VX.ae.relight(img, L, { height: img.naturalHeight, file });
     return { w: cv.width, h: cv.height, data: cv.toDataURL('image/webp', 0.9) };
   };
 </script>

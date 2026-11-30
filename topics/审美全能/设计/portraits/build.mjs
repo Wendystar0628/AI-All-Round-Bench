@@ -10,14 +10,15 @@ import { launch } from '../../../../videos/engine/browser.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.resolve(HERE, '../../../..');
 const read = f => JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/^\uFEFF/, ''));
 const PORTRAITS = path.join(ROOT, 'videos/model_character/transparent');
-const models = read('models.json'), entries = Object.keys(read('topics/审美全能/参测.json'));
+const models = read('models.json'), registry = read('topics/审美全能/参测.json'), entries = Object.keys(registry);
 const judges = read('videos/topics/aesthetics/judges/judges.json').judges;
 
 const jobs = [
   ...entries.map(key => {
     const m = models.find(x => x.key === key);
-    if (!m || !m.portrait) throw Error('型号登记里没有立绘：' + key);
-    return { kind: 'players', id: m.id, key, portrait: m.portrait, light: 'sun' };
+    const portrait = registry[key]?.portrait || m?.portrait;   // 本专题参测登记的立绘优先（和片子里用的同一张）
+    if (!m || !portrait) throw Error('型号登记里没有立绘：' + key);
+    return { kind: 'players', id: m.id, key, portrait, light: 'sun' };
   }),
   ...judges.map(j => ({ kind: 'judges', id: j.id, key: j.model, portrait: j.portrait, light: j.id })),
 ];
