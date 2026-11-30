@@ -3,9 +3,9 @@
 //   页首    标题（展示字 900，主角字放大，一颗星芒），身后一行斜体幽灵字；一句写给观测者的说明；
 //           一行演职员表式的小字：总票数 · 投票的观测者数 · 截至几点几分；一张「去投票」的入口票，进投票页（vote/）。
 //   总得票  一行一位设计师，按总票数从高到低；一根按卷分段的横条，每一段是那一卷的布色（parts.mjs voteTotals）。
+//   星表    一张纸面的总表：十卷为列、设计师为行，每格票数和一颗星点，每卷票最多的那格标同一颗亮金四芒星（parts.mjs voteMatrix）；窄屏换成一人一张纸卡。
 //   增长    票数的增长曲线（docs/votes.md 4.4）：投票流水累加（投一票上一格、撤一票落一格），每位设计师一条阶梯线，下面一条观测者人数的累计线；
 //           上方一行筛选（卷、设计师）和「曲线 / 表格」，画和筛选都在 src/client/growth.js（数据取票箱的 /history）。
-//   星表    一张纸面的总表：十卷为列、设计师为行，每格票数和一颗星点（parts.mjs voteMatrix）；窄屏换成一人一张纸卡。
 //   人气    按点亮数排的作品小榜（前十件），写明点亮不计入名次（parts.mjs lightBoard）。
 // 页面在构建时按发布时的快照（votes.json）画好，没有脚本时就是快照，写「截至发布时」；
 // 脚本（src/client/votes.js）取到票箱的计票后换成实时的数，票箱连不上时留着快照并注明。
@@ -104,11 +104,11 @@ export function render(ctx) {
         ${sectionHead(ctx, { id: 'vt-totals-title', title: t('votes.totals.title'), en: t('votes.totals.en'), line: t('votes.totals.line') })}
         ${voteTotals(ctx)}
       </section>
-      ${growth(ctx)}
       <section class="vt-sec" aria-labelledby="vt-matrix-title">
         ${sectionHead(ctx, { id: 'vt-matrix-title', title: t('votes.matrix.title'), en: t('votes.matrix.en'), line: t('votes.matrix.line') })}
         ${voteMatrix(ctx)}
       </section>
+      ${growth(ctx)}
       <section class="vt-sec vt-pop" aria-labelledby="vt-pop-title">
         ${sectionHead(ctx, { id: 'vt-pop-title', title: t('votes.light.boardTitle'), en: t('votes.light.boardEn'), line: t('votes.light.boardLine') })}
         ${lightBoard(ctx)}

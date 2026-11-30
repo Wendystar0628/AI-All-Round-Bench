@@ -145,6 +145,7 @@ function works(ctx, entry, cat) {
       <div class="tk-works-main">
         ${headHTML}
         <nav class="tk-tabs" aria-label="${esc(t('task.works.tabs'))}">${list.map((w) => `<div class="tk-tabcell">${tab(ctx, w)}${lightButton(ctx, w, { cls: 'tk-tablight' })}</div>`).join('')}</nav>
+        ${entry.votable.length ? `<p class="ae-likehint" data-vote-ui hidden>${esc(t('votes.light.hint'))}</p>` : ''}
       </div>
       <div class="tk-works-side">${rankTable(ctx, entry)}${ballot(ctx, entry)}</div>
     </div>

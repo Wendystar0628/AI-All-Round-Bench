@@ -56,6 +56,7 @@ export function render(ctx) {
       <h1 class="vt-title" id="vo-title" aria-label="${esc(t('votes.vote.title'))}">${voteTitle(ctx, 'votes.vote')}</h1>
       <i class="vt-hair ae-hair3" aria-hidden="true"></i>
       ${ctx.data.notice ? '' : `<p class="vt-lead">${esc(t('votes.vote.lead'))}</p>
+      <p class="ae-likehint" data-vote-ui hidden>${esc(t('votes.light.hint'))}</p>
       <p class="vo-links"><a class="ae-more" href="${esc(ctx.href('votes/'))}">${esc(t('votes.vote.results'))}</a></p>
       <p class="vo-nojs">${esc(t('votes.vote.nojs'))}</p>
       <p class="vo-closed" data-vote-box hidden>${esc(t('votes.vote.closed'))}</p>

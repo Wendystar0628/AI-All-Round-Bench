@@ -733,7 +733,10 @@ html[lang="en"] .ae-matrix .corner .cn { font: 500 10px/1 var(--f-didone); lette
 .ae-matrix td .n { font: 400 17px/1 var(--f-didone); font-variant-numeric: tabular-nums; vertical-align: middle; }
 .ae-matrix td .dot { display: inline-block; width: calc(3px + 9px * var(--s, 0)); height: calc(3px + 9px * var(--s, 0)); margin-left: 7px; border-radius: 50%; background: #8C6A30; vertical-align: middle; transition: width 0.5s var(--ae-ease-land), height 0.5s var(--ae-ease-land); }
 .ae-matrix td.is-zero .dot { visibility: hidden; }
-.ae-matrix td.is-lead .dot { background: var(--lit); box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--lit) 55%, #000); }
+.ae-matrix td:not(.is-lead) .dot { display: none; }   /* 星表只标每卷票最多的那一格 */
+/* 每一卷票最多的那一格：不管哪一卷，都标同一颗亮金色的四芒星 */
+.ae-matrix td.is-lead .dot { width: 16px; height: 16px; margin-left: 6px; border-radius: 0; background: #E3A11C;
+  clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%); }
 .ae-matrix td.is-off .n { color: rgba(43, 39, 35, 0.38); }
 .ae-matrix .tot { padding-left: 16px; border-left: 1px solid rgba(43, 39, 35, 0.22); text-align: right; font: 500 18px/1 var(--f-didone); font-variant-numeric: tabular-nums; }
 .ae-matrix thead .tot { font: 600 11.5px/1 var(--f-song); letter-spacing: 0.16em; }
@@ -781,17 +784,17 @@ html[lang="en"] .ae-mcard-bars .k { font: 500 11px/1.2 var(--f-didone); letter-s
 .ae-mcard-bars .bar { position: relative; height: 7px; }
 .ae-mcard-bars .bar::before { content: ""; position: absolute; left: 0; right: 0; top: 3px; height: 1px; background: rgba(140, 106, 48, 0.4); }
 .ae-mcard-bars .bar i { position: absolute; left: 0; top: 2px; width: calc(var(--w, 0) * 100%); height: 3px; background: #8C6A30; transition: width 0.6s var(--ae-ease-land); }
-.ae-mcard-bars li.is-lead .bar i::after {                    /* 这一卷票最多的那一格：横条末端一颗这一卷点亮色的小星点（极小），横条本身仍是黄铜 */
+.ae-mcard-bars li.is-lead .bar i::after {                    /* 这一卷票最多的那一格：横条末端一颗亮金色的四芒星（各卷同色），横条本身仍是黄铜 */
   content: "";
   position: absolute;
   right: -4px;
   top: 50%;
-  width: 7px;
-  height: 7px;
-  margin-top: -3.5px;
-  border-radius: 50%;
-  background: var(--lit);
-  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--lit) 55%, #000);
+  width: 11px;
+  height: 11px;
+  margin-top: -5.5px;
+  right: -6px;
+  background: #E3A11C;
+  clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%);
 }
 .ae-mcard-bars .n { font: 400 14px/1 var(--f-didone); text-align: right; font-variant-numeric: tabular-nums; }
 .ae-mcard-bars li.is-none,
@@ -853,7 +856,7 @@ html[lang="en"] .ae-mcard-bars .k { font: 500 11px/1.2 var(--f-didone); letter-s
   cursor: pointer;
   transition: color var(--ae-t-hover), opacity var(--ae-t-hover);
 }
-.ae-light-star { display: block; width: 13px; height: auto; overflow: visible; }
+.ae-light-star { display: block; width: 14px; height: auto; overflow: visible; }
 .ae-light-star path { fill: transparent; stroke: currentColor; stroke-width: 1; vector-effect: non-scaling-stroke; transition: fill 0.3s var(--ae-ease-land), stroke 0.3s; }
 .ae-light:hover { color: var(--ae-star); }
 .ae-light[aria-pressed="true"] { color: var(--ae-text); }
@@ -863,6 +866,10 @@ html[lang="en"] .ae-mcard-bars .k { font: 500 11px/1.2 var(--f-didone); letter-s
 .ae-light:disabled { cursor: default; opacity: 0.42; }
 .ae-light:disabled:hover { color: var(--ae-text-2); }
 .ae-light.is-large { min-height: 36px; font-size: 16px; gap: 8px; }
+.ae-light .lbl, .ae-lightcount .lbl { font: 500 12px/1 var(--f-song); letter-spacing: 0.08em; }
+.ae-light.is-large .lbl { font-size: 13px; }
+.ae-likehint { margin: 10px 0 0; font: 400 13px/1.6 var(--f-song); color: var(--ae-text-2); letter-spacing: 0.04em; }
+.ae-likehint[hidden] { display: none; }
 .ae-light.is-large .ae-light-star { width: 16px; }
 /* 一句点亮数（设计师页）：星只描边，不是按钮 */
 .ae-lightcount { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font: 400 14px/1 var(--f-didone); color: var(--ae-text-2); font-variant-numeric: tabular-nums; }

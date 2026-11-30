@@ -679,7 +679,7 @@ export function voteTotals(ctx) {
 /**
  * 星表（票选页总得票下面）：一张纸面的总表。列头十卷（卷号、简称、迷你锁定的墨色形态，点了进那一卷的本卷票选），
  * 行头设计师（顺序同总得票，点了进型号页），最右一列总票，最下一行每卷合计。每格写票数，旁边一个星点：
- * 大小按这一格在本卷的得票占比，每一卷票最多的那一颗换成这一卷的点亮色，其余黄铜。没做的那一卷盖一枚很小的网点云遮印，
+ * 每一卷票最多的那一格标一颗亮金色四芒星（各卷同色），其余格只写票数。没做的那一卷盖一枚很小的网点云遮印，
  * 正在作答的写一道短横，做了没票的写 0。窄屏（<760）换成一位设计师一张纸卡，卡上一卷一根小横条。
  */
 export function voteMatrix(ctx) {
@@ -735,27 +735,28 @@ export function voteMatrix(ctx) {
 
 /* ---------- 点亮（docs/votes.md 第十五节）----------
    和投票分开：每件作品每位观测者能点亮一次，再按一下取消；同一卷点亮几件都行，不占投票名额，不计入名次。公开的只有每件作品的点亮数。
-   样子是一颗小四芒星：没点亮时是发丝描边，点亮了变成亮的；旁边写点亮的人数。只给能投的作品（名单里的）。 */
+   界面上叫「点赞」：一颗心加「点赞」二字和人数（不用星，免得和投票、星表混淆）；没赞时是发丝描边，赞了变成实心。只给能投的作品（名单里的）。 */
 
-/** 点亮用的四芒星（设计系统的 star4，和星座、芒星同一种） */
-const LIGHT_STAR = () => `<svg class="ae-light-star" viewBox="0 0 16 18.56" aria-hidden="true" focusable="false"><path d="${AEOrn.star4(8, 9.28, 16, 18.56)}"/></svg>`;
+/** 点赞用的心形图标 */
+// 点赞用一颗心，和投票、星表用的星分开，免得把赞数看成票数
+const LIGHT_STAR = () => `<svg class="ae-light-star" viewBox="0 0 16 14.3" aria-hidden="true" focusable="false"><path d="M8 13.6C3.1 9.8.7 7.3.7 4.5.7 2.3 2.4.7 4.5.7c1.5 0 2.8.8 3.5 2 .7-1.2 2-2 3.5-2 2.1 0 3.8 1.6 3.8 3.8 0 2.8-2.4 5.3-7.3 9.1Z"/></svg>`;
 
 /**
- * 点亮按钮：一颗四芒星和人数，<button aria-pressed>；读屏读「点亮这件作品，已有 N 人点亮」。
+ * 点赞按钮：一颗心、「点赞」二字和人数，<button aria-pressed>；读屏读「给这件作品点赞，已有 N 人点赞」。
  * 带 data-vote-ui 和 hidden：脚本接上票箱才露出来；票箱连不上时星压暗、按不下去。进页面时不替观测者点亮任何一件。
  *   lightButton(ctx, work)   lightButton(ctx, work, { cls: 'is-small' })
  */
 export function lightButton(ctx, w, { cls = '' } = {}) {
   if (votesOff(ctx) || !w.votable) return '';
   const n = ctx.data.votes.lights(w.task.key, w.model.id);
-  return `<button type="button" class="ae-light${cls ? ` ${cls}` : ''}" data-light="${esc(w.task.key)}/${esc(w.model.id)}" data-vote-ui hidden aria-pressed="false" aria-label="${esc(vt(ctx, 'light.sr', { n }))}">${LIGHT_STAR()}<span class="n" data-light-n aria-hidden="true">${n}</span></button>`;
+  return `<button type="button" class="ae-light${cls ? ` ${cls}` : ''}" data-light="${esc(w.task.key)}/${esc(w.model.id)}" data-vote-ui hidden aria-pressed="false" aria-label="${esc(vt(ctx, 'light.sr', { n }))}">${LIGHT_STAR()}<span class="lbl" aria-hidden="true">${esc(vt(ctx, 'light.label'))}</span><span class="n" data-light-n aria-hidden="true">${n}</span></button>`;
 }
 
 /** 一句点亮数（设计师页每一卷那一段）：一颗星和人数，不是按钮；发布时没有快照的先不露，等脚本取到 */
 export function lightCount(ctx, w) {
   if (votesOff(ctx) || !w.votable) return '';
   const v = ctx.data.votes, n = v.lights(w.task.key, w.model.id);
-  return `<span class="ae-lightcount" data-light-count="${esc(w.task.key)}/${esc(w.model.id)}"${v.snapshot ? '' : ' hidden'}>${LIGHT_STAR()}<span data-light-n aria-hidden="true">${n}</span><span class="sr-only" data-light-sr>${esc(vt(ctx, 'light.count', { n }))}</span></span>`;
+  return `<span class="ae-lightcount" data-light-count="${esc(w.task.key)}/${esc(w.model.id)}"${v.snapshot ? '' : ' hidden'}>${LIGHT_STAR()}<span class="lbl" aria-hidden="true">${esc(vt(ctx, 'light.label'))}</span><span data-light-n aria-hidden="true">${n}</span><span class="sr-only" data-light-sr>${esc(vt(ctx, 'light.count', { n }))}</span></span>`;
 }
 
 /**
