@@ -453,22 +453,51 @@ img.is-raw {
    都是票这一家、纸这一家的物件：同一张纸纹、接触阴影、黄铜（暗的身子 + 受光一侧一根细亮边）、Didone 数字。
    只有本卷票选的第一名那一段、星表里每一卷票最多的那一颗用这一卷的点亮色（极小），其余是黄铜和墨。
    要靠脚本的部件构建时带 hidden，src/client/votes.js 接上票箱以后才露出来；动效（打孔、补丁、换位、展开）也在那里。 */
-:where(.ae-ballot, .ae-bt-hole, .ae-punch, .ae-rank, .ae-rank-fold, .ae-rank-sheet, .ae-rank-note, .ae-tabhole, .ae-vcount, .ae-totals, .ae-tot-seg, .ae-mcards)[hidden] { display: none !important; }
+:where(.ae-ballot, .ae-bt-hole, .ae-bt-pick, .ae-rank, .ae-rank-fold, .ae-rank-sheet, .ae-rank-note, .ae-tabhole, .ae-vcount, .ae-totals, .ae-tot-seg, .ae-mcards)[hidden] { display: none !important; }
 
-/* ---------- 观测票：票面两个孔位，打穿的孔里是后面的夜墙，孔边一圈黄铜环，孔下盖印设计师的简称 ---------- */
-.ae-ballot { width: 316px; min-height: 108px; transform: rotate(0.7deg); }
-.ae-ballot .face { padding: 9px 14px 8px 16px; }
-.ae-ballot .stub { width: 70px; }
-.ae-ballot .stub b { font-size: 19px; }
-html[lang="en"] .ae-ballot .stub b { font-size: 13px; }
-.ae-bt-body { display: flex; align-items: center; gap: 12px; padding: 7px 0 1px; }
-.ae-ballot .ae-card-no b { font-size: 31px; }
-.ae-bt-slots { display: flex; gap: 12px; margin-left: auto; }
-.ae-bt-slot { position: relative; display: grid; justify-items: center; width: 48px; height: 46px; }
+/* ---------- 观测票：票面写明选中的那一件（小图版、设计师名、作品名）和一句现在能做什么，票根是投票的按钮；
+   最下面三个孔位，投出一票打穿一个，孔里是后面的夜墙，孔边一圈黄铜环，孔旁盖印那位设计师的名字 ---------- */
+.ae-ballot { width: 520px; max-width: 100%; transform: rotate(0.5deg); }
+.ae-ballot .face { padding: 10px 18px 9px; }
+.ae-ballot .ae-card-top { padding-bottom: 7px; }
+/* 选中的那一件：贴着一张小图版，右边是二等的设计师名和作品名 */
+.ae-bt-picks { display: grid; padding: 12px 0 11px; }
+.ae-bt-pick { display: grid; grid-template-columns: 116px minmax(0, 1fr); align-items: center; column-gap: 16px; }
+.ae-bt-plate { padding: 4px; transform: rotate(-1.4deg); box-shadow: inset 0 0 0 1px rgba(255, 250, 238, 0.4), inset 0 0 5px rgba(110, 84, 52, 0.24), 0 1px 1px rgba(60, 42, 22, 0.35), 0 2px 5px -1px rgba(60, 42, 22, 0.3); }
+.ae-bt-plate img { object-fit: cover; object-position: 50% 12%; }
+.ae-bt-plate .ae-blank-in .ae-const { width: 30%; }
+.ae-bt-pick-text { display: grid; gap: 5px; min-width: 0; }
+.ae-bt-pick-text .k { font: 600 10.5px/1 var(--f-song); letter-spacing: 0.24em; color: color-mix(in srgb, var(--card-ink, #2B2723) 60%, transparent); }
+html[lang="en"] .ae-bt-pick-text .k { font: 500 9px/1 var(--f-didone); letter-spacing: 0.26em; text-transform: uppercase; }
+.ae-bt-pick-text .who { min-width: 0; font-size: 25px; line-height: 1.1; color: var(--card-ink, var(--ae-ink)); }
+.ae-bt-pick-text .who .ae-mname { white-space: normal; }   /* 名字太长时推理强度折到下一行，不截断 */
+.ae-bt-pick-text .who .eff { color: #7A5A2C; }
+.ae-bt-pick-text .who.is-empty { font: 600 20px/1.2 var(--f-song); letter-spacing: 0.08em; color: color-mix(in srgb, var(--card-ink, #2B2723) 55%, transparent); }
+html[lang="en"] .ae-bt-pick-text .who.is-empty { font: italic 400 22px/1.15 var(--f-didone); letter-spacing: 0; }
+.ae-bt-pick.is-empty .ae-bt-plate { opacity: 0.7; }
+/* 投票页：选中的那一件下面「去看作品」——前面一枚打穿的小孔，后面一根黄铜细线，悬停时线伸长 */
+.ae-bt-view { display: inline-flex; align-items: center; gap: 8px; justify-self: start; min-height: 28px; margin-top: 2px; font: 600 12.5px/1 var(--f-song); letter-spacing: 0.16em; color: #6E5226; text-decoration: none; }
+html[lang="en"] .ae-bt-view { font: 500 12px/1 var(--f-didone); letter-spacing: 0.14em; text-transform: uppercase; }
+.ae-bt-view::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #07090D; box-shadow: 0 0 0 1.2px #A3824A, -0.4px -0.4px 0 1.2px rgba(244, 223, 170, 0.5); }
+.ae-bt-view::after { content: ""; width: 16px; height: 1px; background: currentColor; transition: width var(--ae-t-hover) var(--ae-ease-land); }
+.ae-bt-view:hover { color: #3D2A10; }
+.ae-bt-view:hover::after { width: 28px; }
+.ae-bt-view:focus-visible { outline-offset: 3px; }
+.ae-bt-pick-text .wk { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 14px/1.4 var(--f-song); letter-spacing: 0.04em; color: var(--ae-ink-2); }
+html[lang="en"] .ae-bt-pick-text .wk { white-space: normal; font: italic 400 15px/1.3 var(--f-didone); letter-spacing: 0; }   /* 英文题名长：折行，不截断 */
+/* 一句现在能做什么（投票被拒时换成原因，用锈色） */
+.ae-bt-say { display: block; padding: 8px 0 8px; border-top: 1px solid color-mix(in srgb, var(--card-ink, #2B2723) 20%, transparent); font: 500 13.5px/1.5 var(--f-song); letter-spacing: 0.04em; color: var(--card-ink, var(--ae-ink)); text-wrap: pretty; }
+html[lang="en"] .ae-bt-say { font: 400 14.5px/1.4 var(--f-didone); letter-spacing: 0; }
+.ae-bt-say.is-error { color: var(--ae-ink-rust); }
+/* 三个孔位和「还剩几票」 */
+.ae-bt-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; padding-top: 7px; border-top: 1px dotted color-mix(in srgb, var(--card-ink, #2B2723) 30%, transparent); }
+.ae-bt-slots { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.ae-bt-slot { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.ae-bt-pit { position: relative; flex: none; width: 28px; height: 28px; }
 .ae-bt-mark { display: block; width: 28px; height: 28px; overflow: visible; }
 .ae-bt-mark circle { fill: none; stroke: color-mix(in srgb, var(--card-ink, #2B2723) 46%, transparent); stroke-width: 0.9; stroke-dasharray: 1.5 2.1; }
 .ae-bt-slot.is-on .ae-bt-mark { visibility: hidden; }
-.ae-bt-hole { position: absolute; left: 50%; top: 0; width: 28px; height: 28px; margin-left: -14px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.ae-bt-hole { position: absolute; inset: 0; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
 .ae-bt-hole svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .ae-bt-hole .pit { fill: var(--wall); }
 .ae-bt-hole .wall { fill: none; stroke: rgba(226, 200, 140, 0.3); stroke-width: 0.9; }
@@ -479,20 +508,23 @@ html[lang="en"] .ae-ballot .stub b { font-size: 13px; }
 .ae-bt-hole:focus-visible .ring { stroke: #BE9A5C; }
 .ae-bt-hole:focus-visible { outline-offset: 3px; }
 .ae-bt-hole:disabled { cursor: default; }
-/* 孔下的盖印：设计师的简称；悬停或聚焦那个孔时换成「撤回」 */
-.ae-bt-who { position: absolute; left: 50%; top: 32px; display: grid; transform: translateX(-50%) rotate(-3deg); font: 600 8px/1 var(--f-didone); letter-spacing: 0.12em; text-transform: uppercase; color: var(--stamp, #4A443D); white-space: nowrap; pointer-events: none; }
-.ae-bt-who > * { grid-area: 1 / 1; text-align: center; transition: opacity 0.15s linear; }
+/* 孔旁的盖印：那位设计师的名字；悬停或聚焦那个孔时换成「撤回」 */
+.ae-bt-who { position: relative; display: grid; transform: rotate(-2deg); font: 500 13px/1 var(--f-didone); letter-spacing: 0.02em; color: var(--stamp, #4A443D); white-space: nowrap; pointer-events: none; }
+.ae-bt-who > * { grid-area: 1 / 1; transition: opacity 0.15s linear; }
 .ae-bt-who .un { opacity: 0; }
-html[lang="zh-CN"] .ae-bt-who .un { font: 600 9px/1 var(--f-song); letter-spacing: 0.2em; padding-left: 0.2em; }
-.ae-bt-slot:not(.is-on) .ae-bt-who { visibility: hidden; }
+html[lang="zh-CN"] .ae-bt-who .un { font: 600 12px/1 var(--f-song); letter-spacing: 0.2em; }
+html[lang="en"] .ae-bt-who .un { font-size: 10px; letter-spacing: 0.2em; }
+.ae-bt-slot:not(.is-on) .ae-bt-who { display: none; }
 .ae-bt-slot:has(.ae-bt-hole:not(:disabled):hover, .ae-bt-hole:focus-visible) .nm { opacity: 0; }
 .ae-bt-slot:has(.ae-bt-hole:not(:disabled):hover, .ae-bt-hole:focus-visible) .un { opacity: 1; }
+.ae-bt-left { font: 600 11.5px/1 var(--f-song); letter-spacing: 0.16em; color: color-mix(in srgb, var(--card-ink, #2B2723) 60%, transparent); white-space: nowrap; }
+html[lang="en"] .ae-bt-left { font: italic 400 13px/1 var(--f-didone); letter-spacing: 0.02em; }
 /* 打下来的小圆纸片、撤回时贴上的纸补丁：平时看不见，动效由 votes.js 放 */
 .ae-bt-chad,
 .ae-bt-patch {
   position: absolute;
   left: 50%;
-  top: 14px;
+  top: 50%;
   opacity: 0;
   pointer-events: none;
   background-color: var(--ae-paper);
@@ -502,74 +534,43 @@ html[lang="zh-CN"] .ae-bt-who .un { font: 600 9px/1 var(--f-song); letter-spacin
 }
 .ae-bt-chad { z-index: 3; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; box-shadow: inset 0 0 2px rgba(110, 84, 52, 0.3), 0 1px 1.5px rgba(0, 0, 0, 0.4); }
 .ae-bt-patch { z-index: 2; width: 28px; height: 24px; margin: -12px 0 0 -14px; rotate: -7deg; background-color: #F8F1E2; box-shadow: inset 0 0 0 0.6px rgba(110, 84, 52, 0.42), inset 0 -3px 4px -2px rgba(110, 84, 52, 0.18), 0 1px 0 rgba(60, 42, 22, 0.32), 0 2px 3px rgba(40, 28, 16, 0.3); }
-/* 票箱连不上：票面压暗，那一行印字换成「票箱暂时关着」 */
-.ae-bt-closed { display: none; }
+/* 票根：一个真的按钮。能按时悬停亮一档、按下错开一点；按不了（还没选作品、三票已用、这一件不能投、票箱关着）时压暗，票面那一句写明为什么 */
+.ae-ballot .stub { width: 96px; margin: 0; border: 0; font: inherit; cursor: pointer; }
+.ae-ballot .stub b { font-size: 24px; }
+html[lang="en"] .ae-ballot .stub b { font-size: 14px; }
+.ae-ballot .stub:hover { filter: brightness(1.16); }
+.ae-ballot .stub:active { transform: translateX(calc(2px * var(--motion))); }
+.ae-ballot .stub:focus-visible { outline-offset: -5px; outline-color: var(--ae-cream-on-stub); }
+.ae-ballot .stub[aria-disabled="true"] { cursor: default; filter: saturate(0.45) brightness(0.78); }
+.ae-ballot .stub[aria-disabled="true"]:active { transform: none; }
+.ae-ballot .stub[aria-disabled="true"] > * { opacity: 0.6; }
+/* 已投选中的这一件：票根上多一枚打穿的小孔，字换成「撤回」 */
+.ae-ballot .stub::after { content: ""; width: 9px; height: 9px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(243, 235, 221, 0.45); }
+.ae-ballot[data-state="voted"] .stub::after { background: #07090D; box-shadow: 0 0 0 1.5px #A3824A, -0.5px -0.5px 0 1.5px rgba(244, 223, 170, 0.55); }
+/* 票箱连不上：票面压暗 */
 .ae-ballot.is-closed .face { filter: brightness(0.9) saturate(0.7); }
-.ae-ballot.is-closed .stub { filter: brightness(0.82) saturate(0.5); }
-.ae-ballot.is-closed .ae-bt-rule { display: none; }
-.ae-ballot.is-closed .ae-bt-closed { display: inline; }
-html[lang="zh-CN"] .ae-bt-closed { font: 600 9px/1 var(--f-song); letter-spacing: 0.2em; }
 
-/* ---------- 打孔钮：一枚黄铜打孔器 + 一句「投这一件」；已投时打孔器旁一个打穿的小孔 ---------- */
-.ae-punch { position: relative; display: inline-grid; justify-items: start; gap: 2px; }
-.ae-punch-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 44px;
-  padding: 2px 8px 2px 0;
-  border: 0;
-  background: none;
-  color: var(--ae-text);
-  font: 600 15px/1.2 var(--f-song);
-  letter-spacing: 0.12em;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: opacity var(--ae-t-hover), color var(--ae-t-hover);
+/* ---------- 投票页里点选一件的图版：受光、底下一根这一卷点亮色的短线是选中的那一张 ---------- */
+.ae-pick { position: relative; display: grid; gap: 10px; width: 200px; padding: 0 0 12px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; opacity: 0.6; transition: opacity var(--ae-t-hover); }
+.ae-pick .ae-plate-paper { padding: 5px; }
+.ae-pick .ae-plate-paper img { object-fit: cover; object-position: 50% 12%; }
+.ae-pick::after { content: ""; position: absolute; left: 0; bottom: 0; width: 28px; height: 2px; background: var(--lit, var(--ae-brass)); transform: scaleX(0); transform-origin: 0 50%; transition: transform var(--ae-t-hover) var(--ae-ease-land); }
+.ae-pick:hover { opacity: 0.9; }
+.ae-pick[aria-pressed="true"] { opacity: 1; }
+.ae-pick[aria-pressed="true"]::after { transform: none; }
+.ae-pick[aria-pressed="true"] .ae-plate-paper { transform: translateY(calc(-3px * var(--motion))); }
+.ae-pick:focus-visible { outline-offset: 4px; }
+/* 窄屏：观测票的小图版、名字和票根都收一档，票面仍写得下设计师名和作品名 */
+@media (max-width: 600px) {
+  .ae-ballot { transform: none; }
+  .ae-ballot .face { padding: 9px 12px 8px 14px; }
+  .ae-ballot .stub { width: 74px; }
+  .ae-ballot .stub b { font-size: 20px; }
+  .ae-bt-pick { grid-template-columns: 76px minmax(0, 1fr); column-gap: 12px; }
+  .ae-bt-pick-text .who { font-size: 20px; }
+  .ae-bt-pick-text .wk { white-space: normal; }
+  .ae-bt-slots { gap: 4px 12px; }
 }
-html[lang="en"] .ae-punch-btn { font: 500 15.5px/1.2 var(--f-didone); letter-spacing: 0.02em; }
-.ae-punch-btn:hover { color: var(--ae-star); }
-.ae-punch-tool { display: inline-flex; align-items: center; gap: 8px; }
-.ae-punch-tool svg { display: block; width: 46px; height: 26px; overflow: visible; transition: translate var(--ae-t-hover) var(--ae-ease-land); }
-.ae-punch-tool .body { fill: #5E4824; }
-.ae-punch-tool .edge { fill: none; stroke: #E6CB8E; stroke-width: 0.9; stroke-linecap: round; }
-.ae-punch-tool .die { fill: #0C0E13; stroke: rgba(230, 203, 142, 0.4); stroke-width: 0.6; }
-.ae-punch-tool .bolt { fill: #C9AA68; }
-.ae-punch-tool .jaw { transform-origin: 16px 13px; transition: rotate 0.18s var(--ae-ease-land); }
-.ae-punch-btn:hover .ae-punch-tool svg { translate: 0 calc(-1px * var(--motion)); }
-.ae-punch-btn:active .jaw { rotate: calc(6deg * var(--motion)); }
-.ae-punch-hole { width: 11px; height: 11px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(201, 170, 104, 0.26); }
-.ae-punch.is-on .ae-punch-hole { background: #07090D; box-shadow: 0 0 0 1.6px #A3824A, -0.6px -0.6px 0 1.6px rgba(244, 223, 170, 0.55), 0 1px 2px 1.6px rgba(0, 0, 0, 0.5); }
-.ae-punch.is-on .ae-punch-btn { color: var(--ae-brass-pale); }
-.ae-punch.is-on .ae-punch-btn:hover { color: var(--ae-star); }
-.ae-punch.is-spent .ae-punch-btn,
-.ae-punch.is-closed .ae-punch-btn { opacity: 0.46; cursor: default; }
-.ae-punch.is-spent .ae-punch-btn:hover,
-.ae-punch.is-closed .ae-punch-btn:hover { color: var(--ae-text); }
-.ae-punch.is-spent .ae-punch-btn:hover .ae-punch-tool svg { translate: none; }
-.ae-punch.is-spent .ae-punch-btn:active .jaw { rotate: none; }
-/* 「两孔已用」时悬停或聚焦：浮出一张小纸签「撤回一票就能改投」 */
-.ae-punch-hint {
-  position: absolute;
-  left: 50px;
-  bottom: calc(100% - 2px);
-  z-index: 4;
-  padding: 6px 12px 7px;
-  font-size: 12.5px;
-  line-height: 1.3;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-  box-shadow: inset 0 0 0 1px rgba(255, 250, 238, 0.35), inset 0 0 7px rgba(110, 84, 52, 0.22), var(--contact);
-  transform: rotate(-1.5deg) translateY(5px);
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition: opacity 0.18s linear, transform 0.3s var(--ae-ease-land), visibility 0.18s;
-}
-.ae-punch.is-spent:hover .ae-punch-hint,
-.ae-punch.is-spent:focus-within .ae-punch-hint { opacity: 1; visibility: visible; transform: rotate(-1.5deg); }
-.ae-punch-note { max-width: 22em; font-size: 12.5px; line-height: 1.5; letter-spacing: 0.04em; color: var(--ae-label-warm); }
-.ae-punch-note:empty { display: none; }
 
 /* ---------- 页签小图版右上角打穿的小孔：投过的设计师 ---------- */
 .ae-tabhole { position: absolute; right: 10px; top: 10px; z-index: 2; width: 10px; height: 10px; border-radius: 50%; background: #07090D; box-shadow: 0 0 0 1.5px #A3824A, -0.5px -0.5px 0 1.5px rgba(244, 223, 170, 0.55), 0 1px 2px 1.5px rgba(0, 0, 0, 0.45); pointer-events: none; }
@@ -833,4 +834,55 @@ html[lang="en"] .ae-mcard-bars .k { font: 500 11px/1.2 var(--f-didone); letter-s
   .ae-tot > .who { font-size: 19px; }
   .ae-tot > .no { font-size: 24px; }
   .ae-tot > .n { font-size: 24px; }
+}
+
+/* ---------- 点亮（docs/votes.md 第十五节）：一颗小四芒星和人数。没点亮时星是发丝描边，点亮了是亮的（星白，一圈极窄的暖晕）；
+   和投票、名次无关，所以不用这一卷的点亮色，也不用黄铜的孔 ---------- */
+:where(.ae-light, .ae-lightcount, .ae-pop-row, .ae-pop-none)[hidden] { display: none !important; }
+.ae-light {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 6px 0 2px;
+  border: 0;
+  background: none;
+  color: var(--ae-text-2);
+  font: 400 14px/1 var(--f-didone);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: color var(--ae-t-hover), opacity var(--ae-t-hover);
+}
+.ae-light-star { display: block; width: 13px; height: auto; overflow: visible; }
+.ae-light-star path { fill: transparent; stroke: currentColor; stroke-width: 1; vector-effect: non-scaling-stroke; transition: fill 0.3s var(--ae-ease-land), stroke 0.3s; }
+.ae-light:hover { color: var(--ae-star); }
+.ae-light[aria-pressed="true"] { color: var(--ae-text); }
+.ae-light[aria-pressed="true"] .ae-light-star { filter: drop-shadow(0 0 3px rgba(255, 228, 168, 0.55)); }
+.ae-light[aria-pressed="true"] .ae-light-star path { fill: #F6E7C0; stroke: #F6E7C0; }
+.ae-light:focus-visible { outline-offset: 2px; }
+.ae-light:disabled { cursor: default; opacity: 0.42; }
+.ae-light:disabled:hover { color: var(--ae-text-2); }
+.ae-light.is-large { min-height: 36px; font-size: 16px; gap: 8px; }
+.ae-light.is-large .ae-light-star { width: 16px; }
+/* 一句点亮数（设计师页）：星只描边，不是按钮 */
+.ae-lightcount { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font: 400 14px/1 var(--f-didone); color: var(--ae-text-2); font-variant-numeric: tabular-nums; }
+.ae-lightcount .ae-light-star { width: 12px; }
+/* 人气小榜（得票详情页）：一行一件作品，前面一颗亮的星和人数，后面设计师名和卷 */
+.ae-pop { margin-top: 30px; max-width: 980px; }
+.ae-pop-rows { margin: 0; padding: 0; list-style: none; border-top: 1px solid rgba(214, 196, 160, 0.1); }
+.ae-pop-row { border-bottom: 1px solid rgba(214, 196, 160, 0.1); }
+.ae-pop-row a { display: grid; grid-template-columns: 5.2em minmax(170px, 0.9fr) minmax(0, 1.6fr); align-items: center; column-gap: clamp(14px, 2vw, 32px); min-height: 50px; color: var(--ae-text); text-decoration: none; transition: background-color var(--ae-t-hover); }
+.ae-pop-row a:hover { background-color: rgba(233, 220, 205, 0.04); }
+.ae-pop-row a:hover .nm { color: var(--ae-star); }
+.ae-pop-n { display: inline-flex; align-items: center; gap: 8px; justify-self: end; color: var(--ae-text); }
+.ae-pop-n .ae-light-star { width: 13px; filter: drop-shadow(0 0 3px rgba(255, 228, 168, 0.45)); }
+.ae-pop-n .ae-light-star path { fill: #F6E7C0; stroke: #F6E7C0; }
+.ae-pop-n b { font: 400 20px/1 var(--f-didone); font-variant-numeric: tabular-nums; }
+.ae-pop-who { min-width: 0; font-size: 18px; }
+.ae-pop-wk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; letter-spacing: 0.04em; color: var(--ae-text-2); }
+.ae-pop-wk i { margin-right: 0.6em; font: italic 400 14px/1 var(--f-didone); color: color-mix(in oklab, var(--lit) 70%, #F0EADF); }
+.ae-pop-none { margin-top: 20px; font-size: 14px; color: var(--ae-text-2); }
+@media (max-width: 760px) {
+  .ae-pop-row a { grid-template-columns: 4.2em minmax(0, 1fr); row-gap: 2px; padding: 8px 0; }
+  .ae-pop-wk { grid-column: 2; }
 }

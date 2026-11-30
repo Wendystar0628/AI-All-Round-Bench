@@ -5,7 +5,8 @@
 //     volumes/        卷目：十卷星图，一摞书                  volumes
 //     models/         受测模型：参测型号的拱窗                  observers
 //     judges/         评委：三位评委的登场                    judges
-//     votes/          观测者票选（docs/votes.md 第四节）      votes
+//     vote/           投票：十卷的票在一页投完（docs/votes.md 4.1，线上地址贴进视频，路径不改）   vote
+//     votes/          观测者票选（docs/votes.md 4.2–4.6）    votes
 //     about/          观测须知                                about
 //     tasks/<key>/    题目页，一题一页                        task    key 是题 key；题面还没出的方向用暂写的题 key（如 anime-game-logo）
 //     models/<id>/    型号页                                  model   id 是型号的网址标识
@@ -18,6 +19,7 @@ import * as home from './pages/home.mjs';
 import * as volumes from './pages/volumes.mjs';
 import * as observers from './pages/observers.mjs';
 import * as judges from './pages/judges.mjs';
+import * as vote from './pages/vote.mjs';
 import * as votes from './pages/votes.mjs';
 import * as about from './pages/about.mjs';
 import * as task from './pages/task.mjs';
@@ -25,7 +27,7 @@ import * as model from './pages/model.mjs';
 
 export { loadData, votableOf } from './data.mjs';
 
-const PAGES = { home, volumes, observers, judges, votes, about, task, model };
+const PAGES = { home, volumes, observers, judges, vote, votes, about, task, model };
 export const LANGS = ['zh', 'en'];
 
 /** 全部路由：{ page, lang, path（不带 en/ 的站内路径）, key } */
@@ -36,6 +38,7 @@ export function listRoutes(data) {
     out.push({ page: 'volumes', lang, path: 'volumes/' });
     out.push({ page: 'observers', lang, path: 'models/' });
     out.push({ page: 'judges', lang, path: 'judges/' });
+    out.push({ page: 'vote', lang, path: 'vote/' });
     out.push({ page: 'votes', lang, path: 'votes/' });
     out.push({ page: 'about', lang, path: 'about/' });
     for (const e of data.pages) out.push({ page: 'task', lang, path: e.path, key: e.key });

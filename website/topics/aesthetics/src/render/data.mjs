@@ -9,10 +9,10 @@
 //   data.counts      { categories, models, judges, works }
 //   data.updated     作品素材最近更新的日期    data.notice  暂停公示 {zh, en}（正式发布时才可能有）
 //   data.ver(path)   数据目录里一个文件的版本号（大小 + 修改时间），拼在图片和下载包的网址后面
-//   data.votes       观测者票选（docs/votes.md）：{ path, votable, snapshot, count(题key, 型号id), total(型号id) }
+//   data.votes       观测者票选（docs/votes.md）：{ path, votable, snapshot, count(题key, 型号id), total(型号id), lights(题key, 型号id) }
 //                    path 是票箱接口的路径 /api/votes/v1/<专题>/（接口所在的源是构建时的设定，见 context.mjs 的 votesApi）；
 //                    votable 是能投的名单 { 题key: [型号id] }（votable.json）；snapshot 是发布时的计票（votes.json，没有时 null），
-//                    只算名单里的作品；count、total 从快照里取，没有快照时是 0
+//                    只算名单里的作品；count、total、lights（点亮数）从快照里取，没有快照时是 0
 //
 // Category { key, no, name, name_en, short, short_en（简称，星座的星下写它）, judge: Judge, download, tasks: Entry[], upcoming: Entry|null,
 //            lead: Entry（这个方向页面上的那道题）, skin（design.mjs skinOf）, cloth（书脊的布色，就是这一题的世界色）,
@@ -120,10 +120,11 @@ export function loadData(dir) {
   const raw = readOptional(dir, 'votes.json');
   let snapshot = null;
   if (raw && raw.tasks && typeof raw.tasks === 'object' && !notice) {
-    snapshot = { updated: raw.updated ?? null, voters: count(raw.voters), taskVoters: {}, tasks: {} };
+    snapshot = { updated: raw.updated ?? null, voters: count(raw.voters), taskVoters: {}, tasks: {}, lights: {} };
     for (const t of tasks) {
       snapshot.tasks[t.key] = Object.fromEntries(t.votable.map((w) => [w.model.id, count(raw.tasks[t.key]?.[w.model.id])]));
       snapshot.taskVoters[t.key] = count(raw.taskVoters?.[t.key]);
+      snapshot.lights[t.key] = Object.fromEntries(t.votable.map((w) => [w.model.id, count(raw.lights?.[t.key]?.[w.model.id])]));
     }
   }
   const voteOf = (taskKey, modelId) => snapshot?.tasks[taskKey]?.[modelId] ?? 0;
@@ -160,6 +161,7 @@ export function loadData(dir) {
       snapshot,
       count: voteOf,
       total: (modelId) => tasks.reduce((s, t) => s + voteOf(t.key, modelId), 0),
+      lights: (taskKey, modelId) => snapshot?.lights[taskKey]?.[modelId] ?? 0,
     },
   };
 }

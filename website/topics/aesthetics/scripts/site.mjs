@@ -3,7 +3,8 @@
 //         再把数据目录原样拷进 dist/data/（topic.json 等和 media/、downloads/，页面里的图片和下载包都指向这里）。
 //   开发：按请求现画页面（改 src/render、src/i18n 或数据后自动刷新），<根>data/* 直接读数据目录；
 //         /api/votes/ 挂一个本地票箱（docs/votes.md 第十一节）：线上函数的同一份处理代码（website/services/votes/），
-//         配内存票箱，能投的名单按数据目录现算。在开发服务器的域名根下（同源），不在站内根路径下；重启开发服务器后票清零。
+//         配内存票箱，能投的名单按数据目录现算。在开发服务器的域名根下（同源），不在站内根路径下；重启开发服务器后票清零
+//         （给了 AE_VOTES_SEED 时回到种子里的票）。
 // 数据目录（website/README.md 的站点项目契约）：ONESHOT_SITE_DATA_DIR 优先；开发时其次是 data-local/，再其次 data/；
 // 构建时没有 ONESHOT_SITE_DATA_DIR 就读 data/。
 // 票箱接口的源：构建时取 ONESHOT_VOTES_API（publish.py 按 website/tools/publish.json 的 votes_api 给，线上是 https://api.wendystars.com），
@@ -14,6 +15,21 @@ import { pathToFileURL } from 'node:url';
 import { devFontsHTML, subsetFonts } from './fonts.mjs';
 
 const TYPES = { '.json': 'application/json; charset=utf-8', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.html': 'text/html; charset=utf-8', '.zip': 'application/zip' };
+
+/** 本地票箱的种子（只给开发服务器）：AE_VOTES_SEED 指向一份 { ballots, voters } 的 JSON（观测者 id 已匿名），
+ *  内存票箱启动时载入，票选页、增长曲线就有真实形状的数据可看；不给时是空票箱。格式见 website/services/votes/README.md「种子」 */
+function votesSeed() {
+  const file = process.env.AE_VOTES_SEED?.trim();
+  if (!file) return undefined;
+  try {
+    const seed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    console.log(`[site] 本地票箱载入种子 ${file}：${seed.ballots?.length ?? 0} 张选票、${seed.voters?.length ?? 0} 位观测者`);
+    return seed;
+  } catch (e) {
+    console.warn(`[site] 本地票箱的种子 ${file} 读不出来（${e.message}），先用空票箱`);
+    return undefined;
+  }
+}
 
 /** 票箱接口的源（不带路径）：https://api.wendystars.com；空串表示同源 */
 function votesOrigin() {
@@ -91,7 +107,8 @@ export function sitePlugin({ root }) {
         ]);
         const topic = JSON.parse(readFileSync(join(dataDir, 'topic.json'), 'utf8')).id;
         const votable = async () => (await server.ssrLoadModule('/src/render/index.mjs')).votableOf(dataDir);
-        server.middlewares.use(createHandler({ store: createMemoryStore(), votable, topic }));
+        // 本地反复开新的浏览器上下文、清 Cookie 时不卡「同一 IP 的新观测者 ID 上限」（线上的上限照部署配置）
+        server.middlewares.use(createHandler({ store: createMemoryStore({ seed: votesSeed() }), votable, topic, limits: { newIdsPerIp: 0 } }));
       } else {
         console.warn(`[site] 没有找到票箱的函数 ${service}：开发服务器不挂本地票箱，页面上的票选按「票箱暂时关着」画`);
       }

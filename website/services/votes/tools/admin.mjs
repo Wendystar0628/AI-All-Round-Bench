@@ -1,5 +1,6 @@
 // 维护操作：经 s invoke 发一个带口令的事件给线上函数（POST /invoke）。
 //   node tools/admin.mjs reconcile                                   立即对账一次
+//   node tools/admin.mjs ledger-backfill                             投票流水的起点补记（只做一次，做过再跑直接返回「已做过」）
 //   node tools/admin.mjs purge --task <卷key> [--model <型号id>] [--limits]
 //                                                                    清掉一卷（或其中一件作品）的票后对账；--limits 顺带清空限频计数
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,8 +17,8 @@ for (let i = 0; i < rest.length; i++) {
   else if (rest[i] === '--limits') event.limits = true;
   else throw new Error(`不认识的参数 ${rest[i]}`);
 }
-if (op !== 'reconcile' && !(op === 'purge' && event.task)) {
-  console.error('用法：node tools/admin.mjs reconcile | purge --task <卷key> [--model <型号id>] [--limits]');
+if (op !== 'reconcile' && op !== 'ledger-backfill' && !(op === 'purge' && event.task)) {
+  console.error('用法：node tools/admin.mjs reconcile | ledger-backfill | purge --task <卷key> [--model <型号id>] [--limits]');
   process.exit(2);
 }
 

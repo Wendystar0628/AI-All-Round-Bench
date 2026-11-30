@@ -1,0 +1,69 @@
+/* 投票（docs/votes.md 4.1）。页首、吊星、灯光和观测者票选页同一套（votes.css 的 vt-），这里只排投票页自己的东西：
+   页首十卷的孔位、每一卷（小标和题名、一排能点选的图版、这一卷的观测票）、页尾的入口票。 */
+
+.vo-links { margin-top: 14px; }
+.vo-nojs { margin-top: 10px; font-size: 14px; line-height: 1.7; color: var(--ae-label-warm); }
+.js .vo-nojs { display: none; }
+.vo-closed { margin-top: 10px; font-size: 14px; line-height: 1.7; letter-spacing: 0.06em; color: var(--ae-label-warm); }
+.vo-closed[hidden] { display: none; }
+
+/* ---------- 十卷的孔位：每卷一格，卷号、简称、三个孔位（投了几票打穿几个），点了跳到那一卷 ---------- */
+.vo-progress { margin-top: 30px; }
+.vo-progress[hidden] { display: none; }
+.vo-count { min-height: 1.6em; font: 500 13px/1.6 var(--f-song); letter-spacing: 0.14em; color: var(--ae-sand); }
+html[lang="en"] .vo-count { font: italic 400 15px/1.6 var(--f-didone); letter-spacing: 0.02em; }
+.vo-progress ol { display: flex; flex-wrap: wrap; margin: 12px 0 0; padding: 0; list-style: none; }
+.vo-progress a {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  min-width: 68px;
+  padding: 10px 8px 8px;
+  border-top: 1px solid rgba(201, 170, 104, 0.22);
+  color: var(--ae-text-2);
+  text-decoration: none;
+  transition: color var(--ae-t-hover), border-color var(--ae-t-hover);
+}
+.vo-progress a:hover { color: var(--ae-star); border-top-color: rgba(201, 170, 104, 0.6); }
+.vo-progress .no { font: italic 400 17px/1 var(--f-didone); color: var(--ae-brass); }
+.vo-progress .sh { font: 500 11.5px/1 var(--f-song); letter-spacing: 0.08em; white-space: nowrap; }
+html[lang="en"] .vo-progress .sh { font: 500 11.5px/1 var(--f-didone); letter-spacing: 0.04em; }
+.vo-progress .holes { display: flex; gap: 6px; height: 10px; }
+.vo-progress .holes i { width: 10px; height: 10px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(201, 170, 104, 0.4); }
+.vo-progress .holes i.is-on { background: #07090D; box-shadow: 0 0 0 1.5px #A3824A, -0.5px -0.5px 0 1.5px rgba(244, 223, 170, 0.55); }
+.vo-progress a.is-done { color: var(--ae-text); border-top-color: rgba(201, 170, 104, 0.6); }
+.vo-progress a.is-none { opacity: 0.45; }
+
+/* ---------- 每一卷 ---------- */
+.vo-vols { display: grid; gap: clamp(56px, 6vw, 96px); margin-top: clamp(48px, 5vw, 80px); }
+.vo-vol { scroll-margin-top: calc(var(--head-h) + 24px); padding-top: 26px; border-top: 1px solid rgba(214, 196, 160, 0.1); }
+.vo-vol-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 28px; }
+.vo-vol-title { margin: 0; font-size: 26px; line-height: 1.2; color: var(--ae-text); }
+.vo-vol-title a { color: inherit; text-decoration: none; }
+.vo-vol-title img.ae-mini { height: 1.9em; }
+.vo-vol-title a:hover img.ae-mini { filter: brightness(1.15); }
+.vo-vol-more { margin-left: auto; font-size: 14px; }
+/* 左边一排能点选的图版，右边这一卷的观测票（顶边对齐） */
+.vo-vol-body { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 32px clamp(32px, 4vw, 72px); margin-top: 28px; }
+.vo-picks { display: flex; flex-wrap: wrap; gap: 24px 20px; min-width: 0; padding-top: 6px; }
+.vo-picks .ae-pick { width: 168px; }
+.vo-pickcell { display: grid; justify-items: start; align-content: start; }     /* 一张能点选的图版，下面一颗点亮星 */
+.vo-light { margin: 2px 0 0 -2px; }
+.vo-ballot { margin: 0 6px 6px 0; }
+.vo-none { display: flex; align-items: center; gap: 18px; margin-top: 24px; font-size: 14.5px; letter-spacing: 0.06em; color: var(--ae-text-2); }
+.vo-none-stamp { flex: none; }
+
+.vo-foot { margin-top: clamp(88px, 9vw, 140px); }
+
+@media (max-width: 1180px) {
+  .vo-vol-body { grid-template-columns: minmax(0, 1fr); }
+  .vo-ballot { justify-self: start; }
+}
+@media (max-width: 760px) {
+  .vo-progress ol { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .vo-progress a { min-width: 0; padding-inline: 2px; }
+  .vo-vol-more { margin-left: 0; }
+  .vo-picks { flex-wrap: nowrap; overflow-x: auto; margin: 0 calc(-1 * var(--margin)); padding: 4px var(--margin) 8px; scroll-padding-inline: var(--margin); scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .vo-pickcell { flex: none; scroll-snap-align: start; }
+  .vo-picks .ae-pick { width: 160px; }
+}

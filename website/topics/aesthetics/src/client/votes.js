@@ -10,10 +10,18 @@
 //         投票回来的那一卷计票比 /tally 新（/tally 在边缘缓存 30 秒），这 35 秒里那一卷以它为准。
 //   事件  状态每变一次在 document 上发 ae:votes（detail: { state, change }），各部件只听这个事件改自己，部件之间不直接互相调用。
 //         change.kind：load、refresh、vote、retract（乐观的那一下）、confirm（服务端认了）、undo-vote、undo-retract（服务端拒了，退回）
-//   部件  [data-ballot] 观测票   [data-punch] 打孔钮   [data-vote-mark] 页签上的小孔   [data-rank] 本卷票选
+//   点亮  和投票分开（docs/votes.md 第十五节）：我的点亮 lit（/me 的 lights）、每件作品的点亮数（/tally 的 lights）。
+//         按 [data-light] 乐观地点亮或取消，失败退回；点亮回来的那一件的数 35 秒里以它为准（和投票同一种做法）。
+//         change.kind：light、unlight（乐观的那一下）、confirm-light、undo-light、undo-unlight。
+//   部件  [data-ballot] 观测票（data-current 是选中的那一件，票面写明它；票根 [data-ballot-go] 投给它或撤回）
+//         [data-light] 点亮按钮   [data-light-count] 一句点亮数   [data-light-board] 人气小榜
+//         [data-pick] 投票页里点选一件的图版   [data-vote-mark] 页签、图版上的小孔   [data-rank] 本卷票选
+//         [data-vote-progress] 投票页页首十卷的孔位   [data-vote-box] 投票页「票箱暂时关着」
 //         [data-vote-totals] 总得票   [data-vote-matrix] / [data-vote-cards] 星表   [data-vote-facts] [data-vote-state] 票选页页首
 //         [data-vote-count] [data-vote-total] [data-vote-voters] 一句票数   [data-vote-asof] 截至几点几分   [data-vote-live] 读屏播报
 //         [data-vote-ui]：要靠脚本的部件，构建时带 hidden，票箱的状态定下来以后才露出来（没有脚本时不出现）
+//   选中  页面在 document 上发 ae:pick（detail: { task, model }）告诉观测票选中了哪一件：题目页是选中的设计师页签（task.js），
+//         投票页是点选的图版（这里接 [data-pick] 的点击）。
 //   动效  守设计系统第十节：打孔一下子打穿，黄铜环用 land 描完一圈，打下的小圆纸片沿 exit 落下、淡出；
 //         撤回时纸补丁用 land 贴上，停一下再淡出；本卷票选第一次揭晓时纸签展开、各行依次落定；换位用 land。
 //         系统要求减少动态效果时只剩 0.15 秒的透明度变化。
@@ -25,7 +33,7 @@ if (node) start(JSON.parse(node.textContent));
 function start(cfg) {
   const LAND = 'cubic-bezier(0.16, 1, 0.3, 1)';
   const EXIT = 'cubic-bezier(0.4, 0, 1, 1)';
-  const PER_TASK = 2;
+  const PER_TASK = 3;                     // 每卷三票（票箱同一个上限）
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   const plural = new Intl.PluralRules(cfg.lang === 'en' ? 'en' : 'zh-CN');
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -40,7 +48,7 @@ function start(cfg) {
     return typeof v === 'string' ? v.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : '';
   }
   const nameOf = (id) => cfg.models[id]?.name ?? id;
-  const shortOf = (id) => cfg.models[id]?.short ?? id;
+  const plainOf = (id) => cfg.models[id]?.plain ?? nameOf(id);      // 孔旁盖印的名字：不带推理强度
   const pctOf = (n, total) => (total ? `${Math.round((n / total) * 100)}%` : '0%');
 
   /** 截至几点几分：今天只写时分，别的日子带日期（观测者自己的时区） */
@@ -53,13 +61,14 @@ function start(cfg) {
 
   /* ---------- 状态 ---------- */
 
-  /** 计票整理成只含名单里的作品：{ updated, voters, taskVoters, tasks: { 题key: { 型号id: 票数 } } } */
+  /** 计票整理成只含名单里的作品：{ updated, voters, taskVoters, tasks: { 题key: { 型号id: 票数 } }, lights: { 题key: { 型号id: 点亮数 } } } */
   function clean(raw) {
     if (!raw || typeof raw !== 'object' || !raw.tasks || typeof raw.tasks !== 'object') return null;
-    const out = { updated: raw.updated ?? null, voters: num(raw.voters), taskVoters: {}, tasks: {} };
+    const out = { updated: raw.updated ?? null, voters: num(raw.voters), taskVoters: {}, tasks: {}, lights: {} };
     for (const [task, ids] of Object.entries(cfg.votable)) {
       out.tasks[task] = Object.fromEntries(ids.map((id) => [id, num(raw.tasks[task]?.[id])]));
       out.taskVoters[task] = num(raw.taskVoters?.[task]);
+      out.lights[task] = Object.fromEntries(ids.map((id) => [id, num(raw.lights?.[task]?.[id])]));
     }
     return out;
   }
@@ -71,15 +80,19 @@ function start(cfg) {
     source: snapshot ? 'snapshot' : 'none',   // 计票从哪来：live 票箱 | snapshot 发布时的快照 | none 都没有
     tally: snapshot,
     mine: cleanMine({}),
+    lit: cleanMine({}),                   // 我点亮的：{ 题key: [型号id] }
   };
+  const recentLights = new Map();         // '题key/型号id' → { count, at, until }：点亮回来的那一件的数
   const recent = new Map();               // 题key → { counts, voters, until }：投票回来的这一卷计票
   let recentVoters = null;                // { value, until }：投出第一票后专题的观测者数
   let pending = 0;                        // 还没回来的投票、撤回
   let fetchedAt = 0;
-  const personal = Boolean(document.querySelector('[data-ballot], [data-punch], [data-vote-mark], [data-rank]'));
+  const personal = Boolean(document.querySelector('[data-ballot], [data-vote-mark], [data-rank], [data-vote-progress], [data-light]'));
 
   const mineOf = (task) => state.mine[task] ?? [];
   const countOf = (task, id) => state.tally?.tasks[task]?.[id] ?? 0;
+  const litOf = (task) => state.lit[task] ?? [];
+  const lightsOf = (task, id) => state.tally?.lights?.[task]?.[id] ?? 0;
 
   /** 本卷票选揭晓过的卷（记在本地，下次来仍是展开的） */
   const SEEN = 'ae.votes.seen';
@@ -131,17 +144,23 @@ function start(cfg) {
       next.taskVoters[task] = r.voters;
     }
     if (recentVoters && recentVoters.until > Date.now() && older(recentVoters, next)) next.voters = recentVoters.value;
+    for (const [k, r] of recentLights) {
+      const [task, id] = k.split('/');
+      if (r.until < Date.now() || !older(r, next)) { recentLights.delete(k); continue; }
+      if (next.lights[task]) next.lights[task][id] = r.count;
+    }
     state.tally = next;
     state.source = 'live';
   }
 
   async function load(kind) {
-    if (pending) return;                  // 投票还在路上：等它回来再取（投完会取一次）
+    if (pending || lighting) return;      // 投票、点亮还在路上：等它回来再取（投完会取一次）
     const [tally, me] = await Promise.allSettled([call('tally'), personal ? call('me') : Promise.resolve(null)]);
-    if (pending) return;
+    if (pending || lighting) return;
     if (tally.status === 'fulfilled') take(tally.value);
     if (personal && me.status === 'fulfilled') {
       state.mine = cleanMine(me.value?.votes);
+      state.lit = cleanMine(me.value?.lights);
       if (me.value?.pow) prepare(me.value.pow);
     }
     state.status = tally.status === 'fulfilled' && (!personal || me.status === 'fulfilled') ? 'open' : 'closed';
@@ -235,7 +254,7 @@ function start(cfg) {
       announce(tr(voting ? 'live.voted' : 'live.retracted', { name: nameOf(id), left: leftOf(task) }));
     } catch (e) {
       pending--;
-      // 退回：服务端说了这一卷现在的票（两票已满、已经投过）就照它，否则回到投之前；计票放回原样，随后的刷新再校准
+      // 退回：服务端说了这一卷现在的票（三票已满、已经投过）就照它，否则回到投之前；计票放回原样，随后的刷新再校准
       state.mine[task] = Array.isArray(e.data?.votes) ? e.data.votes.filter((m) => cfg.votable[task]?.includes(m)) : was;
       state.tally = kept;
       if (e.code === 'closed' || e.code === 'network') state.status = 'closed';
@@ -244,6 +263,37 @@ function start(cfg) {
       announce(tr(voting ? 'live.failedVote' : 'live.failedRetract', { name: nameOf(id), reason }));
     }
     load('refresh');
+  }
+
+  /** 点亮或取消一件作品：乐观地改，服务端回来以它为准；被拒时退回并写明原因（读屏播报） */
+  let lighting = 0;
+  async function toggleLight(task, id) {
+    if (state.status !== 'open') return;
+    const on = !litOf(task).includes(id);
+    const was = litOf(task), kept = lightsOf(task, id);
+    const title = cfg.titles?.[task] ?? '';
+    state.lit[task] = on ? [...was, id] : was.filter((m) => m !== id);
+    if (state.tally?.lights?.[task]) state.tally.lights[task][id] = Math.max(0, kept + (on ? 1 : -1));
+    lighting++;
+    emit({ kind: on ? 'light' : 'unlight', task, model: id });
+    try {
+      const res = await call('light', { method: on ? 'POST' : 'DELETE', body: { task, model: id } });
+      lighting--;
+      if (Array.isArray(res?.lights)) state.lit[task] = res.lights.filter((m) => cfg.votable[task]?.includes(m));
+      if (state.tally?.lights?.[task] && res && 'count' in res) {
+        state.tally.lights[task][id] = num(res.count);
+        recentLights.set(`${task}/${id}`, { count: num(res.count), at: res.updated ?? null, until: Date.now() + 35_000 });
+      }
+      emit({ kind: 'confirm-light', task, model: id });
+      announce(tr(on ? 'light.lit' : 'light.unlit', { name: nameOf(id), title, n: lightsOf(task, id) }));
+    } catch (e) {
+      lighting--;
+      state.lit[task] = was;
+      if (state.tally?.lights?.[task]) state.tally.lights[task][id] = kept;
+      if (e.code === 'closed' || e.code === 'network') state.status = 'closed';
+      emit({ kind: on ? 'undo-light' : 'undo-unlight', task, model: id, reason: reasonOf(e) });
+      announce(tr(on ? 'light.failedLight' : 'light.failedUnlight', { reason: reasonOf(e) }));
+    }
   }
 
   function vote(task, id) {
@@ -290,7 +340,7 @@ function start(cfg) {
     for (const a of slot.getAnimations({ subtree: true })) a.cancel();
     slot.querySelector('.ae-bt-hole').hidden = false;
     slot.querySelector('[data-hole-sr]').textContent = tr('ballot.retract', { name: nameOf(id) });
-    slot.querySelector('[data-hole-who]').textContent = shortOf(id);
+    slot.querySelector('[data-hole-who]').textContent = plainOf(id);
   }
   function clearSlot(slot) {
     delete slot.dataset.model;
@@ -369,33 +419,47 @@ function start(cfg) {
     for (const b of $$('.ae-bt-hole', el)) b.disabled = closed;
     const names = mine.map(nameOf).join(tr('ballot.and'));
     el.querySelector('[data-ballot-sr]').textContent = tr(closed ? 'ballot.srClosed' : `ballot.sr${Math.min(mine.length, PER_TASK)}`, { names });
+    renderPicked(el, change);
   }
 
-  /* ---------- 打孔钮、页签上的小孔 ---------- */
-
-  function renderPunch(btn, change) {
-    const [task, id] = btn.dataset.punch.split('/');
-    const wrap = btn.closest('.ae-punch');
+  /** 观测票上选中的那一件能怎么样：closed 票箱关着、none 还没选作品、voted 已投（票根换成撤回）、off 这一件不在名单里、spent 三票已用、vote 能投 */
+  function pickState(task, id) {
     const mine = mineOf(task);
-    const on = mine.includes(id);
-    const closed = state.status !== 'open';
-    const spent = !on && mine.length >= PER_TASK;
-    btn.setAttribute('aria-pressed', String(on));
-    if (closed || spent) btn.setAttribute('aria-disabled', 'true'); else btn.removeAttribute('aria-disabled');
-    if (spent && !closed) btn.setAttribute('aria-describedby', btn.dataset.hint); else btn.removeAttribute('aria-describedby');
-    wrap.classList.toggle('is-on', on);
-    wrap.classList.toggle('is-spent', spent && !closed);
-    wrap.classList.toggle('is-closed', closed);
-    btn.querySelector('[data-punch-text]').textContent = tr(closed ? 'punch.closed' : on ? 'punch.voted' : spent ? 'punch.spent' : 'punch.vote');
-    const note = wrap.querySelector('[data-punch-note]');
-    if (change?.task === task && change.model === id) {
-      clearTimeout(note.timer);
-      note.textContent = change.reason ?? '';
-      // 限频时留到可以再投（Retry-After），别的原因留十几秒；下一次投成了就清掉
-      if (change.reason) note.timer = setTimeout(() => { note.textContent = ''; }, Math.max(12, change.wait || 0) * 1000);
-    }
-    if (on && change?.kind === 'vote' && change.task === task && change.model === id && !motion()) fade(wrap.querySelector('.ae-punch-hole'), 0, 1);
+    if (state.status !== 'open') return 'closed';
+    if (!id) return 'none';
+    if (mine.includes(id)) return 'voted';
+    if (!cfg.votable[task]?.includes(id)) return 'off';
+    return mine.length >= PER_TASK ? 'spent' : 'vote';
   }
+
+  /** 票面写明选中的那一件（只露它那一块），下面一句现在能做什么，票根投给它或撤回；投票被拒时那一句先换成原因 */
+  function renderPicked(el, change) {
+    const task = el.dataset.ballot, id = el.dataset.current;
+    for (const p of $$('[data-who]', el)) p.hidden = p.dataset.who !== id;
+    const st = pickState(task, id);
+    el.dataset.state = st;
+    const go = el.querySelector('[data-ballot-go]');
+    const undo = st === 'voted';
+    go.querySelector('[data-go-text]').textContent = tr(undo ? 'ballot.stubUndo' : 'ballot.stub');
+    const en = go.querySelector('[data-go-en]');
+    if (en) en.textContent = tr(undo ? 'ballot.stubUndoEn' : 'ballot.stubEn');
+    if (st === 'vote' || undo) go.removeAttribute('aria-disabled'); else go.setAttribute('aria-disabled', 'true');
+    go.setAttribute('aria-label', st === 'none' ? tr('ballot.goNone') : tr(undo ? 'ballot.goUndo' : 'ballot.goVote', { name: nameOf(id), title: el.dataset.title ?? '' }));
+    // 投票被拒：那一句换成原因，限频时留到可以再投（Retry-After），别的原因留十几秒；下一次投成了就换回来
+    if (change?.task === task && change.reason) {
+      clearTimeout(el.reasonTimer);
+      const ms = Math.max(12, change.wait || 0) * 1000;
+      el.reason = { text: change.reason, until: Date.now() + ms };
+      el.reasonTimer = setTimeout(() => renderPicked(el), ms + 50);
+    } else if (change?.task === task && change.kind === 'confirm') el.reason = null;
+    const reason = el.reason && el.reason.until > Date.now() ? el.reason.text : '';
+    const say = el.querySelector('[data-ballot-say]');
+    say.textContent = reason || tr(`ballot.say.${st}`);
+    say.classList.toggle('is-error', Boolean(reason));
+    el.querySelector('[data-ballot-left]').textContent = st === 'closed' ? '' : tr(`ballot.left${Math.max(0, PER_TASK - mineOf(task).length)}`);
+  }
+
+  /* ---------- 页签、图版上的小孔，投票页页首十卷的孔位 ---------- */
 
   function renderMark(el, change) {
     const [task, id] = el.dataset.voteMark.split('/');
@@ -403,6 +467,66 @@ function start(cfg) {
     const was = !el.hidden;
     el.hidden = !on;
     if (on && !was && change?.kind === 'vote') fade(el, 0, 1);
+  }
+
+  /** 投票页页首：十卷各三个孔位，投了几票打穿几个（这一卷能投的不到三件时孔位跟着少），一句「已投几票，还能投几票」 */
+  function renderProgress(root) {
+    let cast = 0, cap = 0;
+    for (const a of $$('[data-progress]', root)) {
+      const task = a.dataset.progress, n = mineOf(task).length, c = +a.dataset.cap || 0;
+      cast += Math.min(n, c);
+      cap += c;
+      $$('.holes i', a).forEach((h, i) => h.classList.toggle('is-on', i < n));
+      a.classList.toggle('is-done', c > 0 && n >= c);
+      a.querySelector('[data-progress-sr]').textContent = tr('vote.jump', { no: a.dataset.no, name: a.dataset.name, n });
+    }
+    const count = root.querySelector('[data-progress-count]');
+    count.textContent = state.status !== 'open' ? '' : cap && cast >= cap ? tr('vote.countDone', { n: cast }) : tr('vote.count', { n: cast, left: cap - cast });
+  }
+
+  /* ---------- 点亮：按钮、一句点亮数、人气小榜 ---------- */
+
+  const motionOk = () => !reduce.matches;
+  function renderLight(btn, change) {
+    const [task, id] = btn.dataset.light.split('/');
+    const on = litOf(task).includes(id);
+    const n = lightsOf(task, id);
+    const closed = state.status !== 'open';
+    btn.setAttribute('aria-pressed', String(on));
+    btn.disabled = closed;
+    btn.classList.toggle('is-closed', closed);
+    btn.querySelector('[data-light-n]').textContent = n;
+    btn.setAttribute('aria-label', tr(closed ? 'light.srClosed' : 'light.sr', { n }));
+    btn.title = closed ? tr('error.closed') : '';
+    // 点亮的那一下：星从发丝描边亮起来；减少动态效果时只剩透明度
+    if (change?.kind === 'light' && change.task === task && change.model === id) {
+      const star = btn.querySelector('.ae-light-star');
+      if (motionOk()) star.animate([{ scale: '0.55', opacity: 0.4 }, { scale: '1.18', opacity: 1, offset: 0.55 }, { scale: '1', opacity: 1 }], { duration: 420, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
+      else fade(star, 0.4, 1);
+    }
+  }
+  function renderLightCount(el) {
+    const [task, id] = el.dataset.lightCount.split('/');
+    const n = lightsOf(task, id);
+    el.hidden = !state.tally;
+    el.querySelector('[data-light-n]').textContent = n;
+    el.querySelector('[data-light-sr]').textContent = tr('light.count', { n });
+  }
+  /** 人气：按点亮数从多到少（一样多按登记顺序），只露前十件、点亮过的 */
+  function renderLightBoard(root) {
+    const list = root.querySelector('.ae-pop-rows');
+    const rows = $$('[data-light-row]', list);
+    const value = (r) => { const [task, id] = r.dataset.lightRow.split('/'); return lightsOf(task, id); };
+    const order = rows.map((el) => ({ el, v: value(el), i: +el.dataset.i })).sort((a, b) => b.v - a.v || a.i - b.i);
+    order.forEach(({ el, v }, k) => {
+      el.hidden = !(k < 10 && v > 0);
+      el.querySelector('[data-light-n]').textContent = v;
+      const [task, id] = el.dataset.lightRow.split('/');
+      el.querySelector('[data-light-sr]').textContent = tr('light.row', { name: nameOf(id), title: cfg.titles?.[task] ?? '', n: v });
+    });
+    const shown = order.filter(({ el }) => !el.hidden).map((o) => o.el);
+    if (shown.some((el, k) => list.children[k] !== el)) reorder(list, order.map((o) => o.el));
+    root.querySelector('[data-light-none]').hidden = shown.length > 0;
   }
 
   /* ---------- 本卷票选 ---------- */
@@ -596,8 +720,12 @@ function start(cfg) {
     const { change } = e.detail;
     if (state.status !== 'loading') for (const el of $$('[data-vote-ui][hidden]')) el.hidden = false;
     for (const el of $$('[data-ballot]')) renderBallot(el, change);
-    for (const el of $$('[data-punch]')) renderPunch(el, change);
     for (const el of $$('[data-vote-mark]')) renderMark(el, change);
+    for (const el of $$('[data-vote-progress]')) renderProgress(el);
+    for (const el of $$('[data-light]')) renderLight(el, change);
+    for (const el of $$('[data-light-count]')) renderLightCount(el);
+    for (const el of $$('[data-light-board]')) renderLightBoard(el);
+    for (const el of $$('[data-vote-box]')) el.hidden = state.status !== 'closed';
     for (const el of $$('[data-rank]')) renderRank(el, change);
     const totals = document.querySelector('[data-vote-totals]');
     const sequence = totals ? renderTotals(totals) : [];
@@ -608,12 +736,41 @@ function start(cfg) {
     renderCounts();
   });
 
+  // 选中一件：观测票换成写这一件，投票页里这一卷的图版跟着标出选中的那一张
+  document.addEventListener('ae:pick', (e) => {
+    const { task, model } = e.detail ?? {};
+    if (!task || !model) return;
+    for (const el of $$('[data-ballot]').filter((b) => b.dataset.ballot === task)) {
+      el.dataset.current = model;
+      renderPicked(el);
+    }
+    for (const b of $$('[data-pick]').filter((x) => x.dataset.pick.startsWith(`${task}/`))) b.setAttribute('aria-pressed', String(b.dataset.pick === `${task}/${model}`));
+  });
+
   document.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-punch]');
-    if (btn) {
-      if (btn.getAttribute('aria-disabled') === 'true') return;
-      const [task, id] = btn.dataset.punch.split('/');
+    const lt = e.target.closest('[data-light]');
+    if (lt) {
+      if (lt.disabled) return;
+      const [task, id] = lt.dataset.light.split('/');
+      toggleLight(task, id);
+      return;
+    }
+    const go = e.target.closest('[data-ballot-go]');
+    if (go) {
+      const el = go.closest('[data-ballot]');
+      const task = el.dataset.ballot, id = el.dataset.current;
+      if (go.getAttribute('aria-disabled') === 'true') {
+        // 按不了（还没选作品、三票已用、这一件不能投、票箱关着）：那一句闪一下，告诉观测者为什么
+        el.querySelector('[data-ballot-say]').animate({ opacity: [0.25, 1] }, { duration: motion() ? 420 : 150, easing: 'linear' });
+        return;
+      }
       if (mineOf(task).includes(id)) retract(task, id); else vote(task, id);
+      return;
+    }
+    const pk = e.target.closest('[data-pick]');
+    if (pk) {
+      const [task, model] = pk.dataset.pick.split('/');
+      document.dispatchEvent(new CustomEvent('ae:pick', { detail: { task, model } }));
       return;
     }
     const hole = e.target.closest('.ae-bt-hole');

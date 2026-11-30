@@ -11,7 +11,7 @@ import { dateDots, esc, pad2 } from '../context.mjs';
 import { seriesWord } from '../design.mjs';
 import {
   blankPlate, cloudStamp, comment, coverPlate, figure, glint, miniLockup, modelName, sectionHead, shot, slip, star, starChart, ticket,
-  volumeLabel, voteCount, voteTotal, votesConfig,
+  lightCount, volumeLabel, voteCount, voteTotal, votesConfig,
 } from '../parts.mjs';
 
 const anchor = (cat) => `v${pad2(cat.no)}`;
@@ -111,7 +111,7 @@ function work(ctx, w, first) {
       ${busy}
       <div class="md-w-foot">
         ${comment(ctx, w)}
-        <div class="md-get">${ticket(ctx, w) || `<p class="md-packing">${esc(ctx.t('model.work.packing'))}</p>`}${voteCount(ctx, w)}</div>
+        <div class="md-get">${ticket(ctx, w) || `<p class="md-packing">${esc(ctx.t('model.work.packing'))}</p>`}${voteCount(ctx, w)}${lightCount(ctx, w)}</div>
         <a class="ae-more md-open" href="${esc(href)}">${esc(ctx.t('model.work.open'))}</a>
       </div>
     </header>

@@ -15,6 +15,7 @@
 定点截图和静帧先放进去（彼此重复的只留一张，优先留 full、head 这种有名字的视角），视频帧补在后面。
 封面先定：静帧用第一张、定点截图用全景 full，都是题面规定的全景；其余取视频开场 COVER_SECONDS 秒里分最高
 的一帧（镜头组从全景开场，整页滚动从首屏开场，游戏界面从标题画面开场），短片取收尾那几秒（片尾的定格画面）。
+个别题按题 key 另定可选的时间窗（TASK_WINDOWS）：候选帧只在 pick 窗里挑，封面取 cover 窗里分最高的一帧。
 其余按在视频里的时间排。
 
   python website/topics/aesthetics/tools/shots.py [--model 厂商/型号] [--task 题key] [--force] [--sheet 目录]
@@ -58,6 +59,31 @@ COVER_AT_END = ('film',)                  # 这些段（按视频文件名）的
 SETTINGS = {'full': FULL, 'thumb': THUMB, 'quality': QUALITY, 'rate': RATE, 'bins': BINS,
             'most': MOST, 'fewest': FEWEST, 'same': SAME, 'shape': SHAPE, 'min_q': MIN_Q,
             'cover_seconds': COVER_SECONDS, 'cover_at_end': list(COVER_AT_END)}
+
+# 按题 key 定可选的时间窗（作品视频时间轴上的秒，[起, 止]）：pick 是候选帧能取的范围，cover 是封面取分最高一帧的范围。
+# 每个窗两头各让出 WINDOW_EDGE 秒，各家切镜早晚差几帧也不会取到相邻那一镜。窗写进这件作品缓存的挑图参数，改了自动重挑。
+# MV（半曲版，题面分镜 A–E）：作品从第 0 秒对齐音轨。不用开场光阑（A1–A2，没有插画），不用纯文字或大字的「nanana」那几镜
+# （D7、D9、E5、E7、E9、E11），也不用片尾的纯白字卡和关门冻帧（E12、E13）；封面落在两段副歌（D、E）里。
+WINDOW_EDGE = 0.25
+_MV_VERSE = [(2.43, 45.63)]                                         # A3–A9 前奏密室、B 主歌、C 预副歌
+_MV_CHORUS = [(45.63, 54.83), (57.33, 59.81), (62.43, 64.83),      # D1–D6、D8、D10–D11 第一副歌
+              (64.83, 74.03), (76.62, 78.90), (81.45, 83.65),      # E1–E4、E6、E8 终段连撞副歌
+              (86.27, 88.49)]                                      # E10 白门前回头
+TASK_WINDOWS = {
+    'hibana-reloaded-mv': {'pick': _MV_VERSE + _MV_CHORUS, 'cover': _MV_CHORUS},
+}
+
+
+def settings_for(task_key: str | None = None) -> dict:
+    """一件作品的挑图参数：公共的 SETTINGS，题有自己的时间窗时再加上窗（只有这一题的缓存跟着变）。"""
+    windows = TASK_WINDOWS.get(task_key)
+    if not windows:
+        return SETTINGS
+    return SETTINGS | {'windows': {k: [list(w) for w in v] for k, v in windows.items()}, 'window_edge': WINDOW_EDGE}
+
+
+def inside(seconds: float, windows) -> bool:
+    return any(a + WINDOW_EDGE <= seconds <= b - WINDOW_EDGE for a, b in windows)
 
 W, H = 320, 180                           # 分析画幅
 LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
@@ -121,22 +147,22 @@ def last(dest: Path) -> dict | None:
         return None
 
 
-def cached(dest: Path, sources: dict) -> dict | None:
+def cached(dest: Path, sources: dict, settings: dict = SETTINGS) -> dict | None:
     old = last(dest)
-    return old if old and old.get('sources') == sources and old.get('settings') == SETTINGS else None
+    return old if old and old.get('sources') == sources and old.get('settings') == settings else None
 
 
-def build(dest: Path, sources: dict, make, stem, force=False) -> dict | None:
-    """来源签名没变就用缓存；否则用 make() 给的 [(PIL 图, 来历)] 重做整组，第 n 张存成 stem(n)。
+def build(dest: Path, sources: dict, make, stem, force=False, settings: dict = SETTINGS) -> dict | None:
+    """来源签名和挑图参数都没变就用缓存；否则用 make() 给的 [(PIL 图, 来历)] 重做整组，第 n 张存成 stem(n)。
     重做失败时打印原因，沿用旧图。"""
-    if not force and (old := cached(dest, sources)):
+    if not force and (old := cached(dest, sources, settings)):
         return old
     staging = dest.with_name(dest.name + '.new')
     try:
         shutil.rmtree(staging, ignore_errors=True)
         staging.mkdir(parents=True)
         images = [save(image, staging, stem(n)) | {'from': origin} for n, (image, origin) in enumerate(make(), 1)]
-        manifest = {'sources': sources, 'settings': SETTINGS, 'images': images}
+        manifest = {'sources': sources, 'settings': settings, 'images': images}
         (staging / 'shots.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + '\n',
                                             encoding='utf-8')
         shutil.rmtree(dest, ignore_errors=True)
@@ -176,7 +202,8 @@ def work(model_key: str, model_id: str, task_key: str, force=False) -> dict | No
     if src is None:
         return last(dest)
     files = [f for group in src.values() for f in group]
-    return build(dest, signature(folder, files), lambda: pick(src, folder), lambda n: f'{n:02d}', force)
+    return build(dest, signature(folder, files), lambda: pick(src, folder, TASK_WINDOWS.get(task_key)),
+                 lambda n: f'{n:02d}', force, settings_for(task_key))
 
 
 def portrait(kind: str, ident: str, source: Path, force=False) -> dict | None:
@@ -238,8 +265,9 @@ class Item:
         return grab(self.video, self.seconds) if self.video else Image.open(self.path).convert('RGB')
 
 
-def video_items(videos: list[Path], root: Path):
-    """各段视频首尾相接成一条时间轴，返回 (全部采样的 Item, 每段一张的候选, 每半段一张的备选)。"""
+def video_items(videos: list[Path], root: Path, windows=None):
+    """各段视频首尾相接成一条时间轴，返回 (全部采样的 Item, 每段一张的候选, 每半段一张的备选)。
+    windows 给了时只有落在这些时间窗里的帧能用（其余帧分数记 0，不进候选）。"""
     samples, offset = [], 0.0
     for video in videos:
         stats, tiny = analyse(video)
@@ -261,6 +289,8 @@ def video_items(videos: list[Path], root: Path):
         r = np.abs(b - (a + c) / 2).mean((1, 2))
         fade[2:-2] = np.where(d > 0.02, np.clip(1 - 2 * r / np.maximum(d, 1e-6), 0, 1), 0)
     usable = (mean > 0.05) & (std > 0.03) & (fade < 0.5)
+    if windows:
+        usable &= np.array([inside(x.order, windows) for x in samples])
     if not usable.any():
         return samples, [], []
     rel = np.clip(sharp / np.median(sharp[usable]), 0, 2)
@@ -327,12 +357,13 @@ def usable_still(x: Item) -> bool:
     return mean > 0.05 and std > 0.03
 
 
-def pick(src: dict, root: Path):
-    """按上面的规则挑一件作品的图，返回 [(PIL 图, 来历)]，第一张是封面。"""
+def pick(src: dict, root: Path, windows: dict | None = None):
+    """按上面的规则挑一件作品的图，返回 [(PIL 图, 来历)]，第一张是封面。windows 是这一题的时间窗（TASK_WINDOWS）。"""
     if 'images' in src:
         return [(Image.open(p), p.relative_to(root).as_posix()) for p in src['images']]
     seeds = still_items(src.get('stills') or src.get('peek') or [], root)
-    samples, first, extra = video_items(src['videos'], root) if 'videos' in src else ([], [], [])
+    samples, first, extra = (video_items(src['videos'], root, (windows or {}).get('pick'))
+                             if 'videos' in src else ([], [], []))
     base = samples or seeds
     good = [x for x in base if (x.q > 0 if samples else usable_still(x))]
     sharp = np.median([x.stats[2] for x in good]) if good else 1.0
@@ -366,7 +397,9 @@ def pick(src: dict, root: Path):
         cover = (full or named)[0] if named else None
     else:
         window = []
-        if samples:
+        if samples and windows and windows.get('cover'):
+            window = [x for x in samples if x.q > 0 and inside(x.order, windows['cover'])]
+        elif samples:
             end = src['videos'][-1].stem in COVER_AT_END
             total = samples[-1].order
             window = [x for x in samples if x.q > 0

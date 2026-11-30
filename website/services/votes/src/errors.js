@@ -6,7 +6,7 @@ export const ERRORS = {
   not_found: [404, '没有这个接口。', 'No such endpoint.'],
   not_votable: [404, '这件作品现在不能投票。', 'This work is not open for votes.'],
   method_not_allowed: [405, '不支持这种请求方式。', 'Method not allowed.'],
-  limit_reached: [409, '这一卷的两票已经用完，撤回一票就能改投。', 'Both votes for this volume are used. Retract one to vote again.'],
+  limit_reached: [409, '这一卷的三票已经用完，撤回一票就能改投。', 'All three votes for this volume are used. Retract one to vote again.'],
   already_voted: [409, '这件作品你已经投过了。', 'You have already voted for this work.'],
   rate_limited: [429, '投得太快了，稍等一下再试。', 'Too fast. Please wait a moment and try again.'],
   closed: [503, '票箱暂时关着。', 'The ballot box is closed for now.'],

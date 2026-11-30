@@ -5,10 +5,13 @@
 // 作品：受测模型页签（同一道题里切换型号）。
 // 每个型号的作品在构建时都画好了；没有脚本时依次排开，页签就是本页的目录（#m-<型号id>）。
 // 这里把它们变成 WAI-ARIA 页签：只露选中的一块；← → / Home / End 在页签间移动并选中；
-// 点选写进地址 ?m=<型号id>（history.replaceState，可分享）；没带 ?m= 时选第一位。
+// 点选写进地址 ?m=<型号id>（history.replaceState，可分享）。进页面时不替观测者选：没带 ?m=、#m- 或 #shot= 时一个都不选，
+// 作品区只露一句怎么选（[data-pick-hint]），观测票写「还没选作品」。带 #m-<型号id> 进来（投票页的「去看作品」）时选中那一位，
+// 并把作品区滚到页签那一行。
 // 看图器换图时（ae:lightbox，也包括打开带 #shot= 的网址）切到那张图所在的型号。
 // 每块末尾「下一位」切到下一个型号，并回到页签那一行；本卷票选的一行（也带 data-goto）同样切过去，页签那一行已经在眼前时不滚。
-// 观测者票选（观测票、打孔钮、页签上的小孔、本卷票选）由 votes.js 接。
+// 观测者票选（观测票、页签上的小孔、本卷票选）由 votes.js 接；选中一位时在 document 上发 ae:pick（detail: { task, model }），
+// 观测票就写明选中的是这一位的作品，按票根投给它。
 import './site.js';
 import './votes.js';
 
@@ -74,9 +77,21 @@ function initTabs(root) {
   });
   root.classList.add('is-tabbed');
 
+  const hint = root.querySelector('[data-pick-hint]');
+  /** 一个都不选：页签都不亮、作品都收起，露出那一句怎么选；方向键从第一张页签开始 */
+  function none() {
+    tabs.forEach((t, k) => {
+      t.setAttribute('aria-selected', 'false');
+      t.tabIndex = k === 0 ? 0 : -1;
+      panels[k].hidden = true;
+    });
+    if (hint) hint.hidden = false;
+  }
+
   /** 选中第 i 位。write：写进地址的 ?m= */
   function select(i, { write = false, focus = false } = {}) {
     if (i < 0 || i >= tabs.length) return;
+    if (hint) hint.hidden = true;
     if (i !== current) {
       tabs.forEach((t, k) => {
         const on = k === i;
@@ -90,6 +105,7 @@ function initTabs(root) {
         panels[i].classList.add('is-swap');
       }
       current = i;
+      document.dispatchEvent(new CustomEvent('ae:pick', { detail: { task: root.dataset.task, model: tabs[i].dataset.tab } }));
     }
     if (focus) tabs[i].focus();
     if (write) {
@@ -142,12 +158,24 @@ function initTabs(root) {
   });
 
   // 起始：地址带 #shot= 时看图器已经打开了那张图（在本脚本之前），选它所在的型号；
-  // 带 #m-<型号id>（没有脚本时页签的链接）就选那一位；否则看 ?m=，再否则第一位
+  // 带 #m-<型号id>（投票页的「去看作品」、没有脚本时页签的链接）就选那一位，并把作品区滚到页签那一行；
+  // 否则看 ?m=；都没有时一个都不选
   const hash = decodeURIComponent(location.hash.slice(1));
   const fromHash = hash.startsWith('shot=')
     ? panelOf([...root.querySelectorAll('a[data-shot]')].find((a) => a.dataset.shot === hash.slice(5)))
     : hash.startsWith('m-') ? indexOf(hash.slice(2)) : -1;
   const fromQuery = indexOf(new URLSearchParams(location.search).get('m'));
-  select(fromHash >= 0 ? fromHash : Math.max(0, fromQuery), { write: fromHash >= 0 });
-  if (hash.startsWith('m-') && fromHash >= 0) list.scrollIntoView({ block: 'start' });
+  const start = fromHash >= 0 ? fromHash : fromQuery;
+  if (start >= 0) select(start, { write: fromHash >= 0 }); else none();
+  if (hash.startsWith('m-') && fromHash >= 0) {
+    const top = root.querySelector('.tk-works-top') ?? list;
+    // .tk-works-top 让出页头（scroll-margin-top）。字体换上、页首的图载完后版面还会挪，观测者自己没动过就再落一次
+    let moved = false;
+    const stop = () => { moved = true; };
+    for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) addEventListener(type, stop, { once: true, passive: true });
+    const land = () => { if (!moved) top.scrollIntoView({ block: 'start' }); };
+    requestAnimationFrame(land);
+    document.fonts?.ready.then(land);
+    if (document.readyState === 'complete') land(); else addEventListener('load', land, { once: true });
+  }
 }

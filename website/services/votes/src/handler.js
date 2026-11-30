@@ -7,9 +7,12 @@
 //
 // 接口（votes.md 第 10.2 节）：
 //   GET    /api/votes/v1/<专题>/tally   全部计票，Cache-Control: public, max-age=30
+//   GET    /api/votes/v1/<专题>/history 投票流水（每件作品的 [时间, ±1]）和观测者第一次来的时间（公开、无 id），public, max-age=30
 //   GET    /api/votes/v1/<专题>/me      这位观测者投了什么，no-store
 //   POST   /api/votes/v1/<专题>/vote    投一票  {task, model}
 //   DELETE /api/votes/v1/<专题>/vote    撤回一票 {task, model}
+//   POST   /api/votes/v1/<专题>/light   点亮一件作品 {task, model}（不占投票名额，不限数量）
+//   DELETE /api/votes/v1/<专题>/light   取消点亮
 //   OPTIONS 以上任一路径                 跨源预检（cors 里列出的来源）
 import { VoteError, errorBody, errorStatus } from './errors.js';
 import { createRules } from './rules.js';
@@ -20,6 +23,7 @@ import { createMemoryStore } from './store/memory.js';
 export const COOKIE = 'octa_voter';
 const COOKIE_MAX_AGE = 2 * 365 * 24 * 3600;
 const MAX_BODY = 4096;
+const HISTORY_TTL_MS = 30_000;
 
 /** 限频与新 ID 上限的默认值；≤ 0 表示不限 */
 export const DEFAULT_LIMITS = Object.freeze({
@@ -58,16 +62,27 @@ export function createHandler({
   cookieSecure = true,
   cors = [],
   log = console,
+  ledgerRetryMs = 100,
 } = {}) {
   const origins = new Set(cors);
   const lim = { ...DEFAULT_LIMITS, ...limits };
   lim.newIdWindowSeconds = Math.min(Math.max(1, lim.newIdWindowSeconds), 86400);
   const signer = createSigner(secret);
   const list = createVotable(votable, { now, log });
-  const rules = createRules({ store, votable: list, topic, now });
+  const rules = createRules({ store, votable: list, topic, now, log, ledgerRetryMs });
   const base = `/api/votes/v1/${topic}/`;
   const isClosed = typeof closed === 'function' ? closed : () => !!closed;
   const powOn = () => pow > 0;
+
+  // history 要扫全表：结果在内存里留 30 秒，同一时刻的请求共用一次计算；失败不留
+  let historyCache = null;
+  function history() {
+    const t = now();
+    if (historyCache && t >= historyCache.at && t - historyCache.at < HISTORY_TTL_MS) return historyCache.promise;
+    const entry = historyCache = { at: t, promise: rules.history() };
+    entry.promise.catch(() => { if (historyCache === entry) historyCache = null; });
+    return entry.promise;
+  }
 
   async function limit(key, windowSeconds, max) {
     if (!(max > 0)) return;
@@ -117,7 +132,8 @@ export function createHandler({
     return data;
   }
 
-  async function ballot(req, res, method) {
+  // 投票、撤回、点亮、取消点亮共用：关闭、名单、限频、无感校验、观测者认定（第一次投票或点亮领新 ID）都是同一套
+  async function ballot(req, res, method, ops = { add: rules.vote, remove: rules.retract }) {
     if (isClosed()) throw new VoteError('closed');
     const { task, model, pow: answer } = await readBallotRequest(req);
     if (!rules.allowed(await list.get(), task, model)) throw new VoteError('not_votable');
@@ -128,7 +144,7 @@ export function createHandler({
     if (voter) await limit(`voter:${voter}`, 60, lim.voterPerMinute);
 
     if (method === 'DELETE') {
-      const body = await rules.retract(voter, task, model);
+      const body = await ops.remove(voter, task, model);
       if (voter) cookie(res, voter);
       return body;
     }
@@ -138,7 +154,7 @@ export function createHandler({
       voter = signer.newVoterId();
       await store.createVoter(voter, { issued: now(), ipHash });
     }
-    const body = await rules.vote(voter, task, model);
+    const body = await ops.add(voter, task, model);
     cookie(res, voter);
     return body;
   }
@@ -178,6 +194,10 @@ export function createHandler({
         if (method !== 'GET') throw new VoteError('method_not_allowed');
         return send(res, 200, await rules.tally(), 'public, max-age=30');
       }
+      if (route === 'history') {
+        if (method !== 'GET') throw new VoteError('method_not_allowed');
+        return send(res, 200, await history(), 'public, max-age=30');
+      }
       if (route === 'me') {
         if (method !== 'GET') throw new VoteError('method_not_allowed');
         const v = readVoter(req);
@@ -190,12 +210,16 @@ export function createHandler({
         if (method !== 'POST' && method !== 'DELETE') throw new VoteError('method_not_allowed');
         return send(res, 200, await ballot(req, res, method));
       }
+      if (route === 'light') {
+        if (method !== 'POST' && method !== 'DELETE') throw new VoteError('method_not_allowed');
+        return send(res, 200, await ballot(req, res, method, { add: rules.light, remove: rules.unlight }));
+      }
       throw new VoteError('not_found');
     } catch (e) {
       if (e instanceof VoteError) {
         const { retryAfter, ...extra } = e.extra;
         if (retryAfter) res.setHeader('Retry-After', String(retryAfter));
-        if (e.code === 'method_not_allowed') res.setHeader('Allow', route === 'vote' ? 'POST, DELETE' : 'GET');
+        if (e.code === 'method_not_allowed') res.setHeader('Allow', route === 'vote' || route === 'light' ? 'POST, DELETE' : 'GET');
         return send(res, errorStatus(e.code), errorBody(e.code, retryAfter ? { ...extra, retryAfter } : extra));
       }
       log.error?.(JSON.stringify({ at: 'handler', path, method, error: String(e?.stack ?? e) }));

@@ -4,6 +4,8 @@
 //   tallies  主键 task, model    列 n（原子加减）
 //   voters   主键 voter          列 issued、ipHash
 //   limits   主键 k, w           列 n（原子加一）；表上 TTL 一天，过期自动删除
+//   lights   主键 voter, task, model  列 at（点亮明细，有行就是亮着；取消就删行）
+//   ledger   主键 task, id       列 t、model、delta、fix（投票流水，只增不删；task 为 ~ledger-start 的那一行是起点标记）
 // 卷 key 在库里写成 <专题>:<卷 key>；tallies 里 <专题> 这一行记专题的观测者数。
 import TableStore from 'tablestore';
 
@@ -14,6 +16,8 @@ export const TABLES = {
   tallies: { pk: [['task', 'STRING'], ['model', 'STRING']], ttl: -1 },
   voters: { pk: [['voter', 'STRING']], ttl: -1 },
   limits: { pk: [['k', 'STRING'], ['w', 'INTEGER']], ttl: 86400 },
+  lights: { pk: [['voter', 'STRING'], ['task', 'STRING'], ['model', 'STRING']], ttl: -1 },
+  ledger: { pk: [['task', 'STRING'], ['id', 'STRING']], ttl: -1 },
 };
 
 // 只重试一定没写进去的错误；条件不满足（OTSConditionCheckFail）不重试，交给规则层重读再判
@@ -26,6 +30,7 @@ export function otsCode(err) {
   return /OTS[A-Za-z]+/.exec(String(err?.message ?? ''))?.[0] ?? null;
 }
 
+const LEDGER_START = '~ledger-start';
 const num = v => (v == null ? 0 : typeof v === 'number' ? v : v.toNumber());
 const attrs = row => Object.fromEntries((row?.attributes ?? []).map(a => [a.columnName, a.columnValue]));
 const pk = row => Object.fromEntries((row?.primaryKey ?? []).map(p => [p.name, p.value]));
@@ -177,6 +182,62 @@ export function createTablestore({ endpoint, instance, credentials, log = consol
       return conditional('putRow', { tableName: 'tallies', condition, primaryKey: [{ task }, { model }], attributeColumns: [{ n: Long.fromNumber(count) }] });
     },
 
+    async setLight(voter, task, model) {
+      await tables();
+      return conditional('putRow', {
+        tableName: 'lights',
+        condition: new Condition(Expect.EXPECT_NOT_EXIST, null),
+        primaryKey: [{ voter }, { task }, { model }],
+        attributeColumns: [{ at: Long.fromNumber(Date.now()) }],
+      });
+    },
+    async clearLight(voter, task, model) {
+      await tables();
+      return conditional('deleteRow', { tableName: 'lights', condition: new Condition(Expect.EXPECT_EXIST, null), primaryKey: [{ voter }, { task }, { model }] });
+    },
+    async listLights(voter) {
+      const rows = await range('lights', [{ voter }, { task: INF_MIN }, { model: INF_MIN }], [{ voter }, { task: INF_MAX }, { model: INF_MAX }]);
+      return rows.map(row => ({ task: pk(row).task, model: pk(row).model }));
+    },
+    async scanLights() {
+      const rows = await range('lights', [{ voter: INF_MIN }, { task: INF_MIN }, { model: INF_MIN }], [{ voter: INF_MAX }, { task: INF_MAX }, { model: INF_MAX }]);
+      return rows.map(row => ({ voter: pk(row).voter, task: pk(row).task, model: pk(row).model }));
+    },
+
+    async appendLedger({ task, id, t, model, delta, fix }) {
+      await tables();
+      await call('putRow', {
+        tableName: 'ledger',
+        condition: new Condition(Expect.IGNORE, null),   // 同一个主键再写是覆盖（补记重复执行）
+        primaryKey: [{ task }, { id }],
+        attributeColumns: [
+          { t: Long.fromNumber(t) }, { model }, { delta: Long.fromNumber(delta) },
+          ...(fix ? [{ fix: Long.fromNumber(1) }] : []),
+        ],
+      });
+    },
+    async scanLedger() {
+      const rows = await range('ledger', [{ task: INF_MIN }, { id: INF_MIN }], [{ task: INF_MAX }, { id: INF_MAX }]);
+      return rows.filter(row => !String(pk(row).task).startsWith('~')).map(row => {
+        const a = attrs(row), k = pk(row);
+        return { task: k.task, id: k.id, t: num(a.t), model: a.model, delta: num(a.delta), ...(a.fix != null && { fix: true }) };
+      });
+    },
+    async getLedgerStart() {
+      await tables();
+      const { row } = await call('getRow', { tableName: 'ledger', primaryKey: [{ task: LEDGER_START }, { id: '~' }], maxVersions: 1 });
+      return row?.primaryKey ? { at: num(attrs(row).at) } : null;
+    },
+    async putLedgerStart(at) {
+      await tables();
+      return conditional('putRow', {
+        tableName: 'ledger',
+        condition: new Condition(Expect.EXPECT_NOT_EXIST, null),
+        primaryKey: [{ task: LEDGER_START }, { id: '~' }],
+        attributeColumns: [{ at: Long.fromNumber(at) }],
+      });
+    },
+
     async createVoter(voter, { issued, ipHash }) {
       await tables();
       await call('putRow', {
@@ -184,6 +245,13 @@ export function createTablestore({ endpoint, instance, credentials, log = consol
         condition: new Condition(Expect.EXPECT_NOT_EXIST, null),
         primaryKey: [{ voter }],
         attributeColumns: [{ issued: Long.fromNumber(issued) }, { ipHash }],
+      });
+    },
+    async scanVoters() {
+      const rows = await range('voters', [{ voter: INF_MIN }], [{ voter: INF_MAX }]);
+      return rows.map(row => {
+        const a = attrs(row);
+        return { voter: pk(row).voter, issued: a.issued == null ? null : num(a.issued), ipHash: a.ipHash };
       });
     },
     async deleteVoter(voter) {

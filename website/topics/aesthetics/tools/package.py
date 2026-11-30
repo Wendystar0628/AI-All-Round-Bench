@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import io
 import html
 import json
 import mimetypes
@@ -42,7 +43,6 @@ TOPIC = 'aesthetics'
 CACHE = BENCH / 'website' / '.build-cache' / TOPIC
 PACKAGES = CACHE / 'packages'
 WORK = CACHE / 'package-work'
-TOOLS = ('package.py', 'verify.mjs', 'bundle.mjs')          # 改了这些就全部重做
 
 NO_DOWNLOAD = {'clay-render', 'mv-design'}                   # 白模渲染和 MV设计不提供下载（MV 作答里有第三方的角色插画和歌曲）
 MUST_SINGLE = {'creative-web'}                               # 创意网页设计必须是单个 html
@@ -71,7 +71,7 @@ NOTES = {
     'html': ('单个网页文件，下载后用 Chrome 打开即可观看。', 'A single HTML file: download it and open it in Chrome.'),
     'web-zip': ('压缩包：解压后按包里的打开说明，用本地网页服务器打开。',
                 'ZIP archive: unzip it and open it through a local web server, as the included guide explains.'),
-    'zip': ('压缩包：作品的全部文件。', "ZIP archive with all of the work's files."),
+    'zip': ('压缩包：作品的全部文件，PNG 等无损图转成 WebP。', "ZIP archive with all of the work's files; PNG and other lossless images are converted to WebP."),
 }
 GUIDE_NAME = '打开说明-How-to-open.txt'
 GUIDE = """打开说明
@@ -154,15 +154,9 @@ def submitted(task, answer: Path) -> list[str]:
     return out
 
 
-def tool_digest():
+def fingerprint(answer: Path, files):
+    """只看要放进包的作品文件（路径、大小、修改时间）；打包代码改了不自动重打，要重打用 --force。"""
     h = hashlib.sha256()
-    for name in TOOLS:
-        h.update((HERE / name).read_bytes())
-    return h.hexdigest()
-
-
-def fingerprint(answer: Path, files, tools):
-    h = hashlib.sha256(tools.encode())
     for rel in files:
         st = (answer / rel).stat()
         h.update(f'{rel}\0{st.st_size}\0{st.st_mtime_ns}\n'.encode())
@@ -402,6 +396,73 @@ def verify(answer: Path, single: Path, out: Path):
 
 # ---------- 压缩包 ----------
 
+LOSSLESS_IMAGES = {'.png', '.bmp', '.tif', '.tiff'}
+VIDEO_SUFFIXES = {'.mp4', '.webm', '.mov', '.mkv', '.avi', '.m4v'}   # 视频不进包（不传到 GitHub）
+TEXT_SUFFIXES = {'.html', '.htm', '.js', '.mjs', '.css', '.json', '.svg', '.md', '.txt', '.py', '.glsl', '.frag', '.vert'}
+WEBP_QUALITY = 80
+
+
+def to_webp(data):
+    """无损图转 WebP（质量 80、中档压缩速度），有透明就保留；认不出的图返回 None。"""
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            im.load()
+            keep_alpha = im.mode in ('RGBA', 'LA', 'PA') or 'transparency' in im.info
+            im = im.convert('RGBA' if keep_alpha else 'RGB')
+            buf = io.BytesIO()
+            im.save(buf, 'WEBP', quality=WEBP_QUALITY, method=4)
+            return buf.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
+
+
+def compress_images(members, web):
+    """包里的无损图（PNG、BMP、TIFF）换成 WebP。
+    - 普通压缩包：每张图转了变小就换。
+    - 网页作品的压缩包：代码或文本里按文件名写到的图，同名的一起换成 WebP，并把文本里的文件名一并改成 .webp，
+      作品照样打开；文本里没写到名字的图（如交付的分层图）也转，变小了就换。"""
+    texts = {arc for arc, _ in members if Path(arc).suffix.lower() in TEXT_SUFFIXES}
+    images = [arc for arc, _ in members if Path(arc).suffix.lower() in LOSSLESS_IMAGES]
+    data = dict(members)
+    if not web:
+        for arc in images:
+            webp = to_webp(data[arc])
+            if webp and len(webp) < len(data[arc]):
+                del data[arc]
+                data[Path(arc).with_suffix('.webp').as_posix()] = webp
+        return list(data.items())
+    corpus = '\n'.join(data[a].decode('utf-8', 'ignore') for a in texts)
+    groups = {}
+    for arc in images:
+        groups.setdefault(Path(arc).name, []).append(arc)
+    for name, arcs in groups.items():
+        if name not in corpus:
+            continue
+        converted = {arc: to_webp(data[arc]) for arc in arcs}
+        if not all(converted.values()):
+            continue
+        new = Path(name).with_suffix('.webp').name
+        pattern = re.compile(r'(?<![\w.\-])' + re.escape(name))
+        for arc, webp in converted.items():
+            del data[arc]
+            data[Path(arc).with_suffix('.webp').as_posix()] = webp
+        for arc in texts:
+            raw = data[arc]
+            try:
+                s = raw.decode('utf-8')
+            except UnicodeDecodeError:
+                continue
+            if name in s:
+                data[arc] = pattern.sub(new, s).encode('utf-8')
+    for arc in images:   # 文本里没写到名字的图（如交付的分层图）照普通压缩包处理
+        if arc in data:
+            webp = to_webp(data[arc])
+            if webp and len(webp) < len(data[arc]):
+                del data[arc]
+                data[Path(arc).with_suffix('.webp').as_posix()] = webp
+    return list(data.items())
+
+
 def write_zip(target: Path, top: str, members):
     """内容相同就得到完全相同的文件：条目按路径排序，时间戳、权限和压缩级别固定。"""
     tmp = target.with_suffix('.zip.tmp')
@@ -427,14 +488,14 @@ def write_json(path: Path, data):
     os.replace(tmp, path)
 
 
-def package(ident, task, answer: Path, tools, force):
+def package(ident, task, answer: Path, force):
     stem = f'{ident.id}_{task.key}'
     work = WORK / stem
     files = submitted(task, answer)
     if not files:   # 作答目录里只有平台发的东西：没交作品，不出包
         shutil.rmtree(work, ignore_errors=True)
         return None, False
-    fp = fingerprint(answer, files, tools)
+    fp = fingerprint(answer, files)
     state = read_json(work / 'state.json')
     if not force and state and state['fingerprint'] == fp and (PACKAGES / state['file']).is_file():
         return state, False
@@ -462,7 +523,8 @@ def package(ident, task, answer: Path, tools, force):
     if check and check['passed']:
         kind, note, file = 'html', NOTES['html'], f'{stem}.html'
     else:
-        members = [(rel, (copy / rel).read_bytes()) for rel in files]
+        members = compress_images([(rel, (copy / rel).read_bytes()) for rel in files
+                                   if Path(rel).suffix.lower() not in VIDEO_SUFFIXES], web=check is not None)
         if check:
             members.append((GUIDE_NAME, GUIDE.encode('utf-8')))
         file = f'{stem}.zip'
@@ -496,7 +558,7 @@ def main():
         if not any(value in (t.key, t.name) for t in tasks):
             raise SystemExit(f'没有可下载的题 {value}')
 
-    tools, entries, stems, problems = tool_digest(), [], set(), []
+    entries, stems, problems = [], set(), []
     for ident in people:
         for task in tasks:
             stem, answer = f'{ident.id}_{task.key}', layout.answer_dir(task.ref(ident.key))
@@ -505,7 +567,7 @@ def main():
                       and (not args.task or any(v in (task.key, task.name) for v in args.task)))
             # 作答目录清理掉以后沿用上次的包（同作品图）；要撤下一个包，删掉 package-work/<包名> 再运行
             if chosen and answer.is_dir():
-                state, built = package(ident, task, answer, tools, args.force)
+                state, built = package(ident, task, answer, args.force)
                 if state is None:
                     print(f'跳过  {stem}：作答目录里没有模型交的文件', flush=True)
                     continue

@@ -174,14 +174,19 @@ html:not(.ae-scrolled) body:has(.tk[data-tone="light"]) .ae-head .ae-nav-item:ho
 
 /* ================= 作品 ================= */
 .tk-works { max-width: calc(var(--max) + 2 * var(--margin)); margin: 0 auto; padding: clamp(8px, 2vw, 40px) var(--margin) 0; scroll-margin-top: 0; }
-/* 左栏：小节标题、一排页签；右栏：上面是本卷票选（折起来的纸签，投过票后展开成星表），下面是停在页签那一排右端的观测票。
+/* 左栏：小节标题、一排页签；右栏：上面是本卷票选（折起来的纸签，投过票后展开成星表），下面是停在页签那一排右端的观测票
+   （票面写明选中的页签那一位的作品，票根就是投票的按钮）。
    两栏等高、各自上下撑开：星表展开时只占右栏里本来空着的地方，页签不跟着跳 */
 .tk-works-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: clamp(32px, 4vw, 72px); }
 .tk-works-top:not(:has(.tk-works-side > :not([hidden]))) { grid-template-columns: minmax(0, 1fr); }
 .tk-works-main { display: flex; flex-direction: column; justify-content: space-between; gap: 44px; min-width: 0; }
 .tk-works-side { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; gap: 14px; }
 .tk-works-side > .ae-ballot { margin: 0 6px 10px 0; }
+/* 右栏先留出星表展开后的高度（表头一段 + 每行 33px，加上观测票）：投出第一票、纸签展开成星表时页签和观测票都不跟着往下跳 */
+.tk-works-side:has(.ae-rank) { min-height: calc(312px + 33px * var(--rank-rows, 0)); }
 .tk-tabs { display: flex; flex-wrap: wrap; gap: 22px clamp(20px, 2.6vw, 40px); min-width: 0; }
+.tk-tabcell { display: grid; justify-items: start; align-content: start; }     /* 一张页签，下面一颗点亮星（不在页签的链接里） */
+.tk-tablight { margin: 2px 0 0 -2px; }
 .tk-tab { position: relative; display: grid; gap: 12px; width: 220px; padding-bottom: 12px; color: inherit; text-decoration: none; opacity: 0.62; transition: opacity var(--ae-t-hover); }
 .tk-tab .ae-plate-paper { padding: 5px; }
 .tk-tab .ae-plate-paper img { object-fit: cover; object-position: 50% 12%; }
@@ -193,15 +198,21 @@ html:not(.ae-scrolled) body:has(.tk[data-tone="light"]) .ae-head .ae-nav-item:ho
 .no-js .tk-tab,
 .tk-works:not(.is-tabbed) .tk-tab { opacity: 1; }
 
+.tk-works-top { scroll-margin-top: 20px; }   /* 带 #m-<型号id> 进来时滚到这里（页头已由 html 的 scroll-padding-top 让出） */
 .tk-panels { margin-top: 56px; }
+/* 进页面时一个都没选：作品区只露这一句（前面一个印着的虚圆孔位，和观测票上的空孔位一样），四张页签就是要选的图版 */
+.tk-pickhint { display: flex; align-items: center; gap: 12px; max-width: 46em; padding: 18px 0 8px; font-size: 15px; line-height: 1.7; letter-spacing: 0.06em; color: var(--ae-text-2); }
+html[lang="en"] .tk-pickhint { font: italic 400 17px/1.6 var(--f-didone); letter-spacing: 0.01em; }
+.tk-pickhint[hidden] { display: none; }
+.tk-pickhint .mark { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 1px dashed rgba(201, 170, 104, 0.6); }
 .tk-panel + .tk-panel { margin-top: 96px; }
 .is-tabbed .tk-panel + .tk-panel { margin-top: 0; }
 .tk-panel[hidden] { display: none; }
 .tk-panel.is-swap { animation: tk-in 0.4s var(--ae-ease-land); }
 @keyframes tk-in { from { opacity: 0; transform: translateY(6px); } }
 .tk-panel-head { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 24px 40px; margin-bottom: 40px; }
-.tk-get { display: flex; align-items: center; flex-wrap: wrap; gap: 16px clamp(24px, 3vw, 48px); }   /* 打孔钮在取件票左边 */
-.tk-get > .ae-ticket { flex: none; width: 380px; max-width: 100%; }   /* 票宽写定：不然百分比宽度会让打孔钮和票折成两行 */
+.tk-get { display: flex; align-items: center; flex-wrap: wrap; gap: 16px clamp(24px, 3vw, 48px); }
+.tk-get > .ae-ticket { flex: none; width: 380px; max-width: 100%; }
 .tk-who { display: grid; gap: 8px; justify-items: start; }
 .tk-who .ae-model--l { font-size: 30px; }
 .tk-meta { display: flex; flex-wrap: wrap; gap: 2px 18px; font-size: 13.5px; letter-spacing: 0.04em; color: var(--ae-text-2); }
@@ -282,8 +293,9 @@ html[lang="en"] .tk-vol-dir { font: 500 11px/1 var(--f-didone); letter-spacing: 
   .tk-works-top .ae-ballot { order: 4; justify-self: start; margin: 0 0 4px 6px; }
 }
 @media (max-width: 760px) {
-  .tk-tabs { flex-wrap: nowrap; overflow-x: auto; margin: 0 calc(-1 * var(--margin)); padding: 0 var(--margin) 8px; scroll-snap-type: x mandatory; scrollbar-width: none; }
-  .tk-tab { flex: none; width: 168px; scroll-snap-align: start; }
+  .tk-tabs { flex-wrap: nowrap; overflow-x: auto; margin: 0 calc(-1 * var(--margin)); padding: 0 var(--margin) 8px; scroll-padding-inline: var(--margin); scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .tk-tabcell { flex: none; scroll-snap-align: start; }
+  .tk-tab { width: 168px; }
   .tk-vols { grid-template-columns: 1fr; }
   .tk-vol--next { justify-items: start; text-align: left; }
   .tk-vol-body { grid-template-columns: auto minmax(0, 1fr) auto; }

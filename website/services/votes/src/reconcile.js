@@ -2,14 +2,13 @@
 // 先读 tallies 再扫 ballots，每一行按「读到的旧值」条件写：对账途中有人投票、计数变了，
 // 那一行就跳过，留给下一次对账，不会把新加的一票盖掉。
 // 清票：维护用，删掉一卷（或一卷里某一件作品）的票，再对账。
-import { VOTERS } from './rules.js';
+import { LIGHT, VOTERS } from './rules.js';
+import { newEntryId } from './ledger.js';
 
 const k2 = (a, b) => `${a}\u0000${b}`;
 
-export async function reconcile(store) {
-  const before = await store.listTallies();
-  const ballots = await store.scanBallots();
-
+/** 从全部选票和点亮明细算出该有的计数：Map<卷或专题\0型号、~voters 或 ~light:型号, 数>（内存票箱载入种子时也用它） */
+export function wantedTallies(ballots, lights = []) {
   const want = new Map();
   const bump = (task, model) => want.set(k2(task, model), (want.get(k2(task, model)) ?? 0) + 1);
   const topicVoters = new Map();
@@ -22,6 +21,16 @@ export async function reconcile(store) {
     topicVoters.get(topic).add(b.voter);
   }
   for (const [topic, set] of topicVoters) want.set(k2(topic, VOTERS), set.size);
+  for (const l of lights) bump(l.task, LIGHT + l.model);   // 每件作品的点亮数 = 明细行数
+  return want;
+}
+
+export async function reconcile(store, { now = Date.now } = {}) {
+  const ledgerStarted = !!await store.getLedgerStart();   // 起点标记之前（还没补记）不核对流水
+  const before = await store.listTallies();
+  const ballots = await store.scanBallots();
+  const lights = await store.scanLights();
+  const want = wantedTallies(ballots, lights);
 
   let fixed = 0, skipped = 0;
   const seen = new Set();
@@ -37,7 +46,25 @@ export async function reconcile(store) {
     const [task, model] = id.split('\u0000');
     (await store.setTally(task, model, n, null)) ? fixed++ : skipped++;
   }
-  return { ballots: ballots.length, rows: want.size, fixed, skipped };
+  const ledgerFixed = ledgerStarted ? await fixLedger(store, want, now()) : 0;
+  return { ballots: ballots.length, lights: lights.length, rows: want.size, fixed, skipped, ledgerFixed };
+}
+
+// 流水按卷按作品求和应当等于计票：对不上的补一笔修正流水（增减 = 差值，fix 标记），让曲线终点和计票一致。
+// 对账途中有人投票造成的出入，由下一次对账再修正。
+async function fixLedger(store, want, t) {
+  const sums = new Map();
+  for (const e of await store.scanLedger()) sums.set(k2(e.task, e.model), (sums.get(k2(e.task, e.model)) ?? 0) + e.delta);
+  let fixed = 0;
+  for (const id of new Set([...want.keys(), ...sums.keys()])) {
+    const [task, model] = id.split('\u0000');
+    if (model === VOTERS || model.startsWith(LIGHT)) continue;
+    const diff = (want.get(id) ?? 0) - (sums.get(id) ?? 0);
+    if (!diff) continue;
+    await store.appendLedger({ task, id: newEntryId(t), t, model, delta: diff, fix: true });
+    fixed++;
+  }
+  return fixed;
 }
 
 export async function purge(store, { topic, task, model = null, limits = false }) {

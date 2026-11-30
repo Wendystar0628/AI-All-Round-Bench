@@ -48,6 +48,8 @@
 
 ## 压缩包
 
+包里的 PNG、BMP、TIFF 转成 WebP（质量 80，中档压缩速度，保留透明）：普通压缩包每张图转了变小就换；网页作品的压缩包里，代码或文本按文件名写到的图一起换成 WebP，文本里的文件名同时改成 .webp，作品照样打开；没写到名字的图（如交付的分层图）也转，变小了就换。JPG 本来就是压缩格式，原样放。视频（mp4、webm、mov 等）不进包，不传到 GitHub。
+
 内容相同就生成完全相同的文件：条目按路径排序，时间戳固定为 1980-01-01 00:00，权限 0644，Deflate 9 级。包里有一层和文件名同名的文件夹，文件名按 UTF-8 记录。
 
 ## 产物和清单
@@ -92,7 +94,7 @@ python website/topics/aesthetics/tools/package.py --force                       
 ```
 
 - `--model` 收型号键或网址标识，`--task` 收题 key 或题名，都可以重复，做的是给出的型号和题的组合；不给就全做。
-- 来源没变就沿用上次的包：比的是要放进包的文件清单、大小和修改时间，加上 `package.py`、`verify.mjs`、`bundle.mjs` 三个文件的内容。改了打包规则会全部重做。
+- 来源没变就沿用上次的包：比的是要放进包的文件清单、大小和修改时间。改了打包规则不会自动重打，需要时加 `--force`（可配 `--task`、`--model` 只重打相关的包）。
 - 重打一个包时旧包留在原处，新包做好后原子替换；每次运行最后按当前登记重写清单，再删掉不在清单里的包和工作目录。所以打包中途导出，拿到的是完整的旧包。
 - 需要：本机 Chrome（路径登记在 `orchestrator/machine.json` 的 `runtime.chrome`）、Node 22 以上、Python 的 Pillow 和 numpy；第一次在 `website/topics/aesthetics/` 运行 `npm install` 装 esbuild（和网站的 Vite 一起装）。比对用 Chrome 自己的临时配置目录，结束时只关自己起的进程。
 - 现有的包和比对结果看 `packages/manifest.json` 和各包的 `package-work/<包名>/state.json`。

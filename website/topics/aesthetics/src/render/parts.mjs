@@ -462,7 +462,7 @@ export function volumesTitle(ctx) {
 
 /* ---------- 观测者票选（docs/votes.md）----------
    构建时画好骨架，src/client/votes.js 只填票数、切状态。名次只出现在本卷票选（rankTable）和票选页（voteTotals、voteMatrix），
-   别处最多一句票数（voteCount、voteTotal）。要靠脚本才有意义的部件（观测票、打孔钮、页签上的小孔、本卷票选）
+   别处最多一句票数（voteCount、voteTotal）。要靠脚本才有意义的部件（观测票、页签上的小孔、本卷票选）
    带 data-vote-ui 和 hidden：脚本接上票箱以后才露出来，没有脚本时不出现。暂停公示时一律不画。
    文案都在 src/i18n/<语言>/votes.json，浏览器脚本要用的那一份由 votesConfig 写进页面。 */
 
@@ -484,8 +484,9 @@ export function rankOrder(values) {
 export function votesConfig(ctx) {
   if (votesOff(ctx)) return '';
   const v = ctx.data.votes;
-  const models = Object.fromEntries(ctx.data.models.map((m) => [m.id, { name: m.display_name ?? m.name, short: m.short ?? m.name }]));
-  const json = JSON.stringify({ api: ctx.votesApi, lang: ctx.lang, votable: v.votable, snapshot: v.snapshot, models, t: { ...ctx.raw('votes'), observers: ctx.raw('home.facts.observers') } });
+  const models = Object.fromEntries(ctx.data.models.map((m) => [m.id, { name: m.display_name ?? m.name, plain: m.name, short: m.short ?? m.name }]));
+  const titles = Object.fromEntries(ctx.data.categories.flatMap((c) => c.tasks).map((t) => [t.key, ctx.nameOf(t)]));   // 读屏播报里写作品名
+  const json = JSON.stringify({ api: ctx.votesApi, lang: ctx.lang, votable: v.votable, snapshot: v.snapshot, models, titles, t: { ...ctx.raw('votes'), observers: ctx.raw('home.facts.observers') } });
   return `<script type="application/json" id="ae-votes">${json.replace(/</g, '\\u003c')}</script><p class="sr-only" data-vote-live aria-live="polite"></p>`;
 }
 
@@ -493,62 +494,91 @@ export function votesConfig(ctx) {
 const HOLE = `<svg viewBox="0 0 28 28" aria-hidden="true" focusable="false"><path class="shade" d="M24.4 13.1 A10.5 10.5 0 0 1 9.9 23.7"/><circle class="pit" cx="14" cy="14" r="8.3"/><path class="wall" d="M21.1 16.6 A7.6 7.6 0 0 1 6.9 16.6"/><circle class="ring" cx="14" cy="14" r="9.4" pathLength="1"/><path class="lit" d="M5.2 10.8 A9.4 9.4 0 0 1 10.8 5.2"/></svg>`;
 
 /**
- * 观测票（本卷的一张纸票，停在页签那一排的右端）：和观测卡、取件票同一家——纸纹、接触阴影、一列打孔，
- * 票面微型印刷 OBSERVER · BALLOT、No. 01/10、TWO PUNCHES PER VOLUME；票根是这一卷世界色最深的一档，写「投票」。
- * 票面两个孔位（细印的虚圆）：投出一票就打穿一个，孔下盖印那位设计师的简称（亮底的题用这一题的墨，暗底的用世界色最深的一档）。
- * 打穿的孔是按钮，点了撤回那一票。这一卷没有能投的作品时不画。
+ * 观测票票面上选中的那一件：贴一张小图版（作品的封面，没有图时是空纸心）、二等的设计师名、作品名；一件一块，脚本只露选中的那一块。
+ * view 为真时（投票页）作品名下面多一个「去看作品」，进题目页并选中这一件（#m-<型号id>）。
  */
-export function ballot(ctx, entry) {
+function ballotPick(ctx, w, current, view) {
+  const paper = w.cover ? img(ctx, w.cover, { alt: '' }) : blankPaper(w.task.category);
+  const go = view
+    ? `<a class="ae-bt-view" href="${esc(ctx.href(w.task.path))}#m-${esc(w.model.id)}"><span aria-hidden="true">${esc(vt(ctx, 'ballot.view'))}</span><span class="sr-only">${esc(vt(ctx, 'ballot.viewSr', { name: w.model.display_name, title: ctx.nameOf(w.task) }))}</span></a>`
+    : '';
+  return `<span class="ae-bt-pick" data-who="${esc(w.model.id)}"${w.model.id === current ? '' : ' hidden'}>
+        <span class="ae-bt-plate ae-plate-paper ae-sheet" aria-hidden="true">${paper}</span>
+        <span class="ae-bt-pick-text">
+          <span class="k">${esc(vt(ctx, 'ballot.picked'))}</span>
+          <span class="who">${modelName(ctx, w.model)}</span>
+          <span class="wk">${esc(vt(ctx, 'ballot.work', { title: ctx.nameOf(w.task) }))}</span>
+          ${go}
+        </span>
+      </span>`;
+}
+
+/** 还没选作品时票面上的那一块：一张空纸心的小图版、「还没选作品」和这一卷的题名（怎么选写在下面那一句里） */
+function ballotNone(ctx, entry, current) {
+  return `<span class="ae-bt-pick is-empty" data-who=""${current ? ' hidden' : ''}>
+        <span class="ae-bt-plate ae-plate-paper ae-sheet" aria-hidden="true">${blankPaper(entry.category)}</span>
+        <span class="ae-bt-pick-text">
+          <span class="k">${esc(vt(ctx, 'ballot.picked'))}</span>
+          <span class="who is-empty">${esc(vt(ctx, 'ballot.nonePick'))}</span>
+          <span class="wk">${esc(vt(ctx, 'ballot.work', { title: ctx.nameOf(entry) }))}</span>
+        </span>
+      </span>`;
+}
+
+/**
+ * 观测票（这一卷的一张纸票）：和观测卡、取件票同一家——纸纹、接触阴影、一列打孔，票根是这一卷世界色最深的一档。
+ * 票面上写明选中的是哪一件（小图版、设计师名、作品名），下面一句现在能做什么；票根是一个真的按钮，按下就把一票投给选中的那一件，
+ * 已投的再按一次撤回。选中跟着页面走：题目页是选中的设计师页签，投票页是这一卷里点选的那一张图版（都经 ae:pick 告诉 votes.js）。
+ * 进页面时什么都没选（不替观测者挑）：票面写「还没选作品」，票根按不下去；带着选中的地址进来时才有 current。
+ * 票面最下面三个孔位（细印的虚圆）：投出一票就打穿一个，孔旁盖印那位设计师的名字；打穿的孔也是按钮，点了撤回那一票。
+ * view 为真时（投票页）选中的那一件下面多一个「去看作品」。这一卷没有能投的作品时不画。
+ */
+export function ballot(ctx, entry, { current = '', cls = '', view = false } = {}) {
   if (votesOff(ctx) || !entry.votable?.length) return '';
   const cat = entry.category, s = cat.skin;
   const light = s.tone === 'light';
-  const id = ctx.uid('bt');
+  const id = ctx.uid('bt'), say = ctx.uid('bs');
+  const first = current || '';
   const slot = (i) => `<span class="ae-bt-slot" data-slot="${i}">
-        <svg class="ae-bt-mark" viewBox="0 0 28 28" aria-hidden="true" focusable="false"><circle cx="14" cy="14" r="9.6"/></svg>
-        <button type="button" class="ae-bt-hole" hidden>${HOLE}<span class="sr-only" data-hole-sr></span></button>
-        <i class="ae-bt-chad" aria-hidden="true"></i><i class="ae-bt-patch" aria-hidden="true"></i>
-        <span class="ae-bt-who" aria-hidden="true"><span class="nm" data-hole-who></span><span class="un">${esc(vt(ctx, 'ballot.undo'))}</span></span>
-      </span>`;
-  return `<div class="ae-ballot" data-ballot="${esc(entry.key)}" data-vote-ui hidden role="group" aria-labelledby="${id}" tabindex="-1" style="--stub:${s.worldDeep};--stamp:${light ? s.ink : s.worldDeep}${light ? `;--card-ink:${s.ink}` : ''}">
+          <span class="ae-bt-pit">
+            <svg class="ae-bt-mark" viewBox="0 0 28 28" aria-hidden="true" focusable="false"><circle cx="14" cy="14" r="9.6"/></svg>
+            <button type="button" class="ae-bt-hole" hidden>${HOLE}<span class="sr-only" data-hole-sr></span></button>
+            <i class="ae-bt-chad" aria-hidden="true"></i><i class="ae-bt-patch" aria-hidden="true"></i>
+          </span>
+          <span class="ae-bt-who" aria-hidden="true"><span class="nm" data-hole-who></span><span class="un">${esc(vt(ctx, 'ballot.undo'))}</span></span>
+        </span>`;
+  return `<div class="ae-ballot${cls ? ` ${cls}` : ''}" data-ballot="${esc(entry.key)}" data-current="${esc(first ?? '')}" data-title="${esc(ctx.nameOf(entry))}" data-vote-ui hidden role="group" aria-labelledby="${id}" tabindex="-1" style="--stub:${s.worldDeep};--stamp:${light ? s.ink : s.worldDeep}${light ? `;--card-ink:${s.ink}` : ''}">
     <span class="face ae-sheet">
-      <span class="ae-card-top" aria-hidden="true"><span>${esc(vt(ctx, 'ballot.head'))}</span></span>
-      <span class="ae-bt-body">
-        <span class="ae-card-no" aria-hidden="true"><i>No.</i><b>${pad2(cat.no)}</b><small>/${pad2(ctx.data.categories.length)}</small></span>
-        <span class="ae-bt-slots">${slot(0)}${slot(1)}</span>
+      <span class="ae-card-top" aria-hidden="true"><span>${esc(vt(ctx, 'ballot.head'))}</span><span>No. ${pad2(cat.no)} / ${pad2(ctx.data.categories.length)}</span></span>
+      <span class="ae-bt-picks">${ballotNone(ctx, entry, first)}${entry.works.map((w) => ballotPick(ctx, w, first, view)).join('')}</span>
+      <span class="ae-bt-say" id="${say}" data-ballot-say></span>
+      <span class="ae-bt-foot">
+        <span class="ae-bt-slots">${slot(0)}${slot(1)}${slot(2)}</span>
+        <span class="ae-bt-left" data-ballot-left></span>
       </span>
-      <span class="ae-card-foot" aria-hidden="true"><span class="ae-bt-rule">${esc(vt(ctx, 'ballot.rule'))}</span><span class="ae-bt-closed">${esc(vt(ctx, 'ballot.closed'))}</span>${dots32}</span>
     </span>
     <span class="perf" aria-hidden="true"></span>
-    <span class="stub" aria-hidden="true"><b>${esc(vt(ctx, 'ballot.stub'))}</b>${ctx.lang === 'zh' ? `<small>${esc(vt(ctx, 'ballot.stubEn'))}</small>` : ''}</span>
+    <button type="button" class="stub" data-ballot-go aria-describedby="${say}"><b data-go-text>${esc(vt(ctx, 'ballot.stub'))}</b>${ctx.lang === 'zh' ? `<small data-go-en aria-hidden="true">${esc(vt(ctx, 'ballot.stubEn'))}</small>` : ''}</button>
     <span class="sr-only" id="${id}" data-ballot-sr>${esc(vt(ctx, 'ballot.sr0'))}</span>
   </div>`;
 }
 
-/** 打孔钮上的那枚黄铜打孔器：圆的冲头、两根钳柄、一颗销钉；暗的身子，受光一侧一根细亮边 */
-const PUNCH = `<svg viewBox="0 0 46 26" focusable="false"><g class="jaw"><path class="body" d="M14.4 8.6 42.2 3.2Q44.6 2.8 44.4 4.8L44.1 5.7Q43.8 6.7 42.6 7L15.9 12.4Z"/><path class="edge" d="M15 8.5 42.2 3.3"/></g><path class="body" d="M14.4 17.4 42.2 22.8Q44.6 23.2 44.4 21.2L44.1 20.3Q43.8 19.3 42.6 19L15.9 13.6Z"/><circle class="body" cx="9" cy="13" r="7.4"/><path class="edge" d="M2.1 10.3A7.4 7.4 0 0 1 6.4 6.1"/><circle class="die" cx="9" cy="13" r="2.6"/><circle class="bolt" cx="16" cy="13" r="1.5"/></svg>`;
-
 /**
- * 打孔钮（每位设计师的作品区里，取件票旁边）：一枚黄铜打孔器和一句「投这一件」，是真的 <button aria-pressed>。
- * 已投：打孔器旁边一个打穿的小孔，字改成「已投 · 撤回」；这一卷两孔都用掉、这件又不是你投的：压暗，「两孔已用」，
- * 悬停或聚焦时浮出纸签「撤回一票就能改投」；票箱连不上：压暗，「票箱暂时关着」。不能投的作品不画。
+ * 投票页里一卷的一件作品：一张能点选的小图版（封面、纸边）和设计师名，是 <button aria-pressed>；选中的受光、底下一根这一卷点亮色的短线，
+ * 投过的右上角一个打穿的小孔。点了就让这一卷的观测票选中它（votes.js 接）。
  */
-export function punch(ctx, w) {
-  if (votesOff(ctx) || !w.votable) return '';
-  const hint = ctx.uid('ph');
-  return `<span class="ae-punch" data-vote-ui hidden>
-    <button type="button" class="ae-punch-btn" data-punch="${esc(w.task.key)}/${esc(w.model.id)}" data-hint="${hint}" aria-pressed="false">
-      <span class="ae-punch-tool" aria-hidden="true">${PUNCH}<i class="ae-punch-hole"></i></span>
-      <span class="ae-punch-label"><span class="sr-only">${esc(vt(ctx, 'punch.who', { name: w.model.display_name }))}</span><span data-punch-text>${esc(vt(ctx, 'punch.vote'))}</span></span>
-    </button>
-    <span class="ae-punch-hint ae-sheet" id="${hint}" role="tooltip">${esc(vt(ctx, 'punch.spentHint'))}</span>
-    <span class="ae-punch-note" data-punch-note></span>
-  </span>`;
+export function pick(ctx, w, { pressed = false } = {}) {
+  return `<button type="button" class="ae-pick" data-pick="${esc(w.task.key)}/${esc(w.model.id)}" aria-pressed="${pressed}">
+      ${coverPlate(ctx, w, { label: false, alt: '' })}
+      ${modelBadge(ctx, w.model, { href: false, size: 's' })}
+      ${voteMark(ctx, w)}
+    </button>`;
 }
 
-/** 页签小图版右上角打穿的小孔：你投过这位设计师（读屏读作「（已投）」，跟在页签的名字后面） */
+/** 页签、投票页图版右上角打穿的小孔：你投过这位设计师（读屏读作「（已投）」，跟在名字后面） */
 export function voteMark(ctx, w) {
   if (votesOff(ctx) || !w.votable) return '';
-  return `<i class="ae-tabhole" data-vote-mark="${esc(w.task.key)}/${esc(w.model.id)}" hidden><span class="sr-only">${esc(vt(ctx, 'punch.markSr'))}</span></i>`;
+  return `<i class="ae-tabhole" data-vote-mark="${esc(w.task.key)}/${esc(w.model.id)}" hidden><span class="sr-only">${esc(vt(ctx, 'ballot.markSr'))}</span></i>`;
 }
 
 /**
@@ -701,4 +731,56 @@ export function voteMatrix(ctx) {
       </div>
     </div>
     <ol class="ae-mcards" data-vote-cards${has ? '' : ' hidden'}>${cards}</ol>`;
+}
+
+/* ---------- 点亮（docs/votes.md 第十五节）----------
+   和投票分开：每件作品每位观测者能点亮一次，再按一下取消；同一卷点亮几件都行，不占投票名额，不计入名次。公开的只有每件作品的点亮数。
+   样子是一颗小四芒星：没点亮时是发丝描边，点亮了变成亮的；旁边写点亮的人数。只给能投的作品（名单里的）。 */
+
+/** 点亮用的四芒星（设计系统的 star4，和星座、芒星同一种） */
+const LIGHT_STAR = () => `<svg class="ae-light-star" viewBox="0 0 16 18.56" aria-hidden="true" focusable="false"><path d="${AEOrn.star4(8, 9.28, 16, 18.56)}"/></svg>`;
+
+/**
+ * 点亮按钮：一颗四芒星和人数，<button aria-pressed>；读屏读「点亮这件作品，已有 N 人点亮」。
+ * 带 data-vote-ui 和 hidden：脚本接上票箱才露出来；票箱连不上时星压暗、按不下去。进页面时不替观测者点亮任何一件。
+ *   lightButton(ctx, work)   lightButton(ctx, work, { cls: 'is-small' })
+ */
+export function lightButton(ctx, w, { cls = '' } = {}) {
+  if (votesOff(ctx) || !w.votable) return '';
+  const n = ctx.data.votes.lights(w.task.key, w.model.id);
+  return `<button type="button" class="ae-light${cls ? ` ${cls}` : ''}" data-light="${esc(w.task.key)}/${esc(w.model.id)}" data-vote-ui hidden aria-pressed="false" aria-label="${esc(vt(ctx, 'light.sr', { n }))}">${LIGHT_STAR()}<span class="n" data-light-n aria-hidden="true">${n}</span></button>`;
+}
+
+/** 一句点亮数（设计师页每一卷那一段）：一颗星和人数，不是按钮；发布时没有快照的先不露，等脚本取到 */
+export function lightCount(ctx, w) {
+  if (votesOff(ctx) || !w.votable) return '';
+  const v = ctx.data.votes, n = v.lights(w.task.key, w.model.id);
+  return `<span class="ae-lightcount" data-light-count="${esc(w.task.key)}/${esc(w.model.id)}"${v.snapshot ? '' : ' hidden'}>${LIGHT_STAR()}<span data-light-n aria-hidden="true">${n}</span><span class="sr-only" data-light-sr>${esc(vt(ctx, 'light.count', { n }))}</span></span>`;
+}
+
+/**
+ * 人气（得票详情页）：按点亮数排的作品小榜，只列前十件，写明点亮不计入名次。每行一颗星和人数、设计师、卷号简称和题名，链到那件作品。
+ * 构建时按发布时的快照排好，脚本取到计票后换成实时的；还没有人点亮时写一句。
+ */
+export function lightBoard(ctx) {
+  if (votesOff(ctx)) return '';
+  const v = ctx.data.votes;
+  const works = ctx.data.categories.flatMap((c) => c.tasks).flatMap((t) => t.votable);
+  const order = works.map((w, i) => ({ w, i, n: v.lights(w.task.key, w.model.id) })).sort((a, b) => b.n - a.n || a.i - b.i);
+  const shown = order.filter((o) => o.n > 0).length;
+  const rows = order.map(({ w, i, n }, k) => {
+    const cat = w.task.category;
+    return `<li class="ae-pop-row" data-light-row="${esc(w.task.key)}/${esc(w.model.id)}" data-i="${i}" style="--lit:${cat.skin.lit}"${k < 10 && n > 0 ? '' : ' hidden'}>
+        <a href="${esc(ctx.href(w.task.path))}#m-${esc(w.model.id)}">
+          <span class="ae-pop-n">${LIGHT_STAR()}<b data-light-n>${n}</b></span>
+          <span class="ae-pop-who">${modelName(ctx, w.model)}</span>
+          <span class="ae-pop-wk"><i>${pad2(cat.no)}</i>${esc(ctx.shortOf(cat))} · ${esc(ctx.nameOf(w.task))}</span>
+          <span class="sr-only" data-light-sr>${esc(vt(ctx, 'light.row', { name: w.model.display_name, title: ctx.nameOf(w.task), n }))}</span>
+        </a>
+      </li>`;
+  }).join('');
+  return `<div class="ae-pop" data-light-board>
+      <ol class="ae-pop-rows">${rows}</ol>
+      <p class="ae-pop-none" data-light-none${shown ? ' hidden' : ''}>${esc(vt(ctx, 'light.none'))}</p>
+    </div>`;
 }

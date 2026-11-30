@@ -11,13 +11,15 @@ const logoDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'vendor', 'l
 export const REPO = 'https://github.com/Wendystar0628/AI-All-Round-Bench';
 export const ICP = { text: '蜀ICP备2025171371号-1', url: 'https://beian.miit.gov.cn/' };
 
-/** 页头导航：像一本书的目录，罗马数字 + 中文 + 小号英文。题目页属于「卷目」，型号页属于「设计师」 */
+/** 页头导航：像一本书的目录，罗马数字 + 中文 + 小号英文。题目页属于「卷目」，型号页属于「设计师」；
+ *  「票选」是投票页（vote/，线上地址贴进视频，不改），「得票详情」是总得票、增长曲线和星表（votes/），两个并列的入口 */
 export const NAV = [
   { key: 'volumes', no: 'I', path: 'volumes/', pages: ['volumes', 'task'] },
   { key: 'observers', no: 'II', path: 'models/', pages: ['observers', 'model'] },
   { key: 'judges', no: 'III', path: 'judges/', pages: ['judges'] },
-  { key: 'votes', no: 'IV', path: 'votes/', pages: ['votes'] },
-  { key: 'about', no: 'V', path: 'about/', pages: ['about'] },
+  { key: 'vote', no: 'IV', path: 'vote/', pages: ['vote'] },
+  { key: 'votes', no: 'V', path: 'votes/', pages: ['votes'] },
+  { key: 'about', no: 'VI', path: 'about/', pages: ['about'] },
 ];
 
 /** 语言：中文在根路径、英文在 en/；选择记在 localStorage 的 octa.lang（总站和各专题共用）。
@@ -40,7 +42,7 @@ export function langSwitch(ctx, cls) {
     </div>`;
 }
 
-/** 导航的四项：一个链接里是罗马数字、中文和小号英文（英文页只写英文）。drop 为真时（页头），「卷目」带一张悬停展开的十卷目录 */
+/** 导航的六项：一个链接里是罗马数字、中文和小号英文（英文页只写英文）。drop 为真时（页头），「卷目」带一张悬停展开的十卷目录 */
 function navItems(ctx, cls, drop = false) {
   const page = ctx.route.page;
   return NAV.map((n) => {

@@ -12,31 +12,44 @@
 | 位置 | 内容 |
 |---|---|
 | `src/handler.js` | `createHandler(...)`：路由、Cookie、限频、无感校验、错误回复 |
-| `src/rules.js` | 投票规则（每卷两票、不重复、撤回、名单校验），两种存储共用 |
-| `src/reconcile.js` | 对账（从 `ballots` 重算 `tallies`）、清票 |
+| `src/rules.js` | 投票规则（每卷三票、不重复、撤回、名单校验）、点亮、计票、写投票流水、`history` 的算法，两种存储共用 |
+| `src/ledger.js` | 投票流水：条目主键、起点补记（`ledgerBackfill`，内存票箱载种子也用它的 `backfillEntries`） |
+| `src/reconcile.js` | 对账（从 `ballots` 重算 `tallies`，算法 `wantedTallies` 也给内存票箱载种子用；核对流水）、清票 |
 | `src/signing.js` | 观测者 ID 的签名、IP 加盐哈希、维护口令、无感校验的小题 |
 | `src/votable.js` | 能投的名单：网址 / 函数 / 对象，缓存与失败时关闭 |
 | `src/store/memory.js`、`src/store/tablestore.js` | 存储接口的两种实现 |
 | `src/server.js`、`src/config.js` | 函数计算的入口和环境变量 |
 | `test/votes.test.js` | 单元测试（`npm test`） |
-| `tools/deploy.mjs`、`tools/admin.mjs` | 部署；对账、清票等维护操作 |
+| `tools/deploy.mjs`、`tools/admin.mjs` | 部署；对账、流水起点补记、清票等维护操作 |
 | `tools/domain.mjs` | 接口域名：CNAME、免费证书的申请与续期、自定义域名 |
 | `s.yaml` | 部署配置（Serverless Devs fc3） |
 | `.secret` | 签名密钥，本地生成，不进 git，不随代码上传（`.gitignore`、`.fcignore`） |
 
 ## 接口
 
-前缀 `/api/votes/v1/<专题>/`，本函数服务 `aesthetics`，线上完整地址是 `https://api.wendystars.com/api/votes/v1/aesthetics/…`。所有回复是 JSON；除计票外一律 `Cache-Control: no-store`。
+前缀 `/api/votes/v1/<专题>/`，本函数服务 `aesthetics`，线上完整地址是 `https://api.wendystars.com/api/votes/v1/aesthetics/…`。所有回复是 JSON；除计票和 history 外一律 `Cache-Control: no-store`。
 
 | 方法与路径 | 正文 | 返回 |
 |---|---|---|
-| `GET …/tally` | — | `{updated, voters, taskVoters: {卷key: n}, tasks: {卷key: {型号id: 票数}}}`；`Cache-Control: public, max-age=30` |
-| `GET …/me` | — | `{votes: {卷key: [型号id, …]}}`；没有 Cookie 时 `{votes: {}}`；无感校验打开时多一个 `pow` |
+| `GET …/tally` | — | `{updated, voters, taskVoters: {卷key: n}, tasks: {卷key: {型号id: 票数}}, lights: {卷key: {型号id: 点亮数}}}`；`Cache-Control: public, max-age=30` |
+| `GET …/history` | — | `{updated, since, voters: [毫秒, …], tasks: {卷key: {型号id: [[毫秒, 增减], …]}}}`；`Cache-Control: public, max-age=30`；公开只读 |
+| `GET …/me` | — | `{votes: {卷key: [型号id, …]}, lights: {卷key: [型号id, …]}}`；没有 Cookie 时 `{votes: {}, lights: {}}`；无感校验打开时多一个 `pow` |
 | `POST …/vote` | `{task, model}` | `{task, votes: [型号id…], tally: {型号id: 票数}, voters, updated}`：这一卷你的票、这一卷最新计票、这一卷的观测者数 |
 | `DELETE …/vote` | `{task, model}` | 同上 |
+| `POST …/light` | `{task, model}` | `{task, model, lit: true, count, lights: [型号id…]}`：点亮这件作品；`count` 是这件的点亮数，`lights` 是这位观测者在这一卷点亮的作品 |
+| `DELETE …/light` | `{task, model}` | 同上，`lit: false`（取消） |
 | `OPTIONS` 以上任一路径 | — | 跨源预检，204 |
 
-- **计票**：`tasks` 列出名单里每一卷的每一件作品，没票写 0；名单外的作品不出现。`voters` 是专题里眼下至少有一票的观测者数，`taskVoters` 是每一卷的（给题目页「已有 N 位观测者投票」用）。
+- **计票**：`tasks` 列出名单里每一卷的每一件作品，没票写 0；`lights` 同样列出每件作品的点亮数，没点亮写 0；名单外的作品不出现。`voters` 是专题里眼下至少有一票的观测者数，`taskVoters` 是每一卷的（给题目页「已有 N 位观测者投票」用）。
+- **history**：给网站画投票增长曲线用，不带观测者 id、IP 哈希或任何能认出人的东西。
+  - `tasks` 和计票一样只列名单里的卷和作品（每件都列，没有流水是空数组）；每件作品给投票流水 `[毫秒, 增减]`：投一票 `+1`、撤一票 `-1`，改投是旧作品一笔 `-1`、新作品一笔 `+1`；按时间升序。名单外的作品不出现。
+  - `since` 是流水开始记的时间（毫秒）：起点补记完成、写入起点标记的那一刻；补记还没做时是 `null`，`tasks` 里都是空数组。
+  - `voters` 是每位观测者第一次来的时间（`voters` 表的 `issued`，毫秒），从小到大；只列专题里至少有一张非空选票的观测者，所以长度等于 `tally.voters`。`issued` 缺失时用这位观测者选票里最早的投出时间。
+  - 结果在函数内存里缓存 30 秒（同一时刻的请求共用一次全表扫描，失败的不留）；`updated` 是算出这份结果的时间。非 GET 回 405，`Allow: GET`。跨源和预检同 `tally`。
+- **点亮**：和投票分开的点赞，只表达喜欢，不计入名次、不占投票名额。每位观测者对每件作品只能点亮一次（再点一下取消），同一卷想点亮几件都行，不限数量。
+  - 重复点亮、取消没点亮过的都不是错误：返回 200 和当前状态，计数不变。名单外的作品回 404 `not_votable`。
+  - 观测者认定、限频、新 ID 上限、无感校验、票箱关闭都和投票是同一套：点亮、取消、投票、撤回共用每个观测者和每个 IP 的每分钟次数；第一次点亮也会领 Cookie 和观测者 ID，并要先过新 ID 上限；点亮（取消不用）要答无感校验的题；票箱关闭时点亮和取消回 503。
+  - 公开的只有每件作品的点亮总数（`tally.lights`）；`me.lights` 只给本人。点亮不画增长曲线，不进投票流水账，也不影响 `voters`。
 - **跨源**：网站在 `https://octathlon.wendystars.com`，接口在 `https://api.wendystars.com`，两者同站（都在 `wendystars.com` 下）但不同源。网站用 `fetch(url, { credentials: 'include' })` 调接口，写操作带 `Content-Type: application/json`。
   - 来源在 `CORS_ORIGINS` 里时，回复带 `Access-Control-Allow-Origin: <该来源>`、`Access-Control-Allow-Credentials: true`、`Access-Control-Expose-Headers: Retry-After`；预检（`OPTIONS`）再加 `Access-Control-Allow-Methods: GET, POST, DELETE`、`Access-Control-Allow-Headers: Content-Type`、`Access-Control-Max-Age: 600`，回 204。
   - 所有回复都带 `Vary: Origin`。
@@ -52,7 +65,7 @@
 | 404 | `not_votable` | 作品不在名单里（名单读不到时一律如此） |
 | 404 | `not_found` | 没有这个接口 |
 | 405 | `method_not_allowed` | 方法不对，带 `Allow` |
-| 409 | `limit_reached` | 这一卷两票已用完；正文带 `votes`（这一卷你现在的票） |
+| 409 | `limit_reached` | 这一卷三票已用完；正文带 `votes`（这一卷你现在的票） |
 | 409 | `already_voted` | 这件已经投过；正文带 `votes` |
 | 429 | `rate_limited` | 限频或新 ID 上限；带 `Retry-After`（秒），正文也有 `retryAfter` |
 | 503 | `closed` | 票箱关闭（`VOTES_CLOSED`），或存储出错 |
@@ -60,7 +73,7 @@
 ### 规则里由这里定下的细节
 
 - **撤回没投过的作品**不算错，返回 200 和这一卷当前的票（前端乐观更新时以返回为准）。
-- **名单外的旧票**留在库里、不计入任何显示，`me` 里也不出现，**也不占这一卷的两个孔位**。这位观测者在这一卷再投新票时，旧票才从他的票上清掉（对应作品的计数减一）。作品重新上架时，没被清掉的旧票照常计入。
+- **名单外的旧票**留在库里、不计入任何显示，`me` 里也不出现，**也不占这一卷的三个孔位**。这位观测者在这一卷再投新票时，旧票才从他的票上清掉（对应作品的计数减一）。作品重新上架时，没被清掉的旧票照常计入。
 - **新观测者 ID 只在投票时发**，撤回和 `me` 不发；领 ID 那一次先过「同一 IP 一段时间里的新 ID 上限」，再过限频。
 - **限频**按固定的一分钟窗计数，投票和撤回都算，被拒的请求也算（不合格的正文和名单外的作品不算）。
 - **观测者数**：某位观测者在一卷从没票变成有票时本卷加一、全撤回时减一；他在专题里所有卷都没票时专题的观测者数减一。并发下可能差一，每天对账修正。
@@ -76,6 +89,12 @@
 | `putBallot(voter, task, {models, times}, expectedVersion)` | 按版本号条件写：`expectedVersion` 为 0 时要求这一行不存在；对不上返回 `false`，规则层重读再判 |
 | `deleteBallot(voter, task, expectedVersion)` | 条件删除 |
 | `listBallots(voter)`、`scanBallots()` | 一位观测者的、全部的票 |
+| `appendLedger({task, id, t, model, delta, fix?})` | 写一笔流水，主键 `(task, id)`；同一主键再写是覆盖 |
+| `scanLedger()` | 全部流水（不含起点标记）`[{task, id, t, model, delta, fix?}]` |
+| `getLedgerStart()`、`putLedgerStart(at)` | 起点标记：读 `{at}` 或 `null`；条件写（已有则返回 `false`） |
+| `setLight(voter, task, model)`、`clearLight(voter, task, model)` | 点亮明细：有行就是亮着。`setLight` 行不存在才写，返回 `true`（新点亮）或 `false`（本来就亮）；`clearLight` 行存在才删，返回是否删了 |
+| `listLights(voter)`、`scanLights()` | 一位观测者的、全部的点亮明细 `[{task, model}]`、`[{voter, task, model}]`；表格存储分页读完 |
+| `scanVoters()` | 全部观测者 `[{voter, issued, ipHash}]`（`issued` 缺失时为 `null` 或没有）；表格存储全表范围读，分页读完 |
 | `addTally(task, model, delta)` | 原子加减 |
 | `listTallies(prefix?)` | `prefix` 那一行和它下面 `prefix:*` 的行；不给就全部 |
 | `setTally(task, model, count, expected)` | 对账用：计数仍是 `expected`（`null` 表示不存在）才写，`count` 为 0 就删 |
@@ -87,12 +106,16 @@
 
 | 表 | 主键 | 列 |
 |---|---|---|
-| `ballots` | `voter`, `task` | `models`（JSON 数组，最多两个）、`times`（每件的投票时间）、`version`、`updated` |
+| `ballots` | `voter`, `task` | `models`（JSON 数组，最多三个）、`times`（每件的投票时间）、`version`、`updated` |
 | `tallies` | `task`, `model` | `n`（原子加减）。`<专题>:<卷>` + `~voters` 是本卷观测者数，`<专题>` + `~voters` 是专题观测者数 |
 | `voters` | `voter` | `issued`（发放时间）、`ipHash`（加盐哈希） |
 | `limits` | `k`, `w`（时间窗编号） | `n`；表上 TTL 86400 秒，过期自动删除 |
+| `lights` | `voter`, `task`, `model` | `at`（点亮时间，不公开）。点亮明细，每位观测者每件作品一行，取消就删行；只用随机观测者 ID 做主键，和 `ballots` 一样。点亮计数在 `tallies` 里：`task` 为 `<专题>:<卷>`，`model` 为 `~light:<型号id>`（型号 id 不会以 `~` 开头，和投票计数不冲突） |
+| `ledger` | `task`（`<专题>:<卷>`）, `id`（`<13 位毫秒>-<随机>`；补记的是 `b-<毫秒>-<型号>-<序号>`） | `t`（毫秒）、`model`、`delta`（`+1`/`-1`/修正差值）、`fix`（修正流水才有）。只增不删，不含观测者 id、ipHash 或它们的哈希。主键 `~ledger-start` + `~` 那一行是起点标记，列 `at` |
 
-**投一票的顺序**：条件写 `ballots` 成功后再给 `tallies` 加一；中间失败时 `ballots` 是准的，由对账修正 `tallies`。并发投第三票时，只有按版本号写成的那两次成功，其余重读后得到 `limit_reached`。
+**点亮的顺序**：条件写 `lights` 明细成功（重复点亮条件不满足，不加计数）后，再给 `tallies` 的 `~light:<型号>` 行加一；取消是条件删明细、成功后减一。中间失败由对账从明细重算。
+
+**投一票的顺序**：条件写 `ballots` 成功后再给 `tallies` 加一，最后写流水；中间失败时 `ballots` 是准的，由对账修正 `tallies` 和流水。并发投第四票时，只有按版本号写成的那三次成功，其余重读后得到 `limit_reached`。
 
 ## 环境变量
 
@@ -132,6 +155,8 @@ node tools/deploy.mjs                               # 部署 = 重新部署，�
 ```
 
 - `deploy.mjs` 第一次运行时生成 `.secret`，之后一直用它；把密钥和对账口令作为环境变量交给 `s deploy -a octathlon -y`，并把输出和 `~/.s/logs` 里出现的密钥遮成 `******`。不要直接跑 `s deploy`（它读不到这两个变量）。
+- **第一次上线投票流水**：`npm test` → `node tools/deploy.mjs` → `node tools/admin.mjs ledger-backfill`（`ledger` 表由函数在第一次读写时自己建；建不了就检查函数角色的表格存储权限）→ 核对：`curl https://api.wendystars.com/api/votes/v1/aesthetics/history` 里 `since` 不是 `null`、各卷各作品的增减求和等于 `tally`，再跑一次 `node tools/admin.mjs reconcile` 看 `ledgerFixed` 是 0（不是 0 就是补记前后那段时间的出入，已被修正）。补记命令重复执行是安全的。
+- **上线点亮**：`npm test` → `node tools/deploy.mjs`。新表 `lights` 由函数第一次用到时自己建，不用补记；上线后 `tally.lights` 全是 0，之后随点亮增长。建不了表就检查函数角色的表格存储权限。
 - 只改配置或只改代码：`node tools/deploy.mjs -- --function config`（`--` 后面的参数原样交给 `s deploy`）。
 - **用测试名单部署**：`node tools/deploy.mjs --votable-override <名单.json>`；测完不带这个参数再部署一次就恢复读 `VOTABLE_URL`。
 - 部署包只含 `src/`、`node_modules/`、`package*.json`（见 `.fcignore`）。
@@ -158,11 +183,23 @@ node tools/domain.mjs setup     # 从零开始：先加 CNAME，再做 renew（�
 
 **续期**：免费证书只有 3 个月，到期前 2～3 周（下一次在 2027 年 2 月初）跑一次 `node tools/domain.mjs renew`，再跑 `status` 确认 `validTo` 换成了新日期。旧证书过期后可在控制台的「SSL 证书管理」里删掉，不删也无妨。脚本不打印证书私钥，私钥只经命令参数交给 `aliyun fc` 写到自定义域名上。
 
+## 投票流水
+
+`ledger` 表记每次投票成功的 `+1`、撤回成功的 `-1`（改投是两笔；这一卷里名单外的旧票被清掉那一下也记 `-1`），给 `history` 画增长曲线用，撤票和改投因此也看得出来。
+
+- **写法**：选票和计票都写成功之后才写流水；失败共试 3 次（失败后隔 100 毫秒、200 毫秒；重试用同一个主键，不会记两笔），再失败只打日志，不影响投票结果，由每天的对账补回。
+- **起点**：流水从起点补记完成的那一刻开始记。补记之前，实时的投票和撤回**不记**流水（函数缓存起点标记的有无：有了就一直有；没有时每 10 秒看一次）。
+- **起点补记（只做一次）**：`node tools/admin.mjs ledger-backfill`。把现有每张选票里的每件作品按它的投出时间（`ballots.times`）补一笔 `+1`，最后条件写入起点标记。补记条目的主键由内容决定（`b-<毫秒>-<型号>-<序号>`，不含观测者），中途断了重跑是覆盖不是追加；标记已在就直接返回 `already: true`。回复里有 `entries`（补了几笔）、`noTime`（没有投出时间、没补的）、`since`。之前撤掉的票找不回来，不补。
+- **补记前后的出入**：补记扫选票的那段时间里有人投票或撤回，流水可能多一笔或少一笔（补记途中的投撤不记；标记刚写入时，别的函数实例最多 10 秒还以为没开始）。这些出入由对账修正，见下。
+- **清票**：清票后对账会补修正流水，终点回到计票。
+
 ## 对账与清票
 
 - **每天一次**：定时触发器 `reconcile-daily` 在北京时间 04:30 以 `POST /invoke` 调用函数，`payload` 是 `{"op":"reconcile","token":…}`。口令由签名密钥算出，`deploy.mjs` 每次部署时写进触发器；经 HTTP 触发器打到 `/invoke` 的请求没有口令，一律 403。
 - **对账怎么算**：先读全部 `tallies`，再扫全部 `ballots` 算出每件作品的票数、每卷和专题的观测者数，对不上的行按「读到的旧值」条件改写（应为 0 的行删除）。对账途中有人投票、那一行的计数变了，就跳过，留给下一次，不会盖掉新票。
-- **手动对账**：`node tools/admin.mjs reconcile`，回复里有 `ballots`、`fixed`（改了几行）、`skipped`（跳过几行）。
+- **点亮计数**：对账扫全部 `lights` 明细，每件作品的点亮数 = 明细行数，和 `tallies` 里的 `~light:<型号>` 行不一致的按「读到的旧值」条件改写（应为 0 的行删除），和投票计数走同一段逻辑，回复里 `lights` 是明细行数。点亮不进流水核对。
+- **核对流水**：起点标记已写入时，对账顺带把流水按卷按作品求和，和计票（从选票重算的）对：对不上的补一笔修正流水（`delta` = 差值，`fix` 标记，时间是对账时刻），保证曲线终点和计票一致。标记之前（还没补记）不核对。对账途中有人投票造成的出入，下一次对账再修正。
+- **手动对账**：`node tools/admin.mjs reconcile`，回复里有 `ballots`、`fixed`（改了几行）、`skipped`（跳过几行）、`ledgerFixed`（补了几笔修正流水）。
 - **清票**：`node tools/admin.mjs purge --task <卷key> [--model <型号id>] [--limits]`，删掉一卷（或其中一件作品）的票、只为这一卷来的观测者的 `voters` 行，可选清空限频计数，然后对账。作品重测换新版本、决定旧票清零时（votes.md 第十四节）就用它。
 
 ## 轮换签名密钥
@@ -186,12 +223,13 @@ import { readFileSync } from 'node:fs';
 import { createHandler } from '../../services/votes/src/handler.js';
 import { createMemoryStore } from '../../services/votes/src/store/memory.js';
 
-function votesDev(dataDir) {
+function votesDev(dataDir, seedFile) {
+  const seed = seedFile ? JSON.parse(readFileSync(seedFile, 'utf8')) : undefined;
   return {
     name: 'votes-dev',
     configureServer(server) {
       const handle = createHandler({
-        store: createMemoryStore(),
+        store: createMemoryStore({ seed }),   // seed 可省：不给就是空票箱
         votable: () => JSON.parse(readFileSync(`${dataDir}/votable.json`, 'utf8')),  // 每次请求都读，读不到就关
         limits: { newIdsPerIp: 0 },   // 本地反复清 Cookie 时不卡新 ID
       });
@@ -204,7 +242,8 @@ function votesDev(dataDir) {
 - 开发服务器里网页和本地票箱同源，不用给 `cors`；前端在本地应把接口基址设成 `/api/votes/v1/aesthetics`（同源），线上是 `https://api.wendystars.com/api/votes/v1/aesthetics`。
 - `createHandler({ store, votable, secret, limits, now, topic, clientIp, closed, pow, cookieSecure, cors })` 返回 `(req, res, next?)`，用的是 Node `http` 的请求和响应。它按 `req.originalUrl ?? req.url` 路由，挂在根上或挂在 `/api/votes` 下都行。
 - `votable` 可以是返回名单对象的函数（同步或异步）、名单网址、或名单对象。
-- 不给 `secret` 时每次启动随机一串；不给 `store` 时用内存票箱。重启开发服务器后票清零。
+- **种子**：`createMemoryStore({ seed })`，`seed` 是 `{ ballots: [{voter, task, models, times}], voters: [{voter, issued}] }`，`task` 是库里的写法 `<专题>:<卷key>`，`times` 是 `{型号id: 毫秒}`，`issued` 是毫秒。`seed.lights` 可选，是点亮明细 `[{voter, task, model}]`（`task` 同样是 `<专题>:<卷key>`），没有就全 0。载入后按对账同样的算法把计票和点亮计数（含各卷和专题的 `~voters` 行）算好，并自动做一次流水起点补记（`since` 是载入那一刻，可用 `now` 选项指定），`tally`、`me`、`history` 都和种子一致，之后本地的投撤实时记流水；不给 `seed` 就是空票箱，流水从头记。`createMemoryStore({ ledger: false })` 让流水像线上补记之前那样不记，要 `ledgerBackfill(store)` 之后才开始（测试用）。种子里的观测者 id 只用来分组，不是合法 Cookie，本地浏览器会当作新观测者。
+- 不给 `secret` 时每次启动随机一串；不给 `store` 时用内存票箱。重启开发服务器后票回到种子（没有种子就清零）。
 - 浏览器在 `http://localhost` 上也收带 `Secure` 的 Cookie；用局域网 IP 打开页面时传 `cookieSecure: false`。
 - 开发服务器里的 IP 是 `req.socket.remoteAddress`。
 

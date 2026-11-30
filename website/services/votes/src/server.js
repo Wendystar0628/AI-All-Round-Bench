@@ -11,6 +11,7 @@ import { createVotable } from './votable.js';
 import { createSigner } from './signing.js';
 import { createTablestore } from './store/tablestore.js';
 import { purge, reconcile } from './reconcile.js';
+import { ledgerBackfill } from './ledger.js';
 
 const cfg = readConfig(process.env);
 if (!cfg.secret) throw new Error('VOTES_SECRET 没有设置');
@@ -47,7 +48,7 @@ const handle = createHandler({
   cors: cfg.cors,
 });
 
-// 事件：{"op": "reconcile", "token"} 对账；{"op": "purge", "token", "task", "model"?, "limits"?} 清票后对账。
+// 事件：{"op": "reconcile", "token"} 对账；{"op": "ledger-backfill", "token"} 投票流水的起点补记（只做一次）；{"op": "purge", "token", "task", "model"?, "limits"?} 清票后对账。
 // 定时触发器把这段 JSON 放在 payload 里；s invoke 直接把它当正文。
 async function onEvent(req, res) {
   const chunks = [];
@@ -61,6 +62,7 @@ async function onEvent(req, res) {
     const started = Date.now();
     let result;
     if (event.op === 'reconcile') result = await reconcile(store);
+    else if (event.op === 'ledger-backfill') result = await ledgerBackfill(store);
     else if (event.op === 'purge' && typeof event.task === 'string') {
       result = await purge(store, { topic: event.topic || cfg.topic, task: event.task, model: event.model ?? null, limits: !!event.limits });
     } else return reply(400, { error: 'unknown op' });
