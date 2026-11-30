@@ -18,7 +18,7 @@ const ratioOf = (image) => image.width / image.height;
  *   glyph(ctx, 'autumn-observatory', '秋庭观星画室')
  */
 export function glyph(ctx, key, text) {
-  if (!hasGlyph(key, text)) return `<span class="ae-dcn">${esc(text)}</span>`;
+  if (!hasGlyph(key, text)) return `<span class="ae-dcn">${keepRuns(text)}</span>`;
   const t = AE.title(key, 100);
   return `<span class="ae-glyph" role="img" aria-label="${esc(text)}">${t.html.replace(/ aria-label="[^"]*"/, ' aria-hidden="true" focusable="false"')}</span>`;
 }
@@ -34,6 +34,12 @@ export function wordmark(ctx, { en = false, form = 'display' } = {}) {
   return `<span class="ae-wordmark" role="img" aria-label="${esc(ctx.t('common.site.name'))}"><span class="ae-glyph">${svg}</span>${
     en ? '<i class="ae-wordmark-hair" aria-hidden="true"></i><span class="ae-wordmark-en" aria-hidden="true">AI AESTHETICS</span>' : ''}</span>`;
 }
+
+/**
+ * 大字题名的纯文字：一段西文（连着的字母、数字和连字符，如 -Reloaded-、B200）包成不断行的一块，
+ * 折行只落在空格和汉字、假名之间，不会在「-」后面把一个词拆成两行。
+ */
+const keepRuns = (text) => esc(text).replace(/[!-~]{2,}/g, (run) => `<span class="ae-nw">${run}</span>`);
 
 /** 一句标题里把主角件（一个字或一个词）单独包出来：[前, 主角, 后]；没有主角件时 [全句, '', ''] */
 function splitHero(text, hero) {
@@ -85,7 +91,7 @@ export function lockup(ctx, entry) {
     const tag = it.tag ? `<span class="ae-lk-tag${(it.tag.tone ?? (it.ground === 'light' ? 'ink' : '')) === 'ink' ? ' is-ink' : ''}" style="left:${f2((it.tag.x / it.w) * 100)}%;top:${f2((it.tag.y / it.h) * 100)}%" aria-hidden="true">${volumeLabel(ctx, entry.category)}</span>` : '';
     return `<span class="ae-lk" role="img" aria-label="${esc(entry.name)}" style="--lx:${f2(P.x)};--ly:${f2(P.y)};--lk:${P.k.toFixed(4)};--lw:${it.w};--lh:${it.h}"><svg class="ae-lk-art" viewBox="0 0 ${it.w} ${it.h}" aria-hidden="true" focusable="false">${body}</svg>${tag}</span>`;
   }
-  if (ctx.lang === 'en') return `<span class="ae-lockup-en">${esc(ctx.nameOf(entry))}</span>`;
+  if (ctx.lang === 'en') return `<span class="ae-lockup-en">${keepRuns(ctx.nameOf(entry))}</span>`;
   return glyph(ctx, entry.key, entry.name);
 }
 
@@ -348,7 +354,7 @@ export function obsCard(ctx, { href, cat = null, title, sub, stub, stubEn = '', 
 
 /**
  * 取件票（下载）：票面写「下载作品」、格式和大小、一句说明，票根写动作；整张票是一个 <a download>。
- * 方向不提供下载（白模渲染、动效设计）时是一张压暗的「仅展映」票，不是链接；方向提供下载但包还没打好时返回空串。
+ * 方向不提供下载（白模渲染、MV设计）时是一张压暗的「仅展映」票，不是链接；方向提供下载但包还没打好时返回空串。
  */
 export function ticket(ctx, w) {
   const cat = w.task.category;

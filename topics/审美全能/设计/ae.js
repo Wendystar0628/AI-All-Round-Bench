@@ -61,7 +61,7 @@
      short：进度星座和卷目里的简称；accent：这一题的点亮色；deep：这一题世界色最深的一档（票根实底）；verb：观测卡票根上的动作。
      整套配色（特质词、世界色、点亮色、墨色、光色、主角材质、笔画处理）在 tokens.json 的 directions[]。 */
   AE.DIRS = [
-    { no: '01', key: 'agent-pv', cat: '动效设计', short: '动效', catEn: 'MOTION DESIGN', title: '现代Agent概念PV', accent: '#1F5CFF', deep: '#1B3260', verb: '回车', judge: 'claude' },
+    { no: '01', key: 'hibana-reloaded-mv', cat: 'MV设计', short: 'MV', catEn: 'MV DESIGN', title: 'ヒバナ -Reloaded-', accent: '#DC1E3C', deep: '#111317', verb: '叩门', judge: 'claude' },
     { no: '02', key: 'autumn-observatory', cat: '卡通渲染', short: '卡通渲染', catEn: 'TOON RENDERING', title: '秋庭观星画室', accent: '#C8402A', deep: '#1C1828', verb: '入画', judge: 'claude' },
     { no: '03', key: 'greenhouse-render', cat: '白模渲染', short: '白模渲染', catEn: 'WHITEBOX RENDER', title: '玻璃温室与花艺工作室', accent: '#B65E3A', deep: '#6A5238', verb: '掌灯', judge: 'gpt' },
     { no: '04', key: 'nvidia-b200-web', cat: '创意网页设计', short: '网页设计', catEn: 'CREATIVE WEB', title: 'NVIDIA B200 网页艺术', accent: '#F2A73A', deep: '#0A1C16', verb: '通电', judge: 'claude' },
@@ -76,7 +76,7 @@
 
   AE.JUDGES = {
     gpt: { name: 'GPT 6.2 Sol', portrait: 'gpt.png', lamp: '#4C5866', edge: '#36404B', role: '白模渲染 · 大型场景建模 · 硬表面建模' },
-    claude: { name: 'Claude Opus 5.5', portrait: 'claude.png', lamp: '#2E4B48', edge: '#203634', role: '动效设计 · SVG动画 · 创意网页设计 · 卡通渲染' },
+    claude: { name: 'Claude Opus 5.5', portrait: 'claude.png', lamp: '#2E4B48', edge: '#203634', role: 'MV设计 · SVG动画 · 创意网页设计 · 卡通渲染' },
     gemini: { name: 'Gemini 4 Neon', portrait: 'gemini.png', lamp: '#6E5432', edge: '#4F3B22', role: '体素建模 · 游戏UI设计 · 字体与Logo设计' }
   };
 
@@ -1101,6 +1101,23 @@
   var autumnSettle = bezier(0.22, 0.62, 0.28, 1);
   AE.lockupKind('autumn-align', { ease: autumnSettle, pose: function (o, k) {
     o.a = AE.clamp(k.p / k.dv(k.e.fade, 0.18)); o.rot = k.q * k.dv(k.e.angle, -30); o.at = k.e.from || (k.l && k.l.pivot) || null;
+  } });
+
+  /* ---- 01 ヒバナ -Reloaded-：锁上，擦出火花——冷白的字像冷光管通电，闪两下才亮定；「ナ」先是没点着的冷铁色，
+     门闩穿过锁梁锁死的那一刻擦出火花，「ナ」过曝一下落成猩红 ---- */
+  // 冷光管通电：pattern [[进度, 不透明度], …] 按格跳（缺省闪两下），jolt 没亮定以前横向错开的像素（错帧）
+  AE.lockupKind('hibana-flicker', { ease: 'lin', pose: function (o, k) {
+    var P = k.e.pattern || [[0, 0], [0.14, 1], [0.24, 0.12], [0.38, 1], [0.48, 0.4], [0.58, 1]], a = 0;
+    for (var i = 0; i < P.length; i++) if (k.p >= P[i][0]) a = P[i][1];
+    o.a = k.p >= 1 ? 1 : a;
+    if (k.e.jolt && k.p < 0.58) o.dx = (a > 0.5 ? -1 : 1) * k.e.jolt * (1 - k.p);
+  } });
+  // 擦出火花：hit 以前是没点着的样子（亮度 dark、饱和度 sat），已经读得清；hit 那一刻过曝 flare，再落回本色
+  AE.lockupKind('hibana-strike', { ease: 'lin', pose: function (o, k) {
+    var hit = k.dv(k.e.hit, 0.6), p = k.p;
+    o.a = AE.clamp(p / Math.max(0.01, hit * 0.35));
+    if (p < hit) { o.bright = k.dv(k.e.dark, 0.45); o.filter = 'saturate(' + k.dv(k.e.sat, 0.12) + ')'; }
+    else { var q = (p - hit) / Math.max(0.01, 1 - hit); o.bright = 1 + k.dv(k.e.flare, 0.9) * Math.exp(-q * 4.5) * Math.min(1, q / 0.05) * (1 - q); }
   } });
 
   /* ======== 各题的入场方式到此为止 ======== */

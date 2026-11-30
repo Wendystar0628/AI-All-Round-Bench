@@ -122,14 +122,17 @@ function panel(ctx, w, next) {
 function works(ctx, entry, cat) {
   const list = entry.works;
   const t = ctx.t;
-  // 说明的后半句「点开图版看大图」只在至少一件作品有图时写
+  // 说明的后半句「点开图版看大图」只在至少一件作品有图时写；一件作品都没有时，说明写这一卷在等什么
   const headHTML = sectionHead(ctx, {
     id: 'works-title', title: t('task.works.title'), en: t('task.works.en'),
-    line: list.length ? t('task.works.line') + (list.some((w) => w.images.length) ? t('task.works.lineOpen') : '') : null,
+    line: list.length
+      ? t('task.works.line') + (list.some((w) => w.images.length) ? t('task.works.lineOpen') : '')
+      : t(entry.upcoming ? 'task.works.upcoming' : 'task.works.none'),
   });
   if (!list.length) {
+    // 一扇横贯版心的云遮夜窗：印上只写「云遮」（题面待定的卷再加一行「题面待定」），长句在小节说明里
     return `<section class="tk-works" id="works" aria-labelledby="works-title">${headHTML}
-      <div class="tk-none">${cloudedWindow(ctx, cat, { sub: t(entry.upcoming ? 'task.works.upcoming' : 'task.works.none') })}</div>
+      <div class="tk-none">${cloudedWindow(ctx, cat, { sub: entry.upcoming ? t('task.head.upcoming') : null })}</div>
     </section>`;
   }
   // 左栏是小节标题和页签那一排；右栏上面是本卷票选，下面是停在页签那一排右端的观测票（两栏等高，星表展开时不推动页签）

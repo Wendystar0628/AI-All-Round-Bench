@@ -67,13 +67,13 @@ An all-round timed challenge for coding agents: from Lean formal proofs, competi
 
 ## Topic: AI Aesthetics
 
-<p align="center"><img src="assets/自述配图/aesthetics-en.png" width="100%" alt="AI Aesthetics: a showcase of AI design in ten creative directions, in showcase order Motion Design, Toon Rendering, Whitebox Rendering, Creative Web Design, Large-Scale Scene Modeling, SVG Animation, Voxel Modeling, Hard-Surface Modeling, Game UI Design, Type & Logo Design; each task has a minimum and a maximum time between 60 and 150 minutes"></p>
+<p align="center"><img src="assets/自述配图/aesthetics-en.png" width="100%" alt="AI Aesthetics: a showcase of AI design in ten creative directions, in showcase order MV Design, Toon Rendering, Whitebox Rendering, Creative Web Design, Large-Scale Scene Modeling, SVG Animation, Voxel Modeling, Hard-Surface Modeling, Game UI Design, Type & Logo Design; the MV Design task has no time limit, every other task has a minimum and a maximum time between 60 and 150 minutes"></p>
 
-A showcase of AI design: ten creative directions, one task each. Every tested model, with its own agent, builds a work alone from the same statement, and the works hang side by side by direction. The tasks run from a motion reel, a cel-shaded scene, a whitebox rendered in Blender and web art to a large scene, voxel and hard-surface models, SVG animation, a game interface and a game logo. Each task has a minimum and a maximum time; the flow, rules and isolation are the same as in other topics, see [How Tests Run](#how-tests-run).
+A showcase of AI design: ten creative directions, one task each. Every tested model, with its own agent, builds a work alone from the same statement, and the works hang side by side by direction. The tasks run from MV design, a cel-shaded scene, a whitebox rendered in Blender and web art to a large scene, voxel and hard-surface models, SVG animation, a game interface and a game logo. The MV Design task has no time limit; every other task has a minimum and a maximum time. The flow, rules and isolation are the same as in other topics, see [How Tests Run](#how-tests-run).
 
 | Work | Direction | Time (min–max) | In one line |
 |---|---|:---:|---|
-| [Modern Agent Concept PV](topics/审美全能/题面/动效设计/现代Agent概念PV.md) | Motion Design | 90–120 min | A concept PV of modern agents working together, its own score |
+| [Hibana -Reloaded-](topics/审美全能/题面/MV设计/ヒバナ-Reloaded-MV.md) | MV Design | No limit | A full music video for one song |
 | [Stargazing Studio in an Autumn Garden](topics/审美全能/题面/卡通渲染/秋庭观星画室.md) | Toon Rendering | 90–150 min | An anime backdrop you can turn in your hands |
 | [Glass Greenhouse and Florist's Workshop](topics/审美全能/题面/白模渲染/玻璃温室与花艺工作室.md) | Whitebox Rendering | 60–120 min | From bare geometry to golden hour |
 | [NVIDIA B200 Web Art](topics/审美全能/题面/创意网页设计/NVIDIA_B200网页艺术.md) | Creative Web Design | 60–90 min | Every image grows from a single chip |
