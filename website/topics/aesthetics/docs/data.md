@@ -72,7 +72,7 @@ MV设计、卡通渲染、白模渲染、创意网页设计、大型场景建模
 | `model` | `{key, id, vendor, logo}`：评委对应的型号；`logo` 是厂商图标名（`assets/厂商图标/mark/<logo>.svg`）。评委同时参测时，可以用 `key` 在 `models.json` 里找到它的型号页 |
 | `persona` | 人设 `{zh, en}` |
 | `categories` | 负责的方向 `key`，按展示顺序 |
-| `portrait` | 立绘，格式见下文「图片」，带 `head` |
+| `portrait` | 立绘，格式见下文「图片」，带 `head`、`framing`；取「评委」身份该评委 id 的默认立绘；没有为 `null` |
 
 ## models.json
 
@@ -89,7 +89,7 @@ MV设计、卡通渲染、白模渲染、创意网页设计、大型场景建模
 | `agent` | 作答用的智能体，如 `Codex` |
 | `released` | 发布日期 |
 | `tested` | 测评日期：参测登记写了就用它，否则取这个型号在本专题最近一次开始作答的日期 |
-| `portrait` | 立绘，格式见「图片」，带 `head`；没登记时 `null` |
+| `portrait` | 立绘，格式见「图片」，带 `head`、`framing`；取「设计师」身份该型号 id 的默认立绘；没有默认立绘时为 `null` |
 
 数据里没有分数、用时和开销；名次只来自观测者的票，票数不在这三个文件里（见下文「观测者票选」）。
 
@@ -156,7 +156,7 @@ MV设计、卡通渲染、白模渲染、创意网页设计、大型场景建模
 
 - 大图长边不超过 1920，缩略图长边不超过 800，保持原比例；透明图保留透明。
 - 作品图多一个 `cover`，第一张为 `true`、其余为 `false`。
-- 立绘多一个 `head`：头部框 `{x, y, w, h}`，是占整张图宽高的比例（0–1），由 `videos/model_character/transparent/heads.json` 按原图像素量的框换算，可用来裁头像；没量过的立绘没有这个字段。
+- 立绘多两个字段：`head` 是头部框 `{x, y, w, h}`，占整张图宽高的比例（0–1），由对应格 `立绘.json`（`videos/model_character/<身份>/<id>/`）里按源图像素量的头部框换算，可用来裁头像；`framing` 是取景（`全身` / `到大腿` / `到腰`），页面据此处理下沿。立绘登记见 `videos/model_character/README.md`。
 - 路径和文件名固定：作品图 `media/works/<型号id>/<题key>/NN.webp` 和 `NN.thumb.webp`，NN 从 01 起按展示顺序编号；型号立绘 `media/models/<型号id>/portrait.webp`，评委立绘 `media/judges/<评委id>/portrait.webp`（缩略图都是同名的 `.thumb.webp`）。同一份素材重做，文件名不变。
 
 作品图从模型的作品里截取，挑法见 `tools/shots.py` 开头：

@@ -26,7 +26,7 @@
 - **每屏只有一处真正饱和、被点亮的颜色**：首页是「审」上那颗锈橙星（十卷星座的十颗星各带一点自己的点亮色，极小），卷目页是主角卷垂下的书签带，型号页是那轮日，题目页是代表画面里的题材物（往下到作品区，是本卷票选第一名那一段），评委页是各自的灯色，票选页是星表里每一卷票最多的那一颗星点（十颗各带一点自己的点亮色，极小）。
 - **锈橙只属于这一夜本身**：字标那颗星、选手登场的日、导航的当前项。题目内部的部件（票根、书签带、当前星、页签短线、评语记号）都换成那一题的颜色；母版页上的票根是一块暖的深灰。
 - **删掉的东西。** ✦、≫、◆◆、下划线、两色金渐变、墙和书脊的平行线纹理、圆角卡片。装饰用的星形只在吊星、星座里当前那一颗芒星、锁定里那一颗星芒；天上的星只是 1–2px 的点。
-- **立绘进光。** 网页没法逐像素进光，用视频那套进光算法预先渲好的成品图（`topics/审美全能/设计/portraits/`：选手在日前、评委在各自的灯下）。成品图缺了的人退回数据里的原图，CSS 先压暗、染一层灯色、受光一侧一道窄边缘光、脚下化进雾（`img.is-raw`）。
+- **立绘进光。** 网页没法逐像素进光，用视频那套进光算法预先渲好的成品图（`topics/审美全能/设计/portraits/`：选手在日前、评委在各自的灯下；选手取「设计师」默认立绘，评委取「评委」默认立绘；不是全身的按头部框起雾）。成品图缺了的人（例如没有默认立绘）退回数据里的原图，CSS 先压暗、染一层灯色、受光一侧一道窄边缘光、脚下化进雾（`img.is-raw`）。
 
 ### 文字分三等
 
@@ -295,7 +295,7 @@ website/topics/aesthetics/
 | `img`、`shot`、`wall`、`coverPlate`、`blankPlate` | 图、能看大图的一张、图墙、封面图版、空图版 |
 | `obsCard`、`ticket` | 观测卡（入口）、取件票（下载） |
 | `slip`、`cloudStamp`、`cloudedWindow` | 纸签、网点云遮印、云遮的窗 |
-| `comment`、`figure` | 评语；立绘（先找进光成品图，没有时用原图加 `is-raw`） |
+| `comment`、`figure` | 评语；立绘（先找进光成品图，没有时用原图加 `is-raw`；不是全身的立绘加 `is-part`，按头部框定大小和位置） |
 | `ballot(ctx, entry, { current, view })`、`pick(ctx, work, { pressed })`、`voteMark(ctx, work)` | 观测票（这一卷的纸票：选中的那一件、一句现在能做什么、票根按钮、三个孔位；`current` 是起先选中的型号，缺省一个都不选；`view` 为真时选中的那一件下面多一个「去看作品」）、投票页里点选一件的图版（`<button aria-pressed>`）、页签和图版上打穿的小孔；观测票和小孔带 `hidden`，脚本接上票箱后才露出来 |
 | `rankTable(ctx, entry)` | 本卷票选：折起来的纸签和展开后的星表（行带 `data-goto`，点了选中页签） |
 | `lightButton(ctx, work)`、`lightCount(ctx, work)`、`lightBoard(ctx)` | 点亮（[votes.md](votes.md) 第十五节）：一颗四芒星和人数的 `<button aria-pressed>`、型号页的一句点亮数、得票详情页的人气小榜 |
@@ -311,5 +311,5 @@ website/topics/aesthetics/
 | 素材 | 来源 | 没有时 |
 |---|---|---|
 | 题名锁定 | `topics/审美全能/设计/logo/lockups/`（`lockups.js` 清单和网页用的 WebP 图层，不拷 PNG 和 `build/`） | 设计系统的题名字形 |
-| 进光立绘 | `topics/审美全能/设计/portraits/`（`portraits.json` 清单，`players/` 选手按登记 key、`judges/` 评委按 id；不拷 `build.mjs`、`render.html`） | 数据里的原图，CSS 先压暗、染灯色、加边缘光、脚下化进雾 |
+| 进光立绘 | `topics/审美全能/设计/portraits/`（`portraits.json` 清单，`players/` 选手、`judges/` 评委，清单里选手按型号 id、评委按评委 id 记，来源写成「身份/格/图」，如 `设计师/gpt-6-2-sol/GPT-6.2Sol-Harp.png`；默认立绘变了重跑 `node topics/审美全能/设计/portraits/build.mjs`；不拷 `build.mjs`、`render.html`） | 数据里的原图，CSS 先压暗、染灯色、加边缘光、脚下化进雾 |
 | 代表画面静图 | `topics/审美全能/设计/stills/<题key>.webp`（视频模板渲出的画面层，1920×1080，不带字）；几何线的落点 `stills/links.json`（`{ 题key: [x, y] }`，舞台坐标） | 缺省画面：星座、吊星、一片灯光；没有 `links.json` 时用 `design.mjs` 里丁交回的落点表 |

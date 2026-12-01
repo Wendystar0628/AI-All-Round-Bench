@@ -442,6 +442,16 @@ img.is-raw {
     drop-shadow(var(--rim-x, -1.5px) -1px 0 var(--rim, rgba(236, 150, 92, 0.42)));
   mask: linear-gradient(180deg, #000 0 var(--fog-at, 66%), rgba(0, 0, 0, 0.5) calc(var(--fog-at, 66%) + 14%), transparent 96%);
 }
+/* 不是全身的立绘（到大腿、到腰，figure 给 is-part 和 --hh、--hx）：按头部框定大小和位置，不靠图的下沿和宽高比。
+   头画得和全身立绘一样大（全身立绘的头高约占整张图的 0.14），头顶落在 --head-at，头的中线落在原来图的中线上。
+   各处只给全身立绘在那里的图高 --fig-h 和头顶的位置 --head-at。图的下沿不露硬边：进光图下半身已化雾到透明，原图的 mask 在下沿前透明。 */
+img.is-part {
+  --part-h: calc(var(--fig-h) * 0.14 / var(--hh));
+  height: var(--part-h);
+  top: calc(var(--head-at) - var(--hy) * var(--part-h));
+  bottom: auto;
+  translate: calc((0.5 - var(--hx)) * 100%) 0;
+}
 
 /* ---------- 文字链 ---------- */
 .ae-more { display: inline-flex; align-items: center; gap: 0.5em; min-height: 32px; color: var(--ae-brass-pale); text-decoration: none; letter-spacing: 0.04em; }

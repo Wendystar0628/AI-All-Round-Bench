@@ -105,8 +105,9 @@ export function lockupItem(taskKey) {
 }
 
 /**
- * 预渲的进光立绘（丙用视频的进光算法渲好，清单 portraits/portraits.json）：选手按参测登记的 key（GPT/6.2Astra）
- * 在 players 里，站在日前；评委按 id（gpt）在 judges 里，各在自己的灯下。透明底，和数据里的立绘同尺寸、同构图（头部框照用）。
+ * 预渲的进光立绘（topics/审美全能/设计/portraits/build.mjs 用视频的进光算法渲好，清单 portraits/portraits.json）：选手按型号 id
+ * （gpt-6-2-astra）在 players 里，站在日前；评委按 id（gpt）在 judges 里，各在自己的灯下。两边取的是同一身份的同一张立绘（选手「设计师」、
+ * 评委「评委」的默认那张），透明底，和数据里的立绘同尺寸、同构图（头部框照用）。
  * 返回网址或 null（还没有时页面用数据里的立绘，CSS 先压暗、染一层灯色、脚下化进雾）。
  */
 const PORTRAITS = existsSync(join(vendor, 'portraits', 'portraits.json'))

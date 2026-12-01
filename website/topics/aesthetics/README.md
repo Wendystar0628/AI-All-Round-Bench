@@ -51,7 +51,7 @@ $env:ONESHOT_SITE_BASE="/aesthetics/"; npm run preview                          
 | `topics/审美全能/设计/tokens.css`、`tokens.json` | 令牌（颜色、字号、栅格、缓动）；十个方向各自的一套配色（世界色、点亮色、墨、光色）和票根动作，网站各题的颜色只从这里读 |
 | `topics/审美全能/设计/ae.js`、`logo/glyphs.js`、`logo/wordmark/wordmark.js`、`ornaments/ornaments.js` | 构建时在 Node 里画字标（`wordmark.js`）、题名字形、锁定的几何线、星座、吊星（`src/render/design.mjs`） |
 | `topics/审美全能/设计/logo/lockups/` | 十个题名锁定：清单 `lockups.js` 和网页用的 WebP 图层（视频和网站同一份；不拷 PNG 和 `build/`） |
-| `topics/审美全能/设计/portraits/` | 预渲的进光立绘：清单 `portraits.json` 和 `players/`、`judges/` 里的图（不拷 `build.mjs`、`render.html`） |
+| `topics/审美全能/设计/portraits/` | 预渲的进光立绘：清单 `portraits.json`（按型号 id、评委 id 记来源）和 `players/`、`judges/` 里的图（不拷 `build.mjs`、`render.html`）；设计师或评委的默认立绘变了，重跑 `node topics/审美全能/设计/portraits/build.mjs` |
 | `topics/审美全能/设计/stills/` | 代表画面的静图（题目页页首）和几何线的落点 `links.json`（有的话）；静图还没有时页首画缺省画面 |
 | `topics/审美全能/设计/textures/textures.css`、`logo/favicon.svg` | 颗粒、网站图标（标签栏） |
 | `scripts/fonts.mjs` 的 `FONT_FILES` | 字体：Libre Bodoni、Tangerine 取设计系统的 `fonts/`；中文用 Noto Serif SC（思源宋体的同一设计，没有保留字名），先找 `topics/审美全能/设计/fonts/NotoSerifSC-VF.ttf`，没有时用本机装的那一份（Windows 的 `C:/Windows/Fonts/NotoSerifSC-VF.ttf`） |

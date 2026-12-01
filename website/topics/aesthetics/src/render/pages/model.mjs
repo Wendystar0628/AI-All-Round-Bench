@@ -69,7 +69,7 @@ function stage(ctx, m) {
       ${word ? `<p class="md-word">${[...word].map((ch) => `<span>${esc(ch)}</span>`).join('')}</p>` : ''}
     </div>
     ${satellites()}
-    ${figure(ctx, m.portrait, { kind: 'players', id: m.key, cls: 'md-who', full: true, eager: true, alt: ctx.t('model.portraitAlt', { name }) })}
+    ${figure(ctx, m.portrait, { kind: 'players', id: m.id, cls: 'md-who', full: true, eager: true, alt: ctx.t('model.portraitAlt', { name }) })}
     <i class="md-fog" aria-hidden="true"></i>
     <i class="ae-grain md-grain" aria-hidden="true"></i>
     ${seal(ctx, m, index)}
@@ -148,7 +148,7 @@ function others(ctx, m) {
   if (!list.length) return '';
   const cards = list.map((x) => `<li>
     <a class="md-peer" href="${esc(ctx.href(x.path))}">
-      <span class="md-peer-win" aria-hidden="true"><i class="sun"></i>${figure(ctx, x.portrait, { kind: 'players', id: x.key, cls: 'md-peer-img' })}</span>
+      <span class="md-peer-win" aria-hidden="true"><i class="sun"></i>${figure(ctx, x.portrait, { kind: 'players', id: x.id, cls: 'md-peer-img' })}</span>
       <span class="md-peer-name">${modelName(ctx, x)}</span>
       <span class="md-peer-vendor">${esc(x.vendor)}</span>
     </a>

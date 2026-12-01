@@ -15,6 +15,7 @@ import sys
 from export_core import load_confirmed, public_model, read_json, registry, save_confirmed, session, write_json
 import layout
 import models as registered_models
+import portraits as characters
 
 PROJECT = Path(__file__).resolve().parent
 
@@ -30,7 +31,6 @@ def _tool(name):
 shots = _tool('shots')
 packaging = _tool('package')
 JUDGES = layout.video_package('aesthetics') / 'judges' / 'judges.json'
-HEADS = layout.portraits_dir() / 'heads.json'
 
 
 def warn(text):
@@ -121,22 +121,24 @@ def image_entry(folder: str, image: dict, media: set) -> dict:
             'thumb_height': image['thumb_height']}
 
 
-def portrait(kind, ident, file_name, heads, media):
-    """立绘：WebP 大图和缩略图，head 是 heads.json 量好的头部框（按来源图的像素量的，换算成占整张图的比例）。"""
-    manifest = shots.portrait(kind, ident, layout.portraits_dir() / file_name) if file_name else None
+def portrait(kind, ident, role, media):
+    """立绘：取立绘函数给的默认那张（role 是身份：型号用「设计师」，评委用「评委」），做成 WebP 大图和缩略图；
+    head 是清单里量好的头部框（按来源图的像素量的，换算成占整张图的比例），framing 是取景（全身 / 到大腿 / 到腰）。"""
+    found = characters.portrait(role, ident)
+    manifest = shots.portrait(kind, ident, found.path) if found else None
     if not manifest or not manifest['images']:
-        warn(f'{kind}/{ident} 没有立绘（{file_name or "未登记"}）')
+        warn(f'{kind}/{ident} 没有立绘（{role}/{ident}{" 的 " + found.file if found else " 没有默认立绘"}）')
         return None
     image = manifest['images'][0]
     entry = image_entry(f'{kind}/{ident}', image, media)
-    if box := heads.get(file_name):
-        w, h = image['source_size']
-        entry['head'] = {'x': round(box['x'] / w, 4), 'y': round(box['y'] / h, 4),
-                         'w': round(box['w'] / w, 4), 'h': round(box['h'] / h, 4)}
+    w, h = image['source_size']
+    box = found.head
+    entry['head'] = {'x': round(box.x / w, 4), 'y': round(box.y / h, 4), 'w': round(box.w / w, 4), 'h': round(box.h / h, 4)}
+    entry['framing'] = found.framing
     return entry
 
 
-def judge_rows(ctx, judges, categories, heads, media):
+def judge_rows(ctx, judges, categories, media):
     meta = read_json(ctx.project / 'meta' / 'judges.json')
     order = [c['key'] for c in categories]
     known = {m.key: m for m in registered_models.identities()}
@@ -148,7 +150,7 @@ def judge_rows(ctx, judges, categories, heads, media):
             'model': {'key': j['model'], **({'id': model.id, 'vendor': model.vendor, 'logo': model.logo} if model else {})},
             'persona': {'zh': j.get('persona'), 'en': meta.get(j['id'], {}).get('persona_en')},
             'categories': sorted(j['categories'], key=lambda k: order.index(k) if k in order else len(order)),
-            'portrait': portrait('judges', j['id'], j.get('portrait'), heads, media),
+            'portrait': portrait('judges', j['id'], '评委', media),
         })
     return rows
 
@@ -167,9 +169,8 @@ def entries_for(ctx, formal):
     return [m for m in registry(ctx) if m['id'] in confirmed]
 
 
-def model_rows(ctx, entries, heads, media):
+def model_rows(ctx, entries, media):
     known = {m.key: m for m in registered_models.identities(include_private=ctx.include_private)}
-    joined = registered_models.participants(ctx.topic.id, include_private=ctx.include_private)   # 本专题参测登记可另指立绘
     rows = []
     for m in entries:
         base = public_model(ctx, m)
@@ -178,7 +179,7 @@ def model_rows(ctx, entries, heads, media):
             'display_name': f'{m["name"]} ({m["effort"]})' if m['effort'] else m['name'],
             'vendor': m['vendor'], 'logo': m['logo'], 'agent': m['agent'],
             'released': known[m['key']].released, 'tested': base['tested'],
-            'portrait': portrait('models', m['id'], joined[m['key']].portrait or known[m['key']].portrait, heads, media),
+            'portrait': portrait('models', m['id'], '设计师', media),
         })
     return rows
 
@@ -271,14 +272,13 @@ def export(ctx, out: Path, formal: bool) -> dict:
         if notice and not (notice.get('zh') and notice.get('en')):
             raise ValueError('notice.json 的 notice 需要 zh 和 en 两句')
     entries = [] if notice else entries_for(ctx, formal)
-    heads = read_optional(HEADS, '立绘头部框 heads.json ') or {}
     if not ctx.live:
         refresh_packages()
     packages = load_packages()
     media, downloads = set(), set()
     with shots.lock():
-        judge_list = judge_rows(ctx, judges, categories, heads, media)
-        model_list = model_rows(ctx, entries, heads, media)
+        judge_list = judge_rows(ctx, judges, categories, media)
+        model_list = model_rows(ctx, entries, media)
         works, stamps = build_works(ctx, entries, categories, packages, media, downloads)
         mirror(shots.MEDIA, out / 'media', media)
     mirror(packaging.PACKAGES, out / 'downloads', downloads)

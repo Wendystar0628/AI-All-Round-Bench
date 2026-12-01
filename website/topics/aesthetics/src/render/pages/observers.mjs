@@ -11,7 +11,7 @@ function card(ctx, m, i) {
     <a class="ob" href="${esc(ctx.href(m.path))}">
       <span class="ob-win" aria-hidden="true">
         <i class="ob-sun"></i>
-        ${figure(ctx, m.portrait, { kind: 'players', id: m.key, cls: 'ob-fig', full: true, eager: true })}
+        ${figure(ctx, m.portrait, { kind: 'players', id: m.id, cls: 'ob-fig', full: true, eager: true })}
         <i class="ob-fog"></i>
       </span>
       <span class="ob-name">${modelName(ctx, m)}</span>

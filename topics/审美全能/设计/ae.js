@@ -75,9 +75,9 @@
   AE.dir = function (key) { for (var i = 0; i < AE.DIRS.length; i++) if (AE.DIRS[i].key === key) return AE.DIRS[i]; return null; };
 
   AE.JUDGES = {
-    gpt: { name: 'GPT 6.2 Sol', portrait: 'gpt.png', lamp: '#4C5866', edge: '#36404B', role: '白模渲染 · 大型场景建模 · 硬表面建模' },
-    claude: { name: 'Claude Opus 5.5', portrait: 'claude.png', lamp: '#2E4B48', edge: '#203634', role: 'MV设计 · SVG动画 · 创意网页设计 · 卡通渲染' },
-    gemini: { name: 'Gemini 4 Neon', portrait: 'gemini.png', lamp: '#6E5432', edge: '#4F3B22', role: '体素建模 · 游戏UI设计 · 字体与Logo设计' }
+    gpt: { name: 'GPT 6.2 Sol', lamp: '#4C5866', edge: '#36404B', role: '白模渲染 · 大型场景建模 · 硬表面建模' },
+    claude: { name: 'Claude Opus 5.5', lamp: '#2E4B48', edge: '#203634', role: 'MV设计 · SVG动画 · 创意网页设计 · 卡通渲染' },
+    gemini: { name: 'Gemini 4 Neon', lamp: '#6E5432', edge: '#4F3B22', role: '体素建模 · 游戏UI设计 · 字体与Logo设计' }
   };
 
   function f2(n) { return (+n).toFixed(2); }

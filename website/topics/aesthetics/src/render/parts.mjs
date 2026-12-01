@@ -412,15 +412,19 @@ export function comment(ctx, w) {
  * 立绘全身（透明底）。kind / id 给了就先找预渲的进光立绘（design.mjs litPortrait），找到了用它（class 带 is-lit）；
  * 没有时用数据里的立绘（class 带 is-raw，CSS 先压暗、染灯色、脚下化进雾）。没有立绘时是一颗小吊星。
  * 图上带 --hy（头顶在整张图高度里的比例），排版时拿它把几个人的头对齐。
- *   figure(ctx, model.portrait, { kind: 'players', id: model.key, alt, cls, full: true })   评委：{ kind: 'judges', id: judge.id }
+ * 不是全身的立绘（数据里 framing 为到大腿、到腰）另带 class is-part 和 --hh（头高占整张图高的比例）、--hx（头中线在整张图宽里的比例），
+ * 各处按头部框定大小和位置（parts.css 的 img.is-part），不靠图的下沿和宽高比。
+ *   figure(ctx, model.portrait, { kind: 'players', id: model.id, alt, cls, full: true })   评委：{ kind: 'judges', id: judge.id }
  */
 export function figure(ctx, image, { kind, id, alt = '', eager = false, cls = 'ae-portrait', full = false } = {}) {
   if (!image) return `<span class="${cls} is-none" aria-hidden="true">${hangingStar({ size: 40, drop: 60, glow: true })}</span>`;
   const lit = kind && id ? litPortrait(kind, id) : null;
   const hy = image.head ? image.head.y : 0.05;
+  const part = image.head && image.framing && image.framing !== '全身';
+  const style = part ? `--hy:${hy};--hh:${image.head.h};--hx:${+(image.head.x + image.head.w / 2).toFixed(4)}` : `--hy:${hy}`;
   const src = lit ?? ctx.media(full ? image.src : image.thumb);
   const [w, h] = full || lit ? [image.width, image.height] : [image.thumb_width, image.thumb_height];
-  return `<img class="${cls} ${lit ? 'is-lit' : 'is-raw'}" src="${esc(src)}" width="${w}" height="${h}" alt="${esc(alt)}" decoding="async"${eager ? ' fetchpriority="high"' : ' loading="lazy"'} style="--hy:${hy}">`;
+  return `<img class="${cls} ${lit ? 'is-lit' : 'is-raw'}${part ? ' is-part' : ''}" src="${esc(src)}" width="${w}" height="${h}" alt="${esc(alt)}" decoding="async"${eager ? ' fetchpriority="high"' : ' loading="lazy"'} style="${style}">`;
 }
 
 /* ---------- 看图器 ---------- */
