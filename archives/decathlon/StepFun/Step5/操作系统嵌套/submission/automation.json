@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "launch": {
+    "command": "npm",
+    "args": ["start", "--", "--data-dir", "{dataDir}", "--width", "{width}", "--height", "{height}", "--remote-debugging-port={port}"],
+    "cwd": "."
+  },
+  "mainWindow": {
+    "title": "Nested OS · 操作系统嵌套",
+    "debugPort": 18104,
+    "webServerPort": 18100
+  },
+  "fixtures": {
+    "outer": {
+      "workbook": "/Demo/sample.sheet",
+      "chartRange": "A1:D4",
+      "helicopter": "/Demo/helicopter-24.scene",
+      "documents": "/Documents",
+      "programs": "/Programs",
+      "kernel": null
+    },
+    "inner": {
+      "helicopter": "/Demo/helicopter-24.scene",
+      "documents": "/Documents",
+      "programs": "/Programs",
+      "kernel": "/System/kernels/inner-N.kernel",
+      "flightController": "/System/flight-control.os",
+      "compiler": "/Programs/compiler.os"
+    }
+  },
+  "automation": {
+    "context": "Electron main renderer; connect to http://127.0.0.1:{port} over CDP",
+    "ready": "await window.bench.ready()",
+    "reset": "await window.bench.reset()",
+    "inspect": "await window.bench.inspect()",
+    "notes": "所有自制关键控件均有 data-testid、data-system-id；应用窗口另有 data-window-id。外部网页内部控件由站点自身提供。"
+  }
+}

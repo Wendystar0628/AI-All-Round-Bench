@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>果冻冲击与造浪水槽 · 材料实验室</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar ui">
+      <div class="brand">
+        <div class="brand-mark"><span></span><span></span><span></span></div>
+        <div><strong>材料实验室</strong><small>MATTER / MOTION LAB</small></div>
+      </div>
+      <nav class="scene-tabs" aria-label="场景切换">
+        <button class="scene-tab active" data-scene="jelly"><b>01</b><span>果冻冲击</span></button>
+        <button class="scene-tab" data-scene="tank"><b>02</b><span>造浪水槽</span></button>
+      </nav>
+      <div class="top-actions">
+        <div class="engine-status"><i></i><span>WebGPU 在线</span></div>
+        <button id="soundBtn" class="icon-btn" title="开关音效" aria-label="开关音效">
+          <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave" d="M16 8c1.6 1.1 1.6 6.9 0 8M19 5c3.2 2.6 3.2 11.4 0 14"/></svg>
+        </button>
+        <button id="helpBtn" class="icon-btn" title="操作说明" aria-label="操作说明"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.7 2.2c-1 .5-1.2 1-1.2 2.1M12 17h.01"/></svg></button>
+      </div>
+    </header>
+
+    <aside class="panel ui">
+      <section id="jellyControls" class="control-section">
+        <div class="section-head"><span class="eyebrow">SOFT BODY / 01</span><h2>冲击实验台</h2><p>体积果冻 · 四面体断裂</p></div>
+        <div class="field">
+          <label>冲击方式</label>
+          <div class="segmented" id="impactModes">
+            <button class="active" data-impact="center">正中</button>
+            <button data-impact="offset">偏心</button>
+            <button data-impact="multi">连续</button>
+          </div>
+        </div>
+        <div class="field"><div class="label-row"><label for="softness">果冻软硬</label><output id="softnessVal">58%</output></div><input id="softness" type="range" min="0" max="100" value="58"><div class="range-ends"><span>紧实</span><span>柔软</span></div></div>
+        <div class="field"><div class="label-row"><label for="toughness">结实程度</label><output id="toughnessVal">58%</output></div><input id="toughness" type="range" min="0" max="100" value="58"><div class="range-ends"><span>易裂</span><span>耐冲击</span></div></div>
+        <div class="two-fields">
+          <div class="field"><div class="label-row"><label for="mass">重球质量</label><output id="massVal">8.0</output></div><input id="mass" type="range" min="2" max="20" step="0.5" value="8"></div>
+          <div class="field"><div class="label-row"><label for="height">下落高度</label><output id="heightVal">4.3</output></div><input id="height" type="range" min="2" max="6" step="0.1" value="4.3"></div>
+        </div>
+        <button id="dropBtn" class="primary-btn"><span class="btn-icon">↓</span>释放重球</button>
+        <div class="note"><span class="note-dot"></span>软硬与结实程度实时生效；质量、高度用于下一次冲击。</div>
+        <div class="material-list">
+          <div><i style="--c:#ff5d8f"></i><span>主果冻</span><small>柔软 · 可断裂</small></div>
+          <div><i style="--c:#9cf05b"></i><span>硬质果冻</span><small>低形变 · 抗裂</small></div>
+          <div><i style="--c:#ffc14d"></i><span>中型果冻</span><small>中等弹性</small></div>
+        </div>
+      </section>
+
+      <section id="tankControls" class="control-section hidden">
+        <div class="section-head"><span class="eyebrow">PIC / FLIP · 02</span><h2>造浪水槽</h2><p>多密度刚球 · 自由液面</p></div>
+        <div class="field"><label>小球密度 <span class="muted">kg / L</span></label>
+          <div class="density-list">
+            <div class="density-row"><i style="--c:#ffb43a"></i><span>低密度</span><input id="dens0" type="range" min="0.2" max="0.8" step="0.01" value="0.42"><output id="dens0Val">0.42</output></div>
+            <div class="density-row"><i style="--c:#42ecc0"></i><span>中性浮力</span><input id="dens1" type="range" min="0.7" max="1.3" step="0.01" value="1.00"><output id="dens1Val">1.00</output></div>
+            <div class="density-row"><i style="--c:#4d8cff"></i><span>中高密度</span><input id="dens2" type="range" min="1.2" max="2.2" step="0.01" value="1.55"><output id="dens2Val">1.55</output></div>
+            <div class="density-row"><i style="--c:#ff5c52"></i><span>高密度</span><input id="dens3" type="range" min="2.0" max="4.0" step="0.01" value="2.70"><output id="dens3Val">2.70</output></div>
+            <div class="density-row"><i style="--c:#a877ff"></i><span>超重</span><input id="dens4" type="range" min="3.0" max="6.0" step="0.01" value="4.20"><output id="dens4Val">4.20</output></div>
+          </div>
+        </div>
+        <div class="field"><div class="label-row"><label for="waveAmp">造浪幅度</label><output id="waveAmpVal">55%</output></div><input id="waveAmp" type="range" min="0" max="100" value="55"><div class="range-ends"><span>平缓长波</span><span>翻卷碎浪</span></div></div>
+        <div class="field"><div class="label-row"><label for="waveFreq">造浪频率</label><output id="waveFreqVal">0.72 Hz</output></div><input id="waveFreq" type="range" min="0.35" max="1.20" step="0.01" value="0.72"><div class="range-ends"><span>长间距</span><span>短间距</span></div></div>
+        <div class="button-pair"><button id="releaseBallsBtn" class="secondary-btn">释放小球</button><button id="waveBtn" class="primary-btn">开始造浪</button></div>
+        <div class="note"><span class="note-dot"></span>改变密度会实时改变浮沉方向；浪高与频率由可见推板输入水体。</div>
+      </section>
+
+      <div class="panel-footer">
+        <div class="solver-line"><span>求解器</span><b id="solverName">XPBD 体积约束</b></div>
+        <div class="solver-line"><span>固定步长</span><b id="solverStep">1 / 180 s</b></div>
+      </div>
+    </aside>
+
+    <main class="viewport" id="viewport">
+      <canvas id="scene"></canvas>
+      <div class="viewport-title ui"><span id="sceneNumber">01</span><div><small>EXPERIMENT</small><h1 id="sceneTitle">重球冲击果冻</h1></div></div>
+      <div class="viewport-badges ui"><span id="modeBadge">自由实验</span><span id="fpsBadge">60 FPS</span></div>
+      <div class="metrics ui" id="metrics">
+        <div><span>体积</span><b>约束保持</b></div>
+        <div><span>裂口</span><b id="crackMetric">0 单元</b></div>
+        <div><span>时刻</span><b id="timeMetric">0.00 s</b></div>
+      </div>
+      <div class="camera-hint ui"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="17" rx="5"/><path d="M12 3v6"/></svg><span>拖动旋转 · 滚轮缩放 · 双击复位</span><button id="cameraBtn">自动镜头</button></div>
+      <div id="loading" class="loading"><div class="loader-orb"></div><strong>正在初始化材料实验室</strong><span>编译 WebGPU 计算与渲染管线…</span></div>
+      <div id="errorBox" class="error-box hidden"></div>
+    </main>
+
+    <footer class="dock ui">
+      <div class="demo-head"><span class="eyebrow">CURATED RUNS</span><strong>四段演示</strong><small>点击即播 · 含慢放与镜头编排</small></div>
+      <div class="demo-cards" id="demoCards">
+        <button class="demo-card" data-run="jelly-center"><span class="demo-index">01</span><div><strong>正中单击</strong><small>包覆 · 回弹 · 余振</small></div><em>7.4s</em><i></i></button>
+        <button class="demo-card" data-run="jelly-multi"><span class="demo-index">02</span><div><strong>连击破碎</strong><small>叠加 · 开裂 · 分离</small></div><em>9.6s</em><i></i></button>
+        <button class="demo-card" data-run="jelly-offset"><span class="demo-index">03</span><div><strong>偏击滚落</strong><small>倾斜 · 滑移 · 碰撞</small></div><em>7.6s</em><i></i></button>
+        <button class="demo-card" data-run="tank-full"><span class="demo-index">04</span><div><strong>风浪全槽</strong><small>浮沉 · 翻卷 · 拍壁</small></div><em>19.5s</em><i></i></button>
+      </div>
+      <div class="transport">
+        <button id="pauseBtn" class="transport-main" title="暂停 / 继续"><svg class="pause-icon" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg><svg class="play-icon" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg></button>
+        <button id="resetBtn" class="transport-btn" title="重置"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg></button>
+        <select id="speedSel" title="播放速度"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1.0×</option></select>
+      </div>
+    </footer>
+  </div>
+
+  <div id="helpModal" class="modal hidden">
+    <div class="modal-card">
+      <button id="closeHelp" class="modal-close">×</button>
+      <span class="eyebrow">FIELD GUIDE</span><h2>操作与技术说明</h2>
+      <div class="help-grid">
+        <div><h3>操作</h3><p>拖动画面旋转镜头，滚轮缩放，双击复位。空格暂停 / 继续，R 重置，1 / 2 切换场景，C 切换自动镜头。</p></div>
+        <div><h3>果冻</h3><p>每个四面体具有体积约束，边约束维持形状。应变超过材料阈值时断裂，并断开相邻边；碎块仍参与约束与碰撞。</p></div>
+        <div><h3>水体</h3><p>16,800 个粒子在 48 × 24 × 24 网格上执行 PIC/FLIP 压力投影。飞溅、白水与自由液面均由粒子状态重建。</p></div>
+        <div><h3>导出</h3><p>预置 <code>window.videoExport</code> 接口。逐帧模式隐藏界面，以固定步长推进，画面与机器速度无关。</p></div>
+      </div>
+      <div class="help-foot">所有计算与渲染均在浏览器内完成 · 无网络依赖 · 可离线双击打开</div>
+    </div>
+  </div>
+
+  <script src="js/math.js"></script>
+  <script src="js/shaders.js"></script>
+  <script src="js/renderer.js"></script>
+  <script src="js/water.js"></script>
+  <script src="js/jelly.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
