@@ -12,9 +12,5 @@
 | GPT-5.4 | xhigh |
 | Claude Opus 4.6 | max |
 | Claude Sonnet 4.6 | max |
-| Gemini 3.1 Pro | high |
-| Grok 4.20 | Reasoning |
-| Kimi K2.5 | Thinking |
-| GLM-5 | Thinking |
-| MiniMax-M2.5 | Thinking |
-| Qwen3.5-397B-A17B | Thinking |
+| GLM-5-Turbo | Thinking |
+| MiniMax-M2.7 | Thinking |

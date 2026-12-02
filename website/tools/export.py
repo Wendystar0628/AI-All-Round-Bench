@@ -6,7 +6,6 @@ from functools import cache
 import importlib.util
 from pathlib import Path
 import sys
-import tempfile
 
 sys.dont_write_bytecode = True
 TOOLS = Path(__file__).resolve().parent
@@ -86,7 +85,7 @@ def refresh_previews(topic_id=None, live=False):
                 public = context(key, live=live)
                 site.export(public, public.project / 'data', formal=False)
                 if not live:
-                    with tempfile.TemporaryDirectory(dir=CACHE) as folder:
+                    with common.staging_dir(CACHE) as folder:
                         formal_cards[key] = site.export(public, Path(folder), formal=True)
             local_cards[key] = site.export(local, local.project / 'data-local', formal=False)
         update_index(HUB / 'data-local', local_cards, available)

@@ -7,7 +7,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -228,7 +227,7 @@ def build():
     CACHE.mkdir(parents=True, exist_ok=True)
     cards, packages, lines = [], [], []
     online = [topic.id for topic in topics().values() if topic.website_status == 'online']
-    with tempfile.TemporaryDirectory(prefix='build-', dir=CACHE) as folder:
+    with common.staging_dir(CACHE, 'build-') as folder:
         work = Path(folder)
         for topic in online:
             topic_work = work / 'topics' / topic
@@ -270,8 +269,8 @@ def deploy(cfg):
     """Copy dist into a throwaway repo with CNAME and .nojekyll, commit once, force-push it as the Pages branch."""
     remote = subprocess.run(['git', '-C', str(REPO), 'remote', 'get-url', 'origin'],
                             capture_output=True, text=True, check=True).stdout.strip()
-    with tempfile.TemporaryDirectory(prefix='octathlon-pages-') as tmp:
-        out = Path(tmp) / 'site'
+    with common.staging_dir(CACHE, 'pages-') as tmp:
+        out = tmp / 'site'
         shutil.copytree(DIST, out)
         git = ['git', '-C', str(out), '-c', 'core.autocrlf=false']
         run(git + ['init', '-q', '-b', cfg['branch']])
