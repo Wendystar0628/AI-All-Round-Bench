@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ヒバナ -Reloaded- / HALF CUT MV</title>
+  <style>
+    :root{--ink:#080a0d;--paper:#e9eef1;--red:#f20d2f;--cyan:#63e7ff;--muted:#7e8992}
+    *{box-sizing:border-box}
+    html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#030405;color:var(--paper);font-family:"Yu Gothic","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif}
+    body{user-select:none}
+    #stage{position:fixed;inset:0;display:grid;place-items:center;background:#030405;cursor:default}
+    #film{display:block;width:min(100vw,177.7778vh);height:min(56.25vw,100vh);background:#000;box-shadow:0 0 90px rgba(0,0,0,.75)}
+    #controls{position:fixed;left:0;right:0;bottom:0;height:92px;padding:14px 30px 18px;display:flex;align-items:center;gap:18px;background:linear-gradient(to top,rgba(2,3,5,.96),rgba(2,3,5,.76) 56%,rgba(2,3,5,0));opacity:0;transform:translateY(8px);transition:opacity .22s ease,transform .22s ease;z-index:20;pointer-events:none}
+    body.ui-visible #controls{opacity:1;transform:none;pointer-events:auto}
+    #play{width:46px;height:46px;flex:0 0 46px;border:1px solid rgba(233,238,241,.38);background:rgba(8,10,13,.72);color:var(--paper);display:grid;place-items:center;cursor:pointer;transition:border-color .18s,background .18s}
+    #play:hover{border-color:var(--cyan);background:rgba(20,29,34,.9)}
+    #play svg{width:18px;height:18px;fill:currentColor}
+    #time{font:11px/1.2 "SFMono-Regular",Consolas,"Liberation Mono",monospace;letter-spacing:.12em;color:#b8c1c7;min-width:108px}
+    #seekWrap{position:relative;flex:1;height:34px;display:flex;align-items:center}
+    #seek{appearance:none;-webkit-appearance:none;width:100%;height:2px;outline:none;background:linear-gradient(to right,var(--red) 0%,var(--red) var(--p,0%),rgba(233,238,241,.22) var(--p,0%),rgba(233,238,241,.22) 100%);cursor:pointer}
+    #seek::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:10px;height:10px;border-radius:0;background:var(--paper);border:1px solid #fff;box-shadow:0 0 12px rgba(99,231,255,.5)}
+    #seek::-moz-range-thumb{width:9px;height:9px;border-radius:0;background:var(--paper);border:1px solid #fff}
+    #chapter{font:10px/1.2 "SFMono-Regular",Consolas,"Liberation Mono",monospace;letter-spacing:.18em;color:#748089;min-width:170px;text-align:right}
+    #full{width:40px;height:40px;border:1px solid rgba(233,238,241,.24);background:transparent;color:#aeb8bf;cursor:pointer;font-size:17px}
+    #full:hover{color:var(--cyan);border-color:var(--cyan)}
+    #boot{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:#030405;transition:opacity .55s ease,visibility .55s ease}
+    #boot.done{opacity:0;visibility:hidden}
+    .boot-inner{width:min(680px,78vw);text-align:center}
+    .boot-kicker{font:10px/1.4 "SFMono-Regular",Consolas,monospace;letter-spacing:.42em;color:#6f7c85;margin-bottom:26px}
+    .boot-title{font-size:clamp(42px,6vw,88px);font-weight:200;letter-spacing:.08em;line-height:1;color:#eef3f5}
+    .boot-title em{font-style:normal;color:var(--red)}
+    .boot-sub{margin-top:16px;font:10px/1.6 "SFMono-Regular",Consolas,monospace;letter-spacing:.32em;color:#7e8b94}
+    .boot-line{height:1px;background:#1b2228;margin:38px 0 18px;overflow:hidden}
+    #bootBar{height:100%;width:0;background:linear-gradient(90deg,var(--cyan),var(--red));transition:width .2s}
+    #bootStatus{font:9px/1.5 "SFMono-Regular",Consolas,monospace;letter-spacing:.22em;color:#5d6971;text-align:left}
+    #start{position:fixed;inset:0;z-index:30;display:grid;place-items:center;background:radial-gradient(circle at 50% 48%,rgba(5,7,9,.12),rgba(3,4,5,.78));border:0;color:var(--paper);cursor:pointer;opacity:0;visibility:hidden;transition:opacity .4s,visibility .4s}
+    #start.visible{opacity:1;visibility:visible}
+    .start-card{text-align:center;transform:translateY(-2vh)}
+    .start-mark{width:54px;height:54px;margin:0 auto 25px;border:1px solid rgba(233,238,241,.55);display:grid;place-items:center;position:relative}
+    .start-mark:before{content:"";width:0;height:0;border-left:13px solid var(--paper);border-top:8px solid transparent;border-bottom:8px solid transparent;margin-left:4px}
+    .start-mark:after{content:"";position:absolute;inset:-7px;border:1px solid rgba(242,13,47,.5);animation:none}
+    .start-title{font-weight:200;letter-spacing:.16em;font-size:24px}
+    .start-note{margin-top:12px;font:9px/1.6 "SFMono-Regular",Consolas,monospace;letter-spacing:.28em;color:#91a0a9}
+    body.exporting #controls,body.exporting #boot,body.exporting #start{display:none!important}
+    body.exporting #film{width:100vw;height:100vh;box-shadow:none}
+    @media (max-width:800px){#chapter{display:none}#controls{padding-inline:14px;gap:10px}}
+  </style>
+</head>
+<body>
+  <div id="stage"><canvas id="film" width="1920" height="1080" aria-label="ヒバナ -Reloaded- MV"></canvas></div>
+  <div id="controls">
+    <button id="play" aria-label="再生／一時停止"><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg></button>
+    <div id="time">00:00.00 / 01:35.06</div>
+    <div id="seekWrap"><input id="seek" type="range" min="0" max="95.06" step="0.001" value="0" aria-label="再生位置"></div>
+    <div id="chapter">A / IGNITION</div>
+    <button id="full" aria-label="全画面">⛶</button>
+  </div>
+  <button id="start" aria-label="再生開始">
+    <div class="start-card">
+      <div class="start-mark"></div>
+      <div class="start-title">ヒバナ <em>-Reloaded-</em></div>
+      <div class="start-note">HALF CUT · 01:35.06 · CLICK TO IGNITE</div>
+    </div>
+  </button>
+  <div id="boot">
+    <div class="boot-inner">
+      <div class="boot-kicker">OPTICAL ARCHIVE / FILM 001</div>
+      <div class="boot-title">ヒバナ <em>-Reloaded-</em></div>
+      <div class="boot-sub">A STILL-IMAGE MUSIC FILM · HALF VERSION</div>
+      <div class="boot-line"><div id="bootBar"></div></div>
+      <div id="bootStatus">LOADING OPTICAL ASSETS / 00</div>
+    </div>
+  </div>
+  <audio id="audio" preload="auto" src="素材/音乐/ヒバナ -Reloaded-（半曲）.mp3"></audio>
+  <script src="素材/音乐/song.js"></script>
+  <script src="素材/音乐/audio.js"></script>
+  <script src="core.js"></script>
+  <script src="segment-a.js"></script>
+  <script src="segment-b.js"></script>
+  <script src="segment-c.js"></script>
+  <script src="segment-d.js"></script>
+  <script src="segment-e.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>
