@@ -1,5 +1,7 @@
-// 打开同一件作品的两个版本并逐帧比对：原作品经本地网页服务器打开，打包后的单个 html 以 file:// 打开。
-// 两边都用作品自带的 window.videoExport 走到同样的几帧截图，并记录控制台报错和 file:// 下读不到的本地文件。
+// 打开同一件作品的两个版本并逐帧比对：原作品经本地网页服务器打开；打包后的单个 html 以 file:// 打开，
+// 打包后的文件夹（压缩包的内容）也经本地网页服务器打开。
+// 两边都用作品自带的 window.videoExport 走到同样的几帧截图，并记录控制台报错、原作品请求过的文件，
+// 以及打包后读不到的本地文件（file:// 下的读取，或文件夹里 404 的请求）。
 // 用法：node verify.mjs <job.json>；job 见 package.py 的 verify()。结果写到 <out>/result.json。
 import fs from 'node:fs';
 import http from 'node:http';
@@ -23,13 +25,16 @@ const MIME = { '.html': 'text/html', '.htm': 'text/html', '.js': 'text/javascrip
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf', '.wasm': 'application/wasm',
   '.glsl': 'text/plain', '.txt': 'text/plain' };
 
-function serve(root) {
+// log.served / log.missing：请求到的和没找到的作品内相对路径
+function serve(root, log) {
   const server = http.createServer((req, res) => {
     const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '') || 'index.html';
     const file = path.resolve(root, rel);
     if (!file.startsWith(path.resolve(root)) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+      if (rel !== 'favicon.ico') log.missing.add(rel);
       res.writeHead(rel === 'favicon.ico' ? 204 : 404); res.end(); return;
     }
+    log.served.add(rel);
     res.writeHead(200, { 'Content-Type': (MIME[path.extname(file).toLowerCase()] || 'application/octet-stream') + '; charset=utf-8' });
     fs.createReadStream(file).pipe(res);
   });
@@ -144,18 +149,25 @@ async function visit(cdp, label, url, trackLocal) {
 
 fs.mkdirSync(job.out, { recursive: true });
 const profile = path.join(job.out, '_profile');
-const server = await serve(job.original);
+const logs = { original: { served: new Set(), missing: new Set() }, single: { served: new Set(), missing: new Set() } };
+const folder = fs.statSync(job.single).isDirectory();
+const servers = [await serve(job.original, logs.original)];
+if (folder) servers.push(await serve(job.single, logs.single));
 const { proc, cdp } = await launch(profile);
 const result = {};
 try {
-  result.original = await visit(cdp, 'original', `http://127.0.0.1:${server.address().port}/index.html`, false);
-  result.single = await visit(cdp, 'single', pathToFileURL(job.single).href, true);
+  result.original = await visit(cdp, 'original', `http://127.0.0.1:${servers[0].address().port}/index.html`, false);
+  result.original.served = [...logs.original.served].sort();
+  result.single = folder
+    ? await visit(cdp, 'single', `http://127.0.0.1:${servers[1].address().port}/index.html`, false)
+    : await visit(cdp, 'single', pathToFileURL(job.single).href, true);
+  result.single.missing = [...logs.single.missing].sort();
   fs.writeFileSync(path.join(job.out, 'result.json'), JSON.stringify(result, null, 2));
 } finally {
   await cdp.send('Browser.close').catch(() => {});
   for (let i = 0; i < 300 && proc.exitCode === null; i++) await sleep(100);
   if (proc.exitCode === null) proc.kill();
-  server.close();
+  for (const server of servers) server.close();
   // 配置目录是临时的，删不掉留给下次打包时清
   try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch {}
 }

@@ -1,8 +1,9 @@
 """审美全能网站的作品下载包：每个型号每道题一个包。
 
 网页作品打成双击就能看的单个 html（脚本、样式、图片、字体全部内联，模块脚本先用 esbuild 打成一个包），
-打好后在无头 Chrome 里和原作品逐帧比对，比对不过的退回压缩包并附打开说明；其他作品打成压缩包。
-包里只放模型自己交的东西：题面、平台发的材料和杂物都去掉。产物和 manifest.json 写到
+打好后在无头 Chrome 里和原作品逐帧比对；比对不过的退回压缩包，只收打开作品要用的文件并附打开说明，
+同样逐帧比对。其他作品打成压缩包。
+包里只放模型自己交的作品：题面、平台发的材料、作答过程文件和杂物都去掉。产物和 manifest.json 写到
 website/.build-cache/aesthetics/packages/，来源没变就不重做。规则见 ../docs/downloads.md。
 
   python website/topics/aesthetics/tools/package.py [--model 厂商/型号] [--task 题key] [--force]
@@ -13,8 +14,10 @@ import argparse
 import io
 import json
 import os
+import posixpath
 import re
 import shutil
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -28,7 +31,7 @@ sys.path.insert(0, str(BENCH / 'orchestrator'))
 import layout  # noqa: E402
 import models  # noqa: E402
 from topic import topic as registered_topic  # noqa: E402
-from single_page import SinglePage, fingerprint, submitted, verify  # noqa: E402
+from single_page import DOC_NAME, DOC_SUFFIX, SinglePage, fingerprint, submitted, verify  # noqa: E402
 
 TOPIC = 'aesthetics'
 CACHE = BENCH / 'website' / '.build-cache' / TOPIC
@@ -37,6 +40,7 @@ WORK = CACHE / 'package-work'
 
 NO_DOWNLOAD = {'clay-render', 'mv-design'}                   # 白模渲染和 MV设计不提供下载（MV 作答里有第三方的角色插画和歌曲）
 MUST_SINGLE = {'creative-web'}                               # 创意网页设计必须是单个 html
+DELIVERED = {'type-logo': ('logos/',)}                       # 题面规定的成品，展示页不一定全读到，压缩包照收
 MAX_BYTES = 100 * 1024 * 1024                                # GitHub Pages 单个文件的上限
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 
@@ -85,13 +89,17 @@ def to_webp(data):
         return None
 
 
-def compress_images(members, web):
-    """包里的无损图（PNG、BMP、TIFF）换成 WebP。
+def compress_images(members, web, keep=()):
+    """包里的无损图（PNG、BMP、TIFF）换成 WebP；keep 里的图保留原格式。
     - 普通压缩包：每张图转了变小就换。
     - 网页作品的压缩包：代码或文本里按文件名写到的图，同名的一起换成 WebP，并把文本里的文件名一并改成 .webp，
-      作品照样打开；文本里没写到名字的图（如交付的分层图）也转，变小了就换。"""
+      作品照样打开；文本里没写到名字的图（如交付的分层图）也转，变小了就换。运行时拼出原名去读的图，
+      打开压缩包内容时会 404，由 web_zip() 放进 keep。"""
     texts = {arc for arc, _ in members if Path(arc).suffix.lower() in TEXT_SUFFIXES}
-    images = [arc for arc, _ in members if Path(arc).suffix.lower() in LOSSLESS_IMAGES]
+    images = [arc for arc, _ in members if Path(arc).suffix.lower() in LOSSLESS_IMAGES and arc not in keep]
+    if web:   # 同名的图要么一起换、要么都不换，文本里的文件名才改得对
+        held = {Path(arc).name for arc in keep}
+        images = [arc for arc in images if Path(arc).name not in held]
     data = dict(members)
     if not web:
         for arc in images:
@@ -144,6 +152,76 @@ def write_zip(target: Path, top: str, members):
     os.replace(tmp, target)
 
 
+# ---------- 网页作品的压缩包只收打开要用的文件 ----------
+
+WEB_TEXT = {'.html', '.htm', '.js', '.mjs', '.cjs', '.css', '.json', '.svg', '.webmanifest'}
+QUOTED = re.compile(r'''(['"`])([^'"`\r\n]{1,300}?)\1|url\(\s*([^'")\s]+)\s*\)''')
+
+
+def referenced(files, read):
+    """从 index.html 出发，顺着页面、脚本、样式里写到的路径找到的作品文件：引号里的整段路径、url(…)，
+    以及 `logos/${id}/final.png` 这类拼接路径的固定前缀下的全部文件。"""
+    present, found, queue = set(files), {'index.html'}, ['index.html']
+    while queue:
+        rel = queue.pop()
+        if Path(rel).suffix.lower() not in WEB_TEXT:
+            continue
+        base = posixpath.dirname(rel)
+        for m in QUOTED.finditer(read(rel)):
+            ref = (m.group(2) or m.group(3) or '').split('#', 1)[0].split('?', 1)[0].strip()
+            if not ref or re.match(r'[a-zA-Z][a-zA-Z0-9+.-]*:|//', ref):
+                continue
+            hits = set()
+            for root in (base, ''):
+                if '${' in ref:
+                    prefix = ref.split('${', 1)[0]
+                    joined = posixpath.join(root, prefix.lstrip('/'))
+                    stem = posixpath.normpath(joined) + ('/' if joined.endswith('/') else '')
+                    if '/' in stem.strip('/'):
+                        hits |= {f for f in present if f.startswith(stem)}
+                else:
+                    hits.add(posixpath.normpath(posixpath.join(root, ref.lstrip('/'))))
+            for hit in hits & present - found:
+                found.add(hit)
+                queue.append(hit)
+    return found
+
+
+def web_core(task, files, read, served):
+    """打开作品要用的文件：页面写到的、原作品打开时实际请求过的、题面规定的成品，以及根部的 README、许可证和来源说明。"""
+    docs = {f for f in files if '/' not in f and DOC_NAME.search(f) and Path(f).suffix.lower() in DOC_SUFFIX}
+    delivered = {f for f in files if f.startswith(DELIVERED.get(task.category, ()))}
+    return sorted(referenced(files, read) | (set(served) & set(files)) | docs | delivered)
+
+
+def web_zip(answer, copy, work, task, files, served):
+    """网页作品的压缩包：只收打开作品要用的文件，转好 WebP 后的包内容放进文件夹，经本地网页服务器打开，
+    和原作品一样逐帧走完整段。缺的作品文件（404）补进来，按原名读却被转成 WebP 的图保留原格式，再走一遍，
+    最多四轮；还要没有新增报错。画面不比，见 verify() 的 frames。"""
+    keep = set(web_core(task, files, lambda rel: (copy / rel).read_text(encoding='utf-8', errors='ignore'), served))
+    original = set()
+    for _ in range(4):
+        members = compress_images([(rel, (copy / rel).read_bytes()) for rel in sorted(keep)
+                                   if Path(rel).suffix.lower() not in VIDEO_SUFFIXES], web=True, keep=original)
+        folder = work / 'core'
+        shutil.rmtree(folder, ignore_errors=True)
+        for arc, data in members:
+            (folder / arc).parent.mkdir(parents=True, exist_ok=True)
+            (folder / arc).write_bytes(data)
+        check = verify(answer, folder, work / 'verify-core', frames=False)
+        missing = set(check.pop('missing'))
+        check.pop('served')
+        more, renamed = missing & set(files) - keep, missing & keep - original
+        if not (more or renamed):
+            break
+        keep |= more
+        original |= renamed
+    shutil.rmtree(work / 'core', ignore_errors=True)
+    if check['passed']:
+        shutil.rmtree(work / 'verify-core', ignore_errors=True)
+    return members, sorted(keep), check
+
+
 # ---------- 每个包 ----------
 
 def read_json(path: Path):
@@ -175,7 +253,7 @@ def package(ident, task, answer: Path, force):
         shutil.copyfile(answer / rel, copy / rel)
     # 旧包留到新包做好再原子替换（main 最后删掉清单外的文件），重打期间导出照样拿得到旧包
     PACKAGES.mkdir(parents=True, exist_ok=True)
-    check = None
+    check, core_check, served, packed = None, None, [], files
     if 'index.html' in files:
         stage = work / 'single'
         stage.mkdir(parents=True)
@@ -183,6 +261,8 @@ def package(ident, task, answer: Path, force):
         try:
             candidate.write_bytes(SinglePage(copy, answer, files).build())
             check = verify(answer, candidate, work / 'verify')
+            served = check.pop('served')
+            check.pop('missing')
         except (OSError, UnicodeDecodeError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
             check = {'passed': False, 'reasons': [f'打包或比对出错：{exc}']}
         if check['passed']:
@@ -192,8 +272,14 @@ def package(ident, task, answer: Path, force):
     if check and check['passed']:
         kind, note, file = 'html', NOTES['html'], f'{stem}.html'
     else:
-        members = compress_images([(rel, (copy / rel).read_bytes()) for rel in files
-                                   if Path(rel).suffix.lower() not in VIDEO_SUFFIXES], web=check is not None)
+        members = None
+        if check:   # 网页作品的压缩包：只收打开要用的文件；这样打不开时才退回整个作品目录
+            core_members, core, core_check = web_zip(answer, copy, work, task, files, served)
+            if core_check['passed']:
+                members, packed = core_members, core
+        if members is None:
+            members = compress_images([(rel, (copy / rel).read_bytes()) for rel in packed
+                                       if Path(rel).suffix.lower() not in VIDEO_SUFFIXES], web=check is not None)
         if check:
             members.append((GUIDE_NAME, GUIDE.encode('utf-8')))
         file = f'{stem}.zip'
@@ -203,7 +289,7 @@ def package(ident, task, answer: Path, force):
     shutil.rmtree(copy)
     state = {'fingerprint': fp, 'model': ident.key, 'task': task.key, 'file': file,
              'bytes': (PACKAGES / file).stat().st_size, 'kind': kind, 'note': {'zh': note[0], 'en': note[1]},
-             'files': len(files), 'check': check}
+             'files': len(packed), 'check': check, 'core_check': core_check}
     write_json(work / 'state.json', state)
     return state, True
 
@@ -241,7 +327,13 @@ def main():
                     print(f'跳过  {stem}：作答目录里没有模型交的文件', flush=True)
                     continue
                 check = state['check']
-                result = '—' if check is None else ('比对通过' if check['passed'] else '比对没过：' + '；'.join(check['reasons']))
+                result = '—' if check is None else ('比对通过' if check['passed'] else '单页比对没过：' + '；'.join(check['reasons']))
+                core = state.get('core_check')
+                if core is not None:
+                    result += '；压缩包' + ('只收打开要用的文件，比对通过' if core['passed']
+                                          else '只收打开要用的文件时比对没过，退回整个作品目录：' + '；'.join(core['reasons']))
+                    if not core['passed']:
+                        problems.append(f'{state["file"]}：只收打开要用的文件时比对没过，包里是整个作品目录')
                 print(f'{"重做" if built else "沿用"}  {state["file"]:<48} {state["bytes"] / 1048576:7.2f} MB  {result}', flush=True)
                 if task.category in MUST_SINGLE and state['kind'] != 'html':
                     problems.append(f'{state["file"]}：创意网页设计必须是单个 html，比对没过，先用了压缩包')
