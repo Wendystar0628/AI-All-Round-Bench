@@ -113,14 +113,15 @@ async function visit(cdp, label, url, trackLocal) {
     await send('Page.navigate', { url });
     const deadline = Date.now() + job.readyMs;
     while (!out.ready && Date.now() < deadline) {
-      out.ready = loaded && await evaluate('document.readyState === "complete" && !!window.videoExport', 30000).catch(() => false);
+      out.ready = loaded && await evaluate(job.preview ? 'document.readyState === "complete"'
+        : 'document.readyState === "complete" && !!window.videoExport', 30000).catch(() => false);
       if (!out.ready) await sleep(250);
     }
     await evaluate('document.fonts.ready.then(() => 1)', 30000).catch(() => {});
     await sleep(job.settleMs);
-    out.live = await shot(`${label}-live.png`);
+    out.live = await shot(`${label}-live.png`, job.preview ? 0 : undefined);
     if (!out.ready) { out.failure = loaded ? '页面没有提供 window.videoExport' : '页面没有加载完'; return out; }
-    for (const run of await evaluate('window.videoExport.runs')) {
+    for (const run of await evaluate(job.preview ? 'window.videoExport?.runs || []' : 'window.videoExport.runs')) {
       const info = await evaluate(`Promise.resolve(window.videoExport.begin(${JSON.stringify(run)}, { fps: ${fps} }))`, 600000);
       const frames = info.frames;
       const picks = [...new Set(samples.map(f => Math.min(frames - 1, Math.floor(f * frames))))];
