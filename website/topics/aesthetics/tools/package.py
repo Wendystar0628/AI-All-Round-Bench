@@ -31,7 +31,7 @@ sys.path.insert(0, str(BENCH / 'orchestrator'))
 import layout  # noqa: E402
 import models  # noqa: E402
 from topic import topic as registered_topic  # noqa: E402
-from single_page import DOC_NAME, DOC_SUFFIX, SinglePage, fingerprint, submitted, verify  # noqa: E402
+from single_page import DOC_NAME, DOC_SUFFIX, fingerprint, pack, submitted, verify  # noqa: E402
 
 TOPIC = 'aesthetics'
 CACHE = BENCH / 'website' / '.build-cache' / TOPIC
@@ -259,8 +259,7 @@ def package(ident, task, answer: Path, force):
         stage.mkdir(parents=True)
         candidate = stage / f'{stem}.html'
         try:
-            candidate.write_bytes(SinglePage(copy, answer, files).build())
-            check = verify(answer, candidate, work / 'verify')
+            check = pack(copy, answer, files, candidate, work / 'verify')
             served = check.pop('served')
             check.pop('missing')
         except (OSError, UnicodeDecodeError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:

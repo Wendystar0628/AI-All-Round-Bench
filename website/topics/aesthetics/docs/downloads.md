@@ -30,7 +30,8 @@
 
 - `<script src>` 换成内联脚本；带 `defer` 的改用 `data:` 地址，保留延后执行。
 - `<link rel="stylesheet">` 换成 `<style>`，`@import` 的样式表展开，`url(…)` 按样式表自己的位置找文件。
-- 图片、字体、音频、JSON、着色器等素材换成 `data:` 地址。认得出的写法有：样式里的 `url(…)`，以及页面和脚本里整段写在引号里的路径（如 `'airship.svg'`、`fetch('data/x.json')`）。拼接出来的路径认不出，比对时会发现。
+- 图片、字体、音频、JSON、着色器等素材换成 `data:` 地址。认得出的写法有：样式里的 `url(…)`，以及页面和脚本里整段写在引号里的路径（如 `'airship.svg'`、`fetch('data/x.json')`）。
+- 拼接出来的路径（如 `'assets/logos/' + key + '/final.webp'`）认不出，比对时单个 html 会去读本地文件。这些文件写成路径到 `data:` 地址的映射，放在 `<head>` 最前；页面设图片、音视频的 `src`，以及用 `fetch`、`XMLHttpRequest` 读这些路径时，换成内嵌的数据。然后重打再比，最多四轮（`single_page.pack()`）。
 - 用了模块脚本或 import map 的，先用 esbuild 按文档顺序打成一个不再引用其他文件的模块，再内联。
 - 文件开头加一段注释：说明这是打包件，后面附作品目录里的 README、许可证和来源说明原文（只有单个 html 的包里没法另放这些文件），缺 three.js 许可证的补上（见上节）。文件带 UTF-8 BOM，保证双击打开时按 UTF-8 解码。
 
