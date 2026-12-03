@@ -1,0 +1,2742 @@
+﻿<!DOCTYPE html>
+<!--
+AI审美全能 · 作品下载：作品目录已打包成这一个网页文件，脚本、样式和素材都内联在里面。
+AI Aesthetics download: the work folder packed into this one HTML file, with scripts, styles and assets inlined.
+
+======== README.md ========
+# 浮空群岛传说 · 游戏 UI 原型
+
+## 运行
+
+直接双击根目录 `index.html`，使用 Chrome 打开即可。项目不依赖服务器、外部图片、字体 CDN 或 ES Module。
+
+## 操作
+
+- 标题：任意键展开主选单，方向键选择，Enter 确认。
+- 剧情：点击对话框或按 Space / Enter 推进；A 切换自动，F 快进。
+- 任务：切换难度，选择委托，点击「出发」。
+- 编队：点击编队位查看详情，再次点击或点击「点击更换」打开换人列表；点击技能、徽印可替换并实时预览属性。
+- 战斗：1—4 使用技能，Q 释放奥义，E 发动连携时刻，Space 普通攻击，Esc 返回。
+- 结算：点击宝箱开启，Space 跳过演出。
+- 左下角「界面目录」可直接跳转七个界面，也可播放 96 秒内置演示；播放中按 Esc 退出。
+
+## 视频导出接口
+
+```js
+// 3 fps 预览：288 帧；60 fps 正式：5760 帧
+const { frames } = await window.videoExport.begin('tour', { fps: 60 });
+for (let i = 0; i < frames; i++) {
+  await window.videoExport.frame(i);
+  // 在此将当前画面录制为视频帧
+}
+window.videoExport.end();
+```
+
+`tour` 总长 96 秒，依次展示标题、剧情、任务、编队养成、战斗、连锁奥义与结算。导出模式隐藏界面目录，画面时间只由 `frame(i)` 推进。
+
+## 文件
+
+- `index.html`：入口与七套界面结构。
+- `styles.css`：统一视觉语言、HUD、动效与 16:9 舞台。
+- `data.js`：角色、任务、技能、徽印、道具与剧情数据。
+- `app.js`：交互、战斗编排、结算与确定性录像导出。
+-->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>浮空群岛传说 · Legend of the Floating Isles</title>
+  <style>:root {
+  --ink: #06141f;
+  --deep: #0a2230;
+  --navy: #102f40;
+  --navy-2: #173e4e;
+  --teal: #63d4c5;
+  --teal-dark: #247d7c;
+  --gold: #e8c17b;
+  --gold-bright: #ffe3a5;
+  --paper: #f3ead4;
+  --muted: #91adb3;
+  --red: #ef7055;
+  --line: rgba(232, 193, 123, .32);
+  --serif: "Noto Serif SC", "Source Han Serif SC", "STSong", "SimSun", serif;
+  --sans: "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #02090e; }
+body { font-family: var(--sans); color: var(--paper); user-select: none; }
+button { font: inherit; color: inherit; border: 0; cursor: pointer; background: none; padding: 0; }
+button:focus-visible { outline: 2px solid var(--gold-bright); outline-offset: 4px; }
+button, a { -webkit-tap-highlight-color: transparent; }
+svg { display: block; }
+#viewport { position: fixed; inset: 0; overflow: hidden; background: #02090e; }
+#stage { position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; transform-origin: center center; overflow: hidden; background: #0a2230; isolation: isolate; }
+
+.world-bg { position: absolute; inset: 0; overflow: hidden; transition: filter 1.2s ease, opacity 1.2s ease; }
+.world-bg > svg { width: 100%; height: 100%; }
+.bg-vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 42%, transparent 28%, rgba(2, 10, 17, .2) 72%, rgba(2, 8, 13, .7) 100%); }
+.bg-grain { position: absolute; inset: 0; opacity: .08; background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.5'/%3E%3C/svg%3E"); mix-blend-mode: soft-light; pointer-events: none; }
+.airship { animation: airshipDrift 18s ease-in-out infinite alternate; }
+@keyframes airshipDrift { to { transform: translate(1470px) rotate(-2deg); } }
+
+#stage[data-current="battle"] .world-bg,
+#stage[data-current="ultimate"] .world-bg { filter: saturate(.7) brightness(.48) hue-rotate(-8deg); }
+#stage[data-current="mission"] .world-bg { filter: saturate(.8) brightness(.62); }
+#stage[data-current="formation"] .world-bg { filter: saturate(.78) brightness(.58); }
+#stage[data-current="result"] .world-bg { filter: sepia(.24) saturate(.85) brightness(.55); }
+
+.screen { position: absolute; inset: 0; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .55s ease, visibility .55s; }
+.screen.active { opacity: 1; visibility: visible; pointer-events: auto; }
+.screen::after { content: ""; position: absolute; inset: 18px; border: 1px solid rgba(232, 193, 123, .1); pointer-events: none; clip-path: polygon(0 0, 80px 0, 80px 1px, calc(100% - 80px) 1px, calc(100% - 80px) 0, 100% 0, 100% 80px, calc(100% - 1px) 80px, calc(100% - 1px) calc(100% - 80px), 100% calc(100% - 80px), 100% 100%, calc(100% - 80px) 100%, calc(100% - 80px) calc(100% - 1px), 80px calc(100% - 1px), 80px 100%, 0 100%, 0 calc(100% - 80px), 1px calc(100% - 80px), 1px 80px, 0 80px); }
+
+.eyebrow { color: var(--gold); font-size: 13px; letter-spacing: 4px; font-weight: 600; }
+.screen-header { position: absolute; left: 76px; right: 76px; top: 56px; height: 118px; display: flex; align-items: flex-start; justify-content: space-between; border-bottom: 1px solid var(--line); }
+.screen-header::after { content: ""; position: absolute; left: 0; bottom: -3px; width: 96px; height: 5px; background: var(--gold); clip-path: polygon(0 0, 100% 0, 86% 100%, 0 100%); }
+.screen-header h2 { margin: 8px 0 0; font-family: var(--serif); font-size: 42px; font-weight: 600; letter-spacing: 6px; text-shadow: 0 3px 20px rgba(0,0,0,.4); }
+.screen-header.compact { height: 106px; align-items: center; }
+.screen-header.compact h2 { font-size: 38px; margin-top: 4px; }
+.header-meta { display: flex; align-items: center; gap: 18px; color: #bfd1cf; font-size: 15px; letter-spacing: 2px; padding-top: 34px; }
+.dot { width: 4px; height: 4px; background: var(--gold); transform: rotate(45deg); }
+
+.angular-panel { position: relative; background: linear-gradient(145deg, rgba(13, 43, 56, .95), rgba(6, 25, 36, .94)); border: 1px solid var(--line); clip-path: polygon(0 18px, 18px 0, calc(100% - 18px) 0, 100% 18px, 100% calc(100% - 18px), calc(100% - 18px) 100%, 18px 100%, 0 calc(100% - 18px)); box-shadow: inset 0 0 50px rgba(0,0,0,.18), 0 16px 40px rgba(0,0,0,.2); }
+.angular-panel::before { content: ""; position: absolute; inset: 7px; border: 1px solid rgba(232,193,123,.09); clip-path: inherit; pointer-events: none; }
+.panel-heading { height: 72px; padding: 0 26px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(232,193,123,.18); }
+.panel-heading > div { display: flex; align-items: baseline; gap: 14px; }
+.panel-heading span { color: var(--muted); font-size: 13px; letter-spacing: 3px; }
+.panel-heading strong { font-family: var(--serif); font-size: 18px; font-weight: 500; letter-spacing: 3px; }
+.panel-heading small { color: var(--gold); font-size: 11px; letter-spacing: 2px; }
+
+.primary-button, .secondary-button { position: relative; min-width: 210px; height: 62px; padding: 0 32px; display: inline-flex; align-items: center; justify-content: center; gap: 14px; clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px); transition: transform .18s ease, filter .18s ease, background .18s ease; }
+.primary-button { color: #14232a; background: linear-gradient(110deg, #d8ad62, #f6db9c 55%, #d5a65b); border-top: 1px solid #fff0bd; }
+.primary-button::after { content: ""; position: absolute; inset: 4px; border: 1px solid rgba(55,39,20,.28); clip-path: inherit; pointer-events: none; }
+.primary-button span { font-family: var(--serif); font-size: 24px; font-weight: 700; letter-spacing: 5px; }
+.primary-button small { font-size: 10px; letter-spacing: 2px; opacity: .65; }
+.secondary-button { color: var(--paper); background: rgba(16, 47, 64, .9); border: 1px solid var(--line); }
+.secondary-button span { letter-spacing: 3px; }
+.primary-button:hover, .secondary-button:hover { filter: brightness(1.14); transform: translateY(-2px); }
+.primary-button:active, .secondary-button:active { transform: translateY(1px) scale(.985); }
+.text-button { padding: 9px 16px; border: 1px solid rgba(232,193,123,.3); color: var(--paper); font-size: 14px; letter-spacing: 2px; background: rgba(6,25,36,.55); transition: .2s ease; }
+.text-button span { margin-left: 6px; color: var(--gold); font-size: 9px; letter-spacing: 1px; }
+.text-button:hover, .text-button.active { background: rgba(232,193,123,.18); border-color: var(--gold); }
+.keycap { display: inline-flex; align-items: center; justify-content: center; height: 26px; padding: 0 9px; border: 1px solid rgba(243,234,212,.48); color: var(--paper); font-size: 10px; letter-spacing: 1px; background: rgba(3,14,22,.32); }
+
+/* TITLE */
+#screen-title { background: radial-gradient(ellipse at 50% 45%, rgba(7,25,36,.05), rgba(4,16,25,.34) 75%); }
+.title-topline { position: absolute; top: 52px; left: 76px; right: 76px; display: flex; align-items: center; gap: 20px; color: rgba(232,220,188,.62); font-size: 11px; letter-spacing: 4px; }
+.title-topline .line { height: 1px; flex: 1; background: linear-gradient(90deg, rgba(232,193,123,.3), transparent); }
+.title-crest { position: absolute; width: 118px; height: 118px; left: 50%; top: 142px; transform: translateX(-50%); color: var(--gold); filter: drop-shadow(0 0 16px rgba(232,193,123,.24)); opacity: 0; }
+.title-crest svg { width: 100%; height: 100%; }
+.title-logo { position: absolute; top: 274px; left: 50%; width: 980px; transform: translateX(-50%); text-align: center; opacity: 0; }
+.title-kicker { color: var(--gold); font-size: 13px; letter-spacing: 8px; margin-bottom: 14px; }
+.title-logo h1 { margin: 0; font-family: var(--serif); font-size: 92px; line-height: 1.1; font-weight: 600; letter-spacing: 14px; text-indent: 14px; color: #fff4d8; text-shadow: 0 3px 0 rgba(78,53,29,.5), 0 0 45px rgba(238,196,120,.18); }
+.title-en { margin-top: 9px; font-family: Georgia, serif; font-size: 22px; letter-spacing: 8px; color: #e6d6af; }
+.title-rule { display: flex; align-items: center; justify-content: center; gap: 18px; margin-top: 23px; color: var(--gold); }
+.title-rule i { width: 150px; height: 1px; background: linear-gradient(90deg, transparent, var(--gold)); }
+.title-rule i:last-child { transform: scaleX(-1); }
+.title-rule span { font-size: 12px; }
+.title-chapter { position: absolute; right: 84px; top: 290px; text-align: right; opacity: .78; }
+.title-chapter span { display: block; color: var(--gold); font-size: 11px; letter-spacing: 4px; }
+.title-chapter strong { display: block; margin-top: 9px; font-family: var(--serif); font-size: 18px; letter-spacing: 4px; font-weight: 400; }
+.title-start { position: absolute; left: 50%; bottom: 136px; transform: translateX(-50%); display: flex; align-items: center; gap: 16px; color: rgba(243,234,212,.78); font-size: 15px; letter-spacing: 4px; animation: startPulse 2.6s ease-in-out infinite; }
+.title-start i { width: 44px; height: 1px; background: var(--gold); }
+@keyframes startPulse { 50% { opacity: .42; } }
+.title-menu { position: absolute; left: 50%; top: 556px; width: 420px; transform: translateX(-50%); display: none; flex-direction: column; gap: 7px; }
+.title-menu.open { display: flex; }
+.title-menu button { position: relative; height: 68px; display: grid; grid-template-columns: 52px 1fr 100px; align-items: center; text-align: left; padding: 0 25px; color: rgba(243,234,212,.72); border-left: 1px solid transparent; border-right: 1px solid transparent; transition: .22s ease; animation: menuItemIn .42s both; }
+.title-menu button:nth-child(2) { animation-delay: .06s; }
+.title-menu button:nth-child(3) { animation-delay: .12s; }
+.title-menu button::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(232,193,123,.16), rgba(232,193,123,.02) 70%, transparent); transform: scaleX(0); transform-origin: left; transition: transform .25s ease; }
+.title-menu button:hover, .title-menu button.selected { color: #fff3d4; padding-left: 34px; border-color: rgba(232,193,123,.3); }
+.title-menu button:hover::before, .title-menu button.selected::before { transform: scaleX(1); }
+.title-menu button i { position: absolute; right: 16px; width: 7px; height: 7px; border-top: 1px solid var(--gold); border-right: 1px solid var(--gold); transform: rotate(45deg); opacity: 0; }
+.title-menu button:hover i, .title-menu button.selected i { opacity: 1; }
+.menu-no { color: var(--gold); font-size: 11px; letter-spacing: 2px; z-index: 1; }
+.menu-name { font-family: var(--serif); font-size: 22px; letter-spacing: 5px; z-index: 1; }
+.menu-en { font-size: 9px; letter-spacing: 2px; color: var(--muted); text-align: right; z-index: 1; }
+@keyframes menuItemIn { from { opacity: 0; transform: translateX(-18px); } }
+.title-footer { position: absolute; left: 76px; right: 76px; bottom: 45px; display: flex; justify-content: space-between; color: rgba(207,220,214,.4); font-size: 10px; letter-spacing: 3px; }
+#stage.title-ready .title-crest { animation: crestIn 1.2s .1s cubic-bezier(.2,.8,.2,1) forwards; }
+#stage.title-ready .title-logo { animation: logoIn 1.25s .35s cubic-bezier(.16,.8,.24,1) forwards; }
+#stage.title-started .title-start { display: none; }
+#stage.title-started .title-logo { top: 186px; transition: top .8s cubic-bezier(.2,.8,.2,1); }
+#stage.title-started .title-logo h1 { font-size: 62px; }
+#stage.title-started .title-crest { top: 72px; width: 84px; height: 84px; transition: .8s ease; }
+#stage.title-started .title-kicker, #stage.title-started .title-en, #stage.title-started .title-rule { opacity: .55; }
+@keyframes crestIn { from { opacity: 0; transform: translateX(-50%) scale(.7) rotate(-25deg); } to { opacity: 1; transform: translateX(-50%) scale(1) rotate(0); } }
+@keyframes logoIn { from { opacity: 0; transform: translateX(-50%) translateY(30px); letter-spacing: 8px; } to { opacity: 1; transform: translateX(-50%) translateY(0); } }
+
+/* STORY */
+#screen-story { background: linear-gradient(180deg, rgba(3,15,24,.06), rgba(3,15,24,.18) 50%, rgba(3,15,24,.64)); }
+.story-header { border-bottom-color: rgba(232,193,123,.18); }
+.story-header h2 { font-size: 36px; }
+.story-scene-mark { position: absolute; left: 90px; top: 270px; display: flex; align-items: center; gap: 22px; color: rgba(243,234,212,.62); }
+.story-scene-mark > span { font-family: Georgia, serif; font-size: 96px; line-height: 1; color: rgba(232,193,123,.28); }
+.story-scene-mark > div { width: 1px; height: 76px; background: linear-gradient(180deg, var(--gold), transparent); }
+.story-scene-mark strong { writing-mode: vertical-rl; font-family: var(--serif); font-size: 18px; letter-spacing: 8px; font-weight: 400; }
+.story-controls { position: absolute; right: 82px; bottom: 348px; display: flex; gap: 10px; }
+.dialogue-panel { position: absolute; left: 76px; right: 76px; bottom: 66px; height: 252px; background: linear-gradient(105deg, rgba(7,28,40,.97), rgba(9,34,47,.94)); border: 1px solid rgba(232,193,123,.42); clip-path: polygon(0 22px, 22px 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 0 100%); box-shadow: 0 20px 60px rgba(0,0,0,.36); }
+.dialogue-panel::before { content: ""; position: absolute; left: 0; top: 0; width: 6px; height: 100%; background: linear-gradient(180deg, var(--gold), rgba(232,193,123,.12)); }
+.speaker-medallion { position: absolute; left: 34px; top: 34px; width: 92px; height: 92px; display: grid; place-items: center; background: radial-gradient(circle, #275363, #0b2635 70%); border: 1px solid var(--gold); transform: rotate(45deg); box-shadow: 0 0 25px rgba(99,212,197,.12); }
+.speaker-medallion span { transform: rotate(-45deg); font-family: var(--serif); font-size: 42px; color: #f7e8c7; }
+.speaker-name { position: absolute; left: 158px; top: 30px; font-family: var(--serif); font-size: 28px; letter-spacing: 5px; color: var(--gold-bright); }
+.speaker-role { position: absolute; left: 160px; top: 70px; color: var(--muted); font-size: 12px; letter-spacing: 2px; }
+.dialogue-text { position: absolute; left: 158px; right: 78px; top: 110px; font-family: var(--serif); font-size: 23px; line-height: 1.85; letter-spacing: 2px; color: #f3eedf; }
+.dialogue-text .term { color: #8fe8dd; border-bottom: 1px dashed rgba(143,232,221,.7); cursor: help; padding: 0 2px; transition: .2s; }
+.dialogue-text .term:hover { color: #d8fff7; background: rgba(99,212,197,.13); }
+.dialogue-next { position: absolute; right: 34px; bottom: 24px; display: flex; align-items: center; gap: 12px; color: var(--gold); font-size: 11px; letter-spacing: 2px; }
+.dialogue-next i { width: 12px; height: 12px; border-right: 1px solid var(--gold); border-bottom: 1px solid var(--gold); transform: rotate(45deg); animation: nextBounce 1.5s infinite; }
+@keyframes nextBounce { 50% { transform: rotate(45deg) translate(4px,4px); opacity: .45; } }
+.term-tooltip { position: absolute; z-index: 20; width: 340px; padding: 20px 22px; background: #071e2b; border: 1px solid rgba(99,212,197,.6); box-shadow: 0 16px 40px rgba(0,0,0,.45); opacity: 0; visibility: hidden; transform: translateY(8px); transition: .2s; pointer-events: none; }
+.term-tooltip.show { opacity: 1; visibility: visible; transform: translateY(0); }
+.term-tooltip strong { display: block; color: #8fe8dd; font-family: var(--serif); font-size: 20px; letter-spacing: 3px; margin-bottom: 8px; }
+.term-tooltip span { color: #d2dfdc; font-size: 14px; line-height: 1.7; }
+.chapter-card { position: absolute; inset: 0; z-index: 15; display: flex; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, #0b2635, #030e17 78%); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .7s, visibility .7s; }
+.chapter-card.show { opacity: 1; visibility: visible; pointer-events: auto; }
+.chapter-orbit { position: relative; width: 150px; height: 150px; display: grid; place-items: center; margin-bottom: 38px; color: var(--gold); }
+.chapter-orbit i { position: absolute; inset: 0; border: 1px solid rgba(232,193,123,.5); border-radius: 50%; }
+.chapter-orbit i:nth-child(2) { inset: 18px; border-style: dashed; animation: orbitSpin 22s linear infinite; }
+.chapter-orbit span { font-family: Georgia, serif; font-size: 66px; }
+@keyframes orbitSpin { to { transform: rotate(360deg); } }
+.chapter-label { color: var(--gold); font-size: 14px; letter-spacing: 10px; }
+.chapter-card h3 { margin: 18px 0 16px; font-family: var(--serif); font-size: 58px; letter-spacing: 12px; font-weight: 500; }
+.chapter-card p { color: var(--muted); font-family: var(--serif); font-size: 18px; letter-spacing: 3px; }
+
+/* MISSION */
+.header-status { display: flex; align-items: center; gap: 28px; padding-top: 16px; }
+.header-status > div { display: flex; flex-direction: column; gap: 5px; text-align: right; }
+.header-status span { font-size: 11px; letter-spacing: 2px; color: var(--muted); }
+.header-status strong { font-family: Georgia, serif; font-size: 24px; letter-spacing: 2px; color: var(--gold-bright); }
+.header-status > i { width: 1px; height: 38px; background: var(--line); }
+.mission-layout { position: absolute; left: 76px; right: 76px; top: 198px; bottom: 64px; display: grid; grid-template-columns: 160px 610px 1fr; gap: 22px; }
+.difficulty-rail { display: flex; flex-direction: column; gap: 8px; }
+.rail-label { padding: 8px 0 20px 16px; color: var(--muted); font-size: 11px; letter-spacing: 3px; }
+.difficulty-rail button { position: relative; height: 118px; padding: 18px 16px 14px 28px; text-align: left; border-left: 1px solid rgba(232,193,123,.22); color: rgba(243,234,212,.52); transition: .22s ease; }
+.difficulty-rail button::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(232,193,123,.13), transparent); opacity: 0; transition: .22s; }
+.difficulty-rail button:hover, .difficulty-rail button.selected { color: var(--paper); border-left-color: var(--gold); padding-left: 38px; }
+.difficulty-rail button:hover::before, .difficulty-rail button.selected::before { opacity: 1; }
+.difficulty-rail strong { display: block; font-family: var(--serif); font-size: 25px; letter-spacing: 5px; font-weight: 500; }
+.difficulty-rail small { display: block; margin-top: 6px; font-size: 9px; letter-spacing: 2px; color: var(--gold); opacity: .6; }
+.diff-gem { position: absolute; right: 16px; top: 24px; width: 10px; height: 10px; transform: rotate(45deg); border: 1px solid currentColor; }
+.difficulty-rail button[data-difficulty="normal"] .diff-gem { color: #83c9b1; }
+.difficulty-rail button[data-difficulty="hard"] .diff-gem { color: #67b7dc; }
+.difficulty-rail button[data-difficulty="extreme"] .diff-gem { color: #ee8264; }
+.difficulty-rail button[data-difficulty="legendary"] .diff-gem { color: #e9c675; }
+.mission-list-panel { overflow: hidden; }
+.mission-list { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.mission-item { position: relative; min-height: 148px; padding: 18px 20px 16px 82px; text-align: left; border: 1px solid rgba(232,193,123,.13); background: rgba(5,23,34,.5); transition: .22s ease; overflow: hidden; }
+.mission-item::after { content: ""; position: absolute; right: 0; top: 0; width: 34px; height: 34px; border-top: 1px solid rgba(232,193,123,.35); border-right: 1px solid rgba(232,193,123,.35); }
+.mission-item:hover { border-color: rgba(232,193,123,.42); transform: translateX(3px); }
+.mission-item.selected { border-color: var(--gold); background: linear-gradient(100deg, rgba(232,193,123,.15), rgba(8,30,42,.72)); box-shadow: inset 3px 0 var(--gold); }
+.mission-icon { position: absolute; left: 19px; top: 22px; width: 44px; height: 44px; display: grid; place-items: center; color: var(--gold); border: 1px solid rgba(232,193,123,.3); transform: rotate(45deg); }
+.mission-icon svg { width: 23px; height: 23px; transform: rotate(-45deg); }
+.mission-item h3 { margin: 0 0 9px; font-family: var(--serif); font-size: 21px; font-weight: 500; letter-spacing: 2px; }
+.mission-item .mission-type { color: #77d4c7; font-size: 11px; letter-spacing: 2px; margin-left: 12px; font-family: var(--sans); }
+.mission-meta { display: flex; gap: 18px; color: var(--muted); font-size: 12px; letter-spacing: 1px; }
+.mission-meta span { display: flex; align-items: center; gap: 5px; }
+.mission-meta svg { width: 13px; height: 13px; }
+.mission-reward { margin-top: 12px; color: #d9c398; font-size: 12px; letter-spacing: 1px; }
+.mission-reward b { color: var(--gold); font-weight: 500; }
+.list-footnote { position: absolute; bottom: 18px; left: 28px; color: var(--muted); font-size: 11px; letter-spacing: 2px; }
+.list-footnote span { color: var(--gold); margin-right: 8px; }
+.mission-detail { padding: 26px 30px; overflow: hidden; }
+.detail-kicker { display: flex; align-items: center; gap: 12px; color: var(--gold); font-size: 11px; letter-spacing: 3px; }
+.detail-kicker i { height: 1px; flex: 1; background: linear-gradient(90deg, var(--line), transparent); }
+.mission-detail h2 { margin: 13px 0 10px; font-family: var(--serif); font-size: 35px; font-weight: 500; letter-spacing: 4px; }
+.detail-location { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; letter-spacing: 2px; }
+.detail-location svg { width: 15px; height: 15px; color: var(--gold); }
+.detail-objective { margin: 23px 0 20px; color: #cad8d4; font-family: var(--serif); font-size: 16px; line-height: 1.85; letter-spacing: 1px; }
+.boss-contract { display: flex; align-items: center; gap: 18px; padding: 15px 18px; border: 1px solid rgba(239,112,85,.34); background: linear-gradient(90deg, rgba(123,44,34,.2), rgba(8,28,39,.45)); }
+.boss-contract-icon { width: 58px; height: 58px; display: grid; place-items: center; color: #f49a71; border: 1px solid rgba(239,112,85,.45); transform: rotate(45deg); }
+.boss-contract-icon svg { width: 32px; height: 32px; transform: rotate(-45deg); }
+.boss-contract > div:nth-child(2) { flex: 1; }
+.boss-contract small { color: #e28c72; font-size: 10px; letter-spacing: 2px; }
+.boss-contract strong { display: block; margin-top: 5px; font-family: var(--serif); font-size: 20px; letter-spacing: 2px; font-weight: 500; }
+.boss-element { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 11px; }
+.boss-element b { width: 27px; height: 27px; display: grid; place-items: center; background: rgba(89,188,233,.14); border: 1px solid rgba(89,188,233,.42); color: #7dd2f3; }
+.boss-element svg { width: 16px; height: 16px; }
+.contract-rewards { margin-top: 20px; }
+.contract-rewards > span { color: var(--muted); font-size: 11px; letter-spacing: 3px; }
+.reward-chips { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.reward-chips b { padding: 7px 10px; border: 1px solid rgba(232,193,123,.24); color: #dfcda7; font-size: 11px; font-weight: 400; letter-spacing: 1px; background: rgba(232,193,123,.05); }
+.power-contract { margin-top: 22px; display: flex; align-items: center; gap: 16px; }
+.power-contract > div:first-child { min-width: 120px; }
+.power-contract span { display: block; color: var(--muted); font-size: 10px; letter-spacing: 2px; }
+.power-contract strong { display: block; margin-top: 4px; font-family: Georgia, serif; font-size: 27px; color: var(--gold-bright); }
+.power-bar { flex: 1; height: 8px; background: rgba(0,0,0,.3); position: relative; border: 1px solid rgba(232,193,123,.18); }
+.power-bar i { position: absolute; inset: 1px auto 1px 1px; width: 76%; background: linear-gradient(90deg, #3c9c94, #83d7bd); }
+.power-bar b { position: absolute; left: 72%; top: -6px; width: 1px; height: 18px; background: var(--gold); }
+.power-contract .primary-button { min-width: 170px; height: 56px; }
+.power-contract .primary-button span { font-size: 22px; }
+
+/* FORMATION */
+.formation-power { display: flex; align-items: center; gap: 25px; padding-top: 10px; }
+.formation-power > div:first-child { text-align: right; }
+.formation-power span { display: block; color: var(--muted); font-size: 10px; letter-spacing: 2px; }
+.formation-power strong { display: block; margin-top: 4px; font-family: Georgia, serif; font-size: 31px; color: var(--gold-bright); letter-spacing: 2px; }
+.power-compare { padding-left: 22px; border-left: 1px solid var(--line); }
+.power-compare i { display: block; width: 100px; height: 4px; margin-bottom: 8px; background: linear-gradient(90deg, #61c9b6 76%, rgba(255,255,255,.12) 76%); }
+.formation-power .primary-button { min-width: 180px; height: 58px; }
+.formation-slots { position: absolute; left: 76px; right: 76px; top: 196px; height: 166px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.formation-slot { position: relative; padding: 22px 18px 18px 88px; text-align: left; border: 1px solid rgba(232,193,123,.24); background: linear-gradient(120deg, rgba(10,38,51,.92), rgba(6,25,36,.88)); clip-path: polygon(0 14px, 14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%); transition: .22s ease; overflow: hidden; }
+.formation-slot::after { content: ""; position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--el, var(--gold)); opacity: .4; }
+.formation-slot:hover { border-color: rgba(232,193,123,.6); transform: translateY(-3px); }
+.formation-slot.selected { border-color: var(--gold); background: linear-gradient(120deg, rgba(40,65,67,.96), rgba(9,32,43,.92)); box-shadow: inset 0 0 30px rgba(232,193,123,.07); }
+.slot-element { position: absolute; left: 20px; top: 22px; width: 48px; height: 48px; display: grid; place-items: center; color: var(--el); border: 1px solid var(--el); transform: rotate(45deg); background: rgba(0,0,0,.18); }
+.slot-element svg { width: 27px; height: 27px; transform: rotate(-45deg); }
+.slot-role { position: absolute; right: 14px; top: 12px; color: var(--gold); font-size: 9px; letter-spacing: 2px; }
+.formation-slot h3 { margin: 0; font-family: var(--serif); font-size: 25px; letter-spacing: 3px; font-weight: 500; }
+.slot-weapon { margin-top: 7px; color: var(--muted); font-size: 11px; letter-spacing: 2px; }
+.slot-weapon b { color: var(--el); font-weight: 400; margin-left: 8px; }
+.slot-stats { display: flex; align-items: flex-end; justify-content: space-between; margin-top: 18px; }
+.slot-stats span { color: #bfd0cd; font-size: 11px; letter-spacing: 1px; }
+.slot-stats strong { font-family: Georgia, serif; color: var(--gold-bright); font-size: 21px; letter-spacing: 1px; }
+.formation-body { position: absolute; left: 76px; right: 76px; top: 386px; bottom: 58px; display: grid; grid-template-columns: 500px 1fr; gap: 20px; }
+.character-summary { padding: 28px 30px; overflow: hidden; }
+.character-summary::after { content: ""; position: absolute; right: -50px; bottom: -70px; width: 280px; height: 280px; border: 1px solid rgba(232,193,123,.09); transform: rotate(45deg); pointer-events: none; }
+.summary-top { display: flex; align-items: center; gap: 22px; }
+.summary-emblem { width: 84px; height: 84px; display: grid; place-items: center; color: var(--el); border: 1px solid var(--el); transform: rotate(45deg); background: radial-gradient(circle, rgba(255,255,255,.06), transparent); }
+.summary-emblem svg { width: 46px; height: 46px; transform: rotate(-45deg); }
+.summary-name h3 { margin: 0; font-family: var(--serif); font-size: 36px; letter-spacing: 5px; font-weight: 500; }
+.summary-name p { margin: 7px 0 0; color: var(--muted); font-size: 12px; letter-spacing: 2px; }
+.summary-level { margin-left: auto; text-align: right; }
+.summary-level span { display: block; color: var(--muted); font-size: 9px; letter-spacing: 2px; }
+.summary-level strong { font-family: Georgia, serif; font-size: 34px; color: var(--gold-bright); }
+.summary-exp { margin: 24px 0 22px; }
+.summary-exp > div:first-child { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; letter-spacing: 2px; }
+.exp-track { height: 5px; margin-top: 8px; background: rgba(0,0,0,.35); border: 1px solid rgba(232,193,123,.15); }
+.exp-track i { display: block; height: 100%; background: linear-gradient(90deg, #378c87, #8adbc1); transition: width .5s ease; }
+.stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; }
+.stat-cell { display: flex; align-items: center; gap: 10px; padding: 12px 13px; border: 1px solid rgba(232,193,123,.13); background: rgba(3,17,26,.28); }
+.stat-cell svg { width: 19px; height: 19px; color: var(--gold); }
+.stat-cell span { color: var(--muted); font-size: 11px; letter-spacing: 1px; }
+.stat-cell strong { margin-left: auto; font-family: Georgia, serif; font-size: 20px; color: #f1e5c9; }
+.stat-cell .delta-up { color: #7be0b5; font-family: var(--sans); font-size: 10px; margin-left: 4px; }
+.stat-cell .delta-down { color: #f48670; font-family: var(--sans); font-size: 10px; margin-left: 4px; }
+.summary-power { margin-top: 20px; display: flex; justify-content: space-between; align-items: flex-end; padding-top: 16px; border-top: 1px solid var(--line); }
+.summary-power span { color: var(--muted); font-size: 10px; letter-spacing: 2px; }
+.summary-power strong { font-family: Georgia, serif; font-size: 34px; color: var(--gold-bright); }
+.loadout-panel { padding: 24px 26px; overflow: hidden; }
+.loadout-section + .loadout-section { margin-top: 20px; padding-top: 18px; border-top: 1px solid rgba(232,193,123,.15); }
+.loadout-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 13px; }
+.loadout-heading > div { display: flex; align-items: baseline; gap: 12px; }
+.loadout-heading span { color: var(--gold); font-size: 11px; letter-spacing: 3px; }
+.loadout-heading strong { font-family: var(--serif); font-size: 18px; font-weight: 500; letter-spacing: 2px; }
+.loadout-heading small { color: var(--muted); font-size: 10px; letter-spacing: 1px; }
+.weapon-row { display: flex; align-items: center; gap: 16px; padding: 12px 15px; background: rgba(4,20,30,.42); border: 1px solid rgba(232,193,123,.16); }
+.weapon-icon { width: 46px; height: 46px; display: grid; place-items: center; color: var(--el); border: 1px solid var(--el); transform: rotate(45deg); }
+.weapon-icon svg { width: 25px; height: 25px; transform: rotate(-45deg); }
+.weapon-row h4 { margin: 0; font-family: var(--serif); font-size: 19px; letter-spacing: 2px; font-weight: 500; }
+.weapon-row p { margin: 5px 0 0; color: var(--muted); font-size: 10px; letter-spacing: 1px; }
+.weapon-row .weapon-level { margin-left: auto; font-family: Georgia, serif; font-size: 22px; color: var(--gold-bright); }
+.skill-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.skill-slot { position: relative; min-height: 138px; padding: 14px 12px; text-align: left; border: 1px solid rgba(232,193,123,.2); background: rgba(4,20,30,.42); transition: .2s; overflow: hidden; }
+.skill-slot:hover { border-color: var(--el); background: rgba(232,193,123,.07); transform: translateY(-2px); }
+.skill-slot .skill-icon { width: 34px; height: 34px; display: grid; place-items: center; color: var(--el); border: 1px solid color-mix(in srgb, var(--el) 55%, transparent); margin-bottom: 11px; }
+.skill-slot .skill-icon svg { width: 20px; height: 20px; }
+.skill-slot h4 { margin: 0; font-family: var(--serif); font-size: 14px; letter-spacing: 1px; font-weight: 500; white-space: nowrap; }
+.skill-slot p { margin: 6px 0 0; color: var(--muted); font-size: 10px; }
+.skill-slot .skill-desc { margin-top: 5px; color: #8fa8aa; font-size: 9px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.skill-slot .skill-replace { position: absolute; right: 8px; top: 8px; color: var(--gold); font-size: 14px; opacity: 0; transition: .2s; }
+.skill-slot:hover .skill-replace { opacity: 1; }
+.sigil-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.sigil-slot { position: relative; min-height: 82px; display: flex; align-items: center; gap: 11px; padding: 12px; text-align: left; border: 1px solid rgba(232,193,123,.2); background: rgba(4,20,30,.42); transition: .2s; }
+.sigil-slot:hover { border-color: var(--rarity, var(--gold)); background: rgba(232,193,123,.06); }
+.sigil-slot.empty { justify-content: center; color: var(--muted); border-style: dashed; }
+.sigil-gem { flex: 0 0 34px; width: 34px; height: 34px; display: grid; place-items: center; color: var(--rarity, var(--gold)); border: 1px solid var(--rarity, var(--gold)); transform: rotate(45deg); }
+.sigil-gem svg { width: 18px; height: 18px; transform: rotate(-45deg); }
+.sigil-slot h4 { margin: 0; font-family: var(--serif); font-size: 13px; font-weight: 500; letter-spacing: 1px; }
+.sigil-slot p { margin: 5px 0 0; color: var(--rarity, var(--muted)); font-size: 9px; letter-spacing: 1px; }
+.trait-summary { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+.trait-summary b { padding: 5px 9px; color: #a9dcd0; background: rgba(99,212,197,.07); border: 1px solid rgba(99,212,197,.18); font-size: 10px; font-weight: 400; letter-spacing: 1px; }
+
+/* BATTLE */
+#screen-battle { background: radial-gradient(ellipse at 52% 44%, transparent 10%, rgba(2,10,17,.12) 70%, rgba(2,8,13,.35)); }
+.battle-top { position: absolute; left: 44px; right: 44px; top: 30px; height: 82px; display: flex; justify-content: space-between; align-items: flex-start; }
+.battle-mission { padding-left: 18px; border-left: 2px solid var(--gold); }
+.battle-mission > span { color: var(--red); font-size: 10px; letter-spacing: 3px; }
+.battle-mission strong { display: block; margin-top: 4px; font-family: var(--serif); font-size: 21px; letter-spacing: 3px; font-weight: 500; }
+.battle-mission small { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--muted); font-size: 10px; letter-spacing: 1px; }
+.battle-mission small i { width: 5px; height: 5px; background: var(--red); transform: rotate(45deg); }
+.battle-timer { text-align: right; padding-right: 8px; }
+.battle-timer span { color: var(--muted); font-size: 9px; letter-spacing: 3px; }
+.battle-timer strong { display: block; margin-top: 2px; font-family: Georgia, serif; font-size: 34px; letter-spacing: 3px; color: #f2e6c9; }
+.team-hud { position: absolute; left: 44px; top: 142px; width: 294px; display: flex; flex-direction: column; gap: 10px; }
+.team-member { position: relative; height: 92px; padding: 14px 14px 12px 66px; border: 1px solid rgba(232,193,123,.18); background: linear-gradient(100deg, rgba(5,24,35,.9), rgba(8,31,43,.74)); clip-path: polygon(0 10px, 10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%); transition: .25s; }
+.team-member.active { height: 108px; border-color: var(--el); background: linear-gradient(100deg, rgba(16,53,62,.95), rgba(7,29,40,.86)); box-shadow: inset 3px 0 var(--el); }
+.team-portrait { position: absolute; left: 13px; top: 16px; width: 40px; height: 40px; display: grid; place-items: center; color: var(--el); border: 1px solid var(--el); transform: rotate(45deg); background: rgba(0,0,0,.2); }
+.team-portrait svg { width: 23px; height: 23px; transform: rotate(-45deg); }
+.team-name-row { display: flex; align-items: baseline; gap: 8px; }
+.team-name-row strong { font-family: var(--serif); font-size: 18px; letter-spacing: 2px; font-weight: 500; }
+.team-name-row span { color: var(--muted); font-size: 9px; }
+.team-name-row b { margin-left: auto; color: var(--el); font-size: 9px; font-weight: 400; letter-spacing: 1px; }
+.team-bars { margin-top: 10px; }
+.hp-track { height: 6px; background: rgba(0,0,0,.42); border: 1px solid rgba(255,255,255,.08); }
+.hp-track i { display: block; height: 100%; background: linear-gradient(90deg, #3b9e82, #82d7ab); transition: width .25s; }
+.ult-row { display: flex; align-items: center; gap: 7px; margin-top: 7px; }
+.ult-row > span { color: var(--muted); font-size: 8px; letter-spacing: 1px; }
+.ult-track { flex: 1; height: 5px; display: flex; gap: 2px; }
+.ult-track i { flex: 1; background: rgba(255,255,255,.09); transform: skewX(-18deg); }
+.ult-track i.filled { background: linear-gradient(90deg, #b28b4e, #f5d58f); box-shadow: 0 0 8px rgba(245,213,143,.35); }
+.ult-row b { color: var(--gold); font-family: Georgia, serif; font-size: 10px; font-weight: 400; }
+.team-member.ult-ready { animation: ultReady 1.4s ease-in-out infinite; }
+@keyframes ultReady { 50% { box-shadow: inset 3px 0 var(--el), 0 0 18px rgba(232,193,123,.22); } }
+.boss-hud { position: absolute; left: 50%; top: 32px; width: 820px; height: 142px; transform: translateX(-50%); padding: 16px 22px 14px; background: linear-gradient(180deg, rgba(25,25,30,.92), rgba(8,22,30,.9)); border-color: rgba(239,112,85,.42); }
+.boss-title-row { display: flex; align-items: center; gap: 16px; }
+.boss-level { width: 54px; height: 38px; display: grid; place-items: center; border: 1px solid rgba(239,112,85,.45); color: #f39b79; font-family: Georgia, serif; font-size: 16px; }
+.boss-title-row > div:nth-child(2) { flex: 1; }
+.boss-title-row span { color: #d77e64; font-size: 9px; letter-spacing: 3px; }
+.boss-title-row strong { display: block; margin-top: 3px; font-family: var(--serif); font-size: 25px; letter-spacing: 4px; font-weight: 500; }
+.boss-weakness { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 10px; }
+.boss-weakness b { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid #59bce9; color: #7dd2f3; background: rgba(89,188,233,.1); }
+.boss-weakness svg { width: 19px; height: 19px; }
+.boss-layers { margin-top: 12px; display: flex; flex-direction: column; gap: 5px; }
+.boss-layer { display: flex; align-items: center; gap: 9px; }
+.boss-layer > span { width: 30px; color: #d79278; font-family: Georgia, serif; font-size: 9px; }
+.boss-layer .layer-track { position: relative; flex: 1; height: 8px; background: rgba(0,0,0,.5); border: 1px solid rgba(239,112,85,.24); overflow: hidden; }
+.boss-layer .layer-track i { display: block; height: 100%; background: linear-gradient(90deg, #a83832, #f17955); transition: width .3s; }
+.boss-layer.depleted { opacity: .28; }
+.boss-mode-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.boss-mode-row > span { color: #c78e77; font-size: 9px; letter-spacing: 2px; }
+.boss-mode-row > small { color: #b78f78; font-size: 8px; letter-spacing: 1px; white-space: nowrap; }
+.mode-track { position: relative; flex: 1; height: 5px; background: rgba(0,0,0,.45); }
+.mode-track i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #d19a54, #ffce7c); transition: width .3s; }
+.mode-track b { position: absolute; top: -2px; width: 1px; height: 9px; background: rgba(255,255,255,.22); }
+.mode-track b:nth-of-type(1) { left: 50%; }
+.mode-track b:nth-of-type(2) { left: 100%; }
+.boss-mode-row strong { width: 48px; color: #d5aa75; font-size: 10px; font-weight: 400; text-align: right; letter-spacing: 1px; }
+.boss-hud.overload { border-color: #ff7453; animation: overloadPulse .7s ease-in-out infinite alternate; }
+.boss-hud.overload .boss-mode-row strong { color: #ff8c68; }
+@keyframes overloadPulse { to { box-shadow: 0 0 34px rgba(239,80,50,.35), inset 0 0 30px rgba(239,80,50,.1); } }
+.target-lock { position: absolute; left: 50%; top: 49%; width: 340px; height: 340px; transform: translate(-50%,-50%); color: #f1c88a; opacity: .72; }
+.target-lock > i { position: absolute; width: 44px; height: 44px; border-color: currentColor; border-style: solid; }
+.target-lock > i:nth-child(1) { left: 0; top: 0; border-width: 2px 0 0 2px; }
+.target-lock > i:nth-child(2) { right: 0; top: 0; border-width: 2px 2px 0 0; }
+.target-lock > i:nth-child(3) { left: 0; bottom: 0; border-width: 0 0 2px 2px; }
+.target-lock > i:nth-child(4) { right: 0; bottom: 0; border-width: 0 2px 2px 0; }
+.target-lock span { position: absolute; left: 50%; top: -28px; transform: translateX(-50%); font-size: 9px; letter-spacing: 4px; }
+.target-lock small { position: absolute; left: 50%; bottom: -34px; transform: translateX(-50%); font-size: 11px; letter-spacing: 2px; white-space: nowrap; color: #e5c99f; }
+.boss-emblem { position: absolute; left: 50%; top: 49%; width: 420px; height: 420px; transform: translate(-50%,-50%); opacity: .65; }
+.boss-emblem svg { width: 100%; height: 100%; }
+.chain-field { position: absolute; left: 50%; top: 49%; width: 620px; height: 620px; transform: translate(-50%,-50%); opacity: 0; pointer-events: none; transition: opacity .35s; }
+.chain-field i { position: absolute; inset: 0; border: 1px solid rgba(117,223,189,.34); border-radius: 50%; box-shadow: 0 0 50px rgba(99,212,197,.08), inset 0 0 60px rgba(99,212,197,.05); }
+.chain-field i:nth-child(2) { inset: 58px; border-style: dashed; animation: fieldSpin 14s linear infinite; }
+.chain-field span { position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); color: #8ff0db; font-size: 9px; letter-spacing: 5px; white-space: nowrap; }
+#screen-battle.chain-time .chain-field { opacity: 1; }
+@keyframes fieldSpin { to { transform: rotate(360deg); } }
+#screen-battle.chain-time .boss-emblem { filter: hue-rotate(95deg) brightness(1.2); opacity: .85; }
+#screen-battle.chain-time .target-lock { color: #8ff0db; }
+#screen-battle.overload .boss-emblem { filter: saturate(1.7) brightness(1.25); animation: bossRage .35s ease-in-out infinite alternate; }
+#screen-battle.break-state .boss-emblem { filter: grayscale(.8) brightness(.6); opacity: .38; }
+@keyframes bossRage { to { transform: translate(-50%,-50%) scale(1.04); } }
+.damage-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.damage-number { position: absolute; font-family: Georgia, serif; font-size: 38px; font-weight: 700; color: #fff1d2; text-shadow: 0 2px 0 #6a3b25, 0 0 18px rgba(255,190,120,.5); animation: damageFloat 1.1s ease-out forwards; }
+.damage-number.crit { color: #ffe089; font-size: 52px; }
+.damage-number.weak { color: #83dcff; font-size: 46px; text-shadow: 0 2px 0 #195575, 0 0 20px rgba(89,188,233,.6); }
+.damage-number.heal { color: #8be3b6; font-size: 34px; }
+.damage-number small { display: block; text-align: center; font-family: var(--sans); font-size: 9px; letter-spacing: 2px; }
+@keyframes damageFloat { 0% { opacity: 0; transform: translate(-50%, 10px) scale(.65); } 15% { opacity: 1; transform: translate(-50%, -8px) scale(1.08); } 70% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -90px) scale(.92); } }
+.combo-counter { position: absolute; left: 390px; top: 430px; text-align: right; opacity: .82; }
+.combo-counter strong { display: block; font-family: Georgia, serif; font-size: 62px; font-style: italic; line-height: 1; color: #f5ddb0; text-shadow: 0 3px 14px rgba(0,0,0,.5); }
+.combo-counter span { color: var(--gold); font-size: 10px; letter-spacing: 4px; }
+.chain-hud { position: absolute; right: 44px; top: 470px; width: 252px; height: 142px; padding: 14px 16px; display: flex; align-items: center; gap: 14px; background: linear-gradient(120deg, rgba(7,31,43,.92), rgba(8,39,48,.88)); }
+.chain-ring { position: relative; width: 94px; height: 94px; flex: 0 0 94px; }
+.chain-ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.chain-ring circle { fill: none; stroke-width: 5; }
+.ring-bg { stroke: rgba(255,255,255,.09); }
+.ring-fill { stroke: #72d8c5; stroke-linecap: square; stroke-dasharray: 314; stroke-dashoffset: 100; transition: stroke-dashoffset .25s; }
+.chain-ring > div { position: absolute; inset: 0; display: flex; align-items: baseline; justify-content: center; padding-top: 27px; }
+.chain-ring strong { font-family: Georgia, serif; font-size: 27px; color: #dff9ed; }
+.chain-ring span { color: #72d8c5; font-size: 10px; }
+.chain-ring small { position: absolute; left: 0; right: 0; bottom: 19px; text-align: center; color: var(--muted); font-size: 8px; letter-spacing: 1px; }
+.chain-copy > span { color: #68bcae; font-size: 8px; letter-spacing: 1px; }
+.chain-copy strong { display: block; margin: 6px 0; font-family: var(--serif); font-size: 17px; letter-spacing: 2px; font-weight: 500; }
+.chain-copy small { display: block; color: var(--muted); font-size: 9px; line-height: 1.6; }
+#screen-battle.chain-time .chain-hud { border-color: #72d8c5; box-shadow: 0 0 26px rgba(99,212,197,.18); }
+#screen-battle.chain-time .chain-copy strong { color: #8ff0db; }
+.battle-event { position: absolute; left: 50%; top: 245px; transform: translate(-50%,-10px); min-width: 560px; padding: 14px 40px 16px; text-align: center; background: linear-gradient(90deg, transparent, rgba(5,23,34,.88) 18%, rgba(5,23,34,.88) 82%, transparent); opacity: 0; transition: .35s; pointer-events: none; }
+.battle-event.show { opacity: 1; transform: translate(-50%,0); }
+.battle-event > span { display: block; color: var(--gold); font-size: 10px; letter-spacing: 6px; }
+.battle-event strong { display: block; margin-top: 5px; font-family: var(--serif); font-size: 34px; letter-spacing: 8px; font-weight: 500; color: #fff0cc; }
+.battle-event small { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; letter-spacing: 2px; }
+.battle-event.danger strong { color: #ff9b77; }
+.battle-event.break strong { color: #a6f0dc; }
+.skill-dock { position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%); display: flex; align-items: flex-end; gap: 12px; }
+.battle-skill { position: relative; width: 94px; height: 100px; border: 1px solid rgba(232,193,123,.4); background: linear-gradient(160deg, rgba(18,48,61,.96), rgba(5,23,34,.96)); clip-path: polygon(0 10px, 10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%); transition: .18s; overflow: hidden; }
+.battle-skill:hover { border-color: var(--gold-bright); transform: translateY(-5px); filter: brightness(1.15); }
+.battle-skill .skill-key { position: absolute; left: 7px; top: 6px; z-index: 3; width: 21px; height: 21px; display: grid; place-items: center; background: rgba(3,15,23,.85); border: 1px solid rgba(232,193,123,.4); color: #f5e6c7; font-family: Georgia, serif; font-size: 12px; }
+.battle-skill .battle-skill-icon { position: absolute; left: 50%; top: 31px; transform: translateX(-50%); width: 42px; height: 42px; display: grid; place-items: center; color: var(--el); }
+.battle-skill .battle-skill-icon svg { width: 34px; height: 34px; }
+.battle-skill h4 { position: absolute; left: 4px; right: 4px; bottom: 9px; text-align: center; font-family: var(--serif); font-size: 11px; font-weight: 400; letter-spacing: 1px; white-space: nowrap; }
+.battle-skill .cooldown-mask { position: absolute; inset: 0; background: conic-gradient(rgba(2,9,15,.82) var(--cd), transparent 0); opacity: 0; }
+.battle-skill.cooling .cooldown-mask { opacity: 1; }
+.battle-skill .cooldown-text { position: absolute; inset: 0; display: none; place-items: center; font-family: Georgia, serif; font-size: 29px; color: #fff0d0; text-shadow: 0 2px 8px #000; }
+.battle-skill.cooling .cooldown-text { display: grid; }
+.battle-skill.ready-flash { animation: skillReady .55s ease-out; }
+@keyframes skillReady { 0% { box-shadow: 0 0 0 rgba(232,193,123,0); } 40% { box-shadow: 0 0 28px rgba(232,193,123,.8); } }
+.ultimate-button { position: relative; width: 122px; height: 124px; margin-left: 8px; border: 1px solid var(--gold); background: radial-gradient(circle at 50% 40%, rgba(132,94,42,.42), rgba(7,26,37,.98) 68%); clip-path: polygon(50% 0, 100% 22%, 100% 78%, 50% 100%, 0 78%, 0 22%); transition: .2s; }
+.ultimate-button:hover { filter: brightness(1.2); transform: translateY(-4px); }
+.ultimate-button .ult-key { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); color: var(--gold); font-family: Georgia, serif; font-size: 13px; }
+.ultimate-button .ult-icon { position: absolute; left: 50%; top: 31px; transform: translateX(-50%); color: var(--el); }
+.ultimate-button .ult-icon svg { width: 38px; height: 38px; }
+.ultimate-button strong { position: absolute; left: 0; right: 0; bottom: 23px; text-align: center; font-family: var(--serif); font-size: 17px; letter-spacing: 3px; color: #ffe9b4; }
+.ultimate-button small { position: absolute; left: 0; right: 0; bottom: 10px; text-align: center; color: var(--muted); font-size: 8px; letter-spacing: 1px; }
+.ultimate-button.locked { filter: grayscale(.7) brightness(.65); }
+.battle-help { position: absolute; left: 50%; bottom: 15px; transform: translateX(-50%); display: flex; gap: 22px; color: rgba(190,208,204,.58); font-size: 9px; letter-spacing: 1px; }
+.battle-help b { color: var(--gold); font-weight: 400; margin-right: 4px; }
+.boss-state-badge { position: absolute; left: 50%; top: 184px; transform: translateX(-50%); padding: 4px 18px; color: #cf9e74; font-size: 9px; letter-spacing: 4px; border-bottom: 1px solid currentColor; }
+.break-timer { position: absolute; left: 50%; top: 214px; transform: translateX(-50%); padding: 5px 14px; color: #b9f4e4; background: rgba(8,42,46,.82); border: 1px solid rgba(143,240,219,.42); font-size: 10px; letter-spacing: 2px; opacity: 0; visibility: hidden; transition: .25s; }
+#screen-battle.break-state .break-timer { opacity: 1; visibility: visible; }
+
+/* ULTIMATE */
+#screen-ultimate { background: #071923; }
+.ultimate-bg { position: absolute; inset: 0; background: radial-gradient(ellipse at 30% 45%, color-mix(in srgb, var(--ult-color, #75dfbd) 28%, transparent), transparent 45%), linear-gradient(115deg, rgba(5,23,34,.98), rgba(9,31,43,.92) 55%, rgba(4,17,27,.98)); }
+.ultimate-bg::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(125deg, transparent 0 70px, rgba(255,255,255,.025) 71px 72px); }
+.ultimate-speedlines { position: absolute; inset: -20%; opacity: .22; background: repeating-conic-gradient(from 10deg at 28% 50%, transparent 0deg 4deg, var(--ult-color, #75dfbd) 4.2deg 4.35deg, transparent 4.6deg 9deg); mask-image: radial-gradient(circle at 28% 50%, transparent 0 16%, #000 55%); animation: speedSpin 16s linear infinite; }
+@keyframes speedSpin { to { transform: rotate(8deg); } }
+.ultimate-top { position: absolute; left: 70px; right: 70px; top: 48px; display: flex; align-items: baseline; gap: 22px; border-bottom: 1px solid rgba(232,193,123,.28); padding-bottom: 18px; }
+.ultimate-top span { color: var(--gold); font-size: 11px; letter-spacing: 5px; }
+.ultimate-top strong { font-family: Georgia, serif; font-size: 30px; letter-spacing: 3px; color: #fff0ce; }
+.ultimate-top small { margin-left: auto; color: var(--muted); font-size: 12px; letter-spacing: 4px; }
+.ultimate-portrait { position: absolute; left: 285px; top: 270px; width: 340px; height: 340px; display: grid; place-items: center; color: var(--ult-color, #75dfbd); }
+.portrait-ring { position: absolute; inset: 0; border: 1px solid currentColor; transform: rotate(45deg); opacity: .55; }
+.portrait-ring::before, .portrait-ring::after { content: ""; position: absolute; inset: 20px; border: 1px dashed currentColor; opacity: .5; }
+.portrait-ring::after { inset: 52px; border-style: solid; }
+.ultimate-portrait > span { font-family: var(--serif); font-size: 150px; text-shadow: 0 0 50px currentColor; opacity: .9; }
+.ultimate-portrait > i { position: absolute; inset: -24px; border: 1px solid currentColor; transform: rotate(45deg) scale(.92); opacity: .18; }
+.ultimate-copy { position: absolute; left: 680px; top: 315px; width: 1000px; }
+.ultimate-element { display: inline-block; padding: 7px 18px; color: var(--ult-color, #75dfbd); border: 1px solid currentColor; font-size: 13px; letter-spacing: 4px; }
+.ultimate-copy h2 { margin: 22px 0 12px; font-family: var(--serif); font-size: 60px; letter-spacing: 8px; font-weight: 500; color: #fff3d7; text-shadow: 0 0 30px rgba(0,0,0,.5); }
+.ultimate-copy p { margin: 0; color: var(--ult-color, #75dfbd); font-family: var(--serif); font-size: 25px; letter-spacing: 6px; }
+.ultimate-line { width: 580px; height: 1px; margin-top: 28px; background: linear-gradient(90deg, var(--ult-color, #75dfbd), transparent); }
+.ultimate-damage { position: absolute; right: 150px; top: 360px; text-align: right; opacity: 0; transform: translateY(12px); transition: .25s; }
+.ultimate-damage.show { opacity: 1; transform: translateY(0); }
+.ultimate-damage span { color: var(--gold); font-size: 11px; letter-spacing: 5px; }
+.ultimate-damage strong { display: block; font-family: Georgia, serif; font-size: 92px; line-height: 1.1; color: #fff2cf; text-shadow: 0 0 30px rgba(232,193,123,.3); }
+.ultimate-damage small { color: #8fdcff; font-size: 12px; letter-spacing: 3px; }
+.chain-nodes { position: absolute; left: 680px; right: 120px; bottom: 118px; display: flex; align-items: center; gap: 14px; }
+.chain-node { position: relative; width: 142px; height: 68px; display: flex; align-items: center; gap: 10px; padding: 10px 13px; border: 1px solid rgba(255,255,255,.14); background: rgba(3,17,26,.6); opacity: .28; transition: .25s; }
+.chain-node.active { opacity: 1; border-color: var(--el); box-shadow: 0 0 20px color-mix(in srgb, var(--el) 25%, transparent); }
+.chain-node b { width: 30px; height: 30px; display: grid; place-items: center; color: var(--el); border: 1px solid var(--el); font-family: Georgia, serif; font-size: 13px; transform: rotate(45deg); }
+.chain-node b span { transform: rotate(-45deg); }
+.chain-node strong { font-family: var(--serif); font-size: 16px; letter-spacing: 2px; font-weight: 500; }
+.chain-node small { display: block; margin-top: 3px; color: var(--el); font-size: 8px; letter-spacing: 1px; }
+.chain-node:not(:last-child)::after { content: ""; position: absolute; right: -15px; top: 50%; width: 14px; height: 1px; background: rgba(232,193,123,.35); }
+.ultimate-finisher { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, #0e3b3e, #04131d 76%); opacity: 0; visibility: hidden; transform: scale(1.04); transition: .45s; }
+.ultimate-finisher.show { opacity: 1; visibility: visible; transform: scale(1); }
+.finisher-crest { width: 220px; height: 220px; color: #8ce4c9; filter: drop-shadow(0 0 25px rgba(117,223,189,.35)); margin-bottom: 20px; }
+.finisher-crest svg { width: 100%; height: 100%; }
+.ultimate-finisher > span { color: var(--gold); font-size: 13px; letter-spacing: 7px; }
+.ultimate-finisher h2 { margin: 17px 0 8px; font-family: var(--serif); font-size: 70px; letter-spacing: 12px; font-weight: 500; color: #effff6; }
+.ultimate-finisher p { margin: 0; color: #8ed9c6; font-size: 14px; letter-spacing: 4px; }
+.finisher-total { margin-top: 32px; text-align: center; }
+.finisher-total small { display: block; color: var(--muted); font-size: 10px; letter-spacing: 4px; }
+.finisher-total strong { display: block; margin-top: 6px; font-family: Georgia, serif; font-size: 64px; letter-spacing: 3px; color: var(--gold-bright); }
+.ultimate-skip { position: absolute; right: 54px; bottom: 38px; z-index: 5; color: var(--muted); font-size: 11px; letter-spacing: 2px; padding: 9px 14px; border: 1px solid rgba(232,193,123,.2); }
+.ultimate-skip span { color: var(--gold); margin-left: 8px; font-size: 9px; }
+.ultimate-skip:hover { color: var(--paper); border-color: var(--gold); }
+
+/* RESULT */
+#screen-result { background: radial-gradient(ellipse at 30% 42%, rgba(232,193,123,.09), transparent 50%); }
+.result-header { position: absolute; left: 76px; right: 76px; top: 48px; height: 122px; display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.result-complete > span { color: var(--gold); font-size: 11px; letter-spacing: 6px; }
+.result-complete h2 { margin: 6px 0 4px; font-family: var(--serif); font-size: 48px; letter-spacing: 10px; font-weight: 500; }
+.result-complete p { margin: 0; color: var(--muted); font-size: 12px; letter-spacing: 2px; }
+.result-time { margin-left: auto; text-align: right; }
+.result-time span { display: block; color: var(--muted); font-size: 10px; letter-spacing: 3px; }
+.result-time strong { display: block; margin-top: 5px; font-family: Georgia, serif; font-size: 38px; letter-spacing: 3px; color: #f3e4c2; }
+.result-skip { margin-left: 40px; }
+.result-body { position: absolute; left: 76px; right: 76px; top: 202px; bottom: 130px; display: grid; grid-template-columns: 320px 520px 1fr; gap: 20px; }
+.rank-panel { display: flex; flex-direction: column; align-items: center; padding: 34px 24px; overflow: hidden; }
+.rank-panel::after { content: ""; position: absolute; left: 50%; top: 47%; width: 330px; height: 330px; border: 1px solid rgba(232,193,123,.12); transform: translate(-50%,-50%) rotate(45deg); }
+.rank-label { color: var(--muted); font-size: 11px; letter-spacing: 4px; }
+.rank-letter { position: relative; z-index: 1; margin-top: 28px; font-family: Georgia, serif; font-size: 190px; font-style: italic; line-height: 1; color: var(--gold-bright); text-shadow: 0 0 40px rgba(232,193,123,.3), 4px 5px 0 rgba(111,74,33,.5); }
+.rank-caption { color: var(--gold); font-size: 13px; letter-spacing: 9px; margin-top: 8px; }
+.rank-flourish { display: flex; align-items: center; gap: 12px; margin: 30px 0 18px; color: var(--gold); }
+.rank-flourish i { width: 70px; height: 1px; background: linear-gradient(90deg, transparent, var(--gold)); }
+.rank-flourish i:last-child { transform: scaleX(-1); }
+.rank-panel p { position: relative; z-index: 1; color: #c5d4ce; font-family: var(--serif); font-size: 16px; letter-spacing: 3px; }
+.contribution-panel { padding-bottom: 20px; overflow: hidden; }
+#contribution-list { padding: 16px 24px 8px; display: flex; flex-direction: column; gap: 13px; }
+.contribution-row { display: grid; grid-template-columns: 82px 1fr 70px; align-items: center; gap: 12px; }
+.contribution-name { display: flex; align-items: center; gap: 8px; font-family: var(--serif); font-size: 15px; letter-spacing: 2px; }
+.contribution-name svg { width: 16px; height: 16px; color: var(--el); }
+.contribution-track { height: 7px; background: rgba(0,0,0,.3); border: 1px solid rgba(232,193,123,.12); }
+.contribution-track i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, color-mix(in srgb, var(--el) 55%, #173e4e), var(--el)); transition: width .8s cubic-bezier(.2,.8,.2,1); }
+.contribution-value { text-align: right; font-family: Georgia, serif; font-size: 17px; color: #e8d6b3; }
+.contribution-row.mvp .contribution-name::after { content: "MVP"; color: #13252a; background: var(--gold); font-family: var(--sans); font-size: 7px; letter-spacing: 1px; padding: 2px 4px; margin-left: -3px; }
+.exp-block { margin: 12px 24px 0; padding-top: 16px; border-top: 1px solid var(--line); }
+.exp-block > div:first-child { display: flex; justify-content: space-between; align-items: baseline; }
+.exp-block > div:first-child span { color: var(--muted); font-size: 10px; letter-spacing: 2px; }
+.exp-block > div:first-child strong { font-family: Georgia, serif; font-size: 26px; color: #8fe0c5; }
+.level-up { display: flex; align-items: baseline; gap: 10px; margin: 12px 0 9px; }
+.level-up span { color: #d6e0d9; font-size: 12px; letter-spacing: 2px; }
+.level-up b { color: var(--muted); font-family: Georgia, serif; font-size: 15px; font-weight: 400; }
+.level-up i { color: var(--gold); font-style: normal; }
+.level-up strong { color: var(--gold-bright); font-family: Georgia, serif; font-size: 19px; }
+.loot-panel { padding-bottom: 18px; overflow: hidden; }
+.chest-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; padding: 26px 24px 20px; }
+.chest-card { position: relative; height: 262px; text-align: center; border: 1px solid rgba(232,193,123,.16); background: radial-gradient(ellipse at 50% 42%, color-mix(in srgb, var(--rarity) 13%, transparent), rgba(4,20,30,.5) 70%); transition: .25s; overflow: hidden; }
+.chest-card:hover { border-color: var(--rarity); transform: translateY(-3px); }
+.chest-card.opened { border-color: color-mix(in srgb, var(--rarity) 70%, transparent); }
+.chest-rarity { position: absolute; left: 13px; top: 12px; color: var(--rarity); font-size: 9px; letter-spacing: 3px; }
+.chest-visual { position: absolute; left: 50%; top: 48px; width: 110px; height: 88px; transform: translateX(-50%); color: var(--rarity); transition: .45s cubic-bezier(.2,.8,.2,1); }
+.chest-visual svg { width: 100%; height: 100%; filter: drop-shadow(0 0 12px color-mix(in srgb, var(--rarity) 28%, transparent)); }
+.chest-lid { transform-origin: 50% 70%; transition: .5s cubic-bezier(.2,.8,.2,1); }
+.chest-card.opened .chest-lid { transform: translateY(-24px) rotate(-12deg); }
+.chest-card.opened .chest-visual { transform: translateX(-50%) translateY(8px); }
+.chest-card.gold.opened { animation: goldChestGlow 1.2s ease-out; }
+@keyframes goldChestGlow { 35% { box-shadow: 0 0 70px rgba(242,202,119,.55), inset 0 0 50px rgba(242,202,119,.2); } }
+.chest-name { position: absolute; left: 0; right: 0; top: 160px; font-family: var(--serif); font-size: 17px; letter-spacing: 3px; }
+.chest-status { position: absolute; left: 0; right: 0; top: 194px; color: var(--muted); font-size: 9px; letter-spacing: 2px; }
+.chest-items { position: absolute; left: 8px; right: 8px; top: 206px; display: flex; justify-content: center; gap: 6px; opacity: 0; transform: translateY(8px); transition: .35s .15s; }
+.chest-card.opened .chest-items { opacity: 1; transform: translateY(0); }
+.chest-items b { display: grid; place-items: center; width: 28px; height: 28px; color: var(--item-color); border: 1px solid var(--item-color); background: rgba(0,0,0,.28); }
+.chest-items svg { width: 16px; height: 16px; }
+.loot-summary { margin: 0 24px; padding-top: 15px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; letter-spacing: 2px; text-align: center; }
+.result-footer { position: absolute; left: 76px; right: 76px; bottom: 42px; display: flex; justify-content: flex-end; gap: 14px; }
+.result-footer .secondary-button { min-width: 180px; }
+
+/* DIRECTORY / MODAL / FEEDBACK */
+.directory { position: absolute; left: 26px; bottom: 24px; z-index: 40; }
+.directory > button { height: 36px; display: flex; align-items: center; gap: 9px; padding: 0 13px; color: rgba(230,220,194,.62); border: 1px solid rgba(232,193,123,.18); background: rgba(4,19,28,.62); font-size: 10px; letter-spacing: 2px; transition: .2s; }
+.directory > button > span { width: 15px; height: 15px; display: grid; place-items: center; color: var(--gold); font-size: 15px; line-height: 1; }
+.directory > button:hover, .directory > button.active { color: var(--paper); border-color: var(--gold); }
+.directory-list { position: absolute; left: 0; bottom: 46px; width: 230px; padding: 14px; background: rgba(4,20,30,.97); border: 1px solid rgba(232,193,123,.35); clip-path: polygon(0 12px, 12px 0, 100% 0, 100% 100%, 0 100%); opacity: 0; visibility: hidden; transform: translateY(8px); transition: .2s; }
+.directory.open .directory-list { opacity: 1; visibility: visible; transform: translateY(0); }
+.directory-title { display: flex; justify-content: space-between; padding: 3px 7px 11px; color: var(--gold); font-size: 9px; letter-spacing: 2px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+.directory-list button { width: 100%; height: 39px; display: grid; grid-template-columns: 28px 1fr 54px; align-items: center; padding: 0 7px; text-align: left; color: #c7d4cf; transition: .15s; }
+.directory-list button:hover { color: #fff0cf; background: rgba(232,193,123,.1); }
+.directory-list button b { color: var(--gold); font-family: Georgia, serif; font-size: 10px; font-weight: 400; }
+.directory-list button span { font-family: var(--serif); font-size: 13px; letter-spacing: 2px; }
+.directory-list button small { color: var(--muted); font-size: 7px; letter-spacing: 1px; text-align: right; }
+.directory-list .directory-demo { margin-top: 7px; border-top: 1px solid var(--line); color: var(--gold); }
+.directory-list .directory-demo b { font-size: 9px; }
+#stage.demo-playing .directory { display: none !important; }
+#stage.demo-playing *, #stage.demo-playing *::before, #stage.demo-playing *::after { animation: none !important; transition: none !important; }
+.modal-root { position: absolute; inset: 0; z-index: 80; display: none; align-items: center; justify-content: center; background: rgba(2,10,17,.74); backdrop-filter: blur(3px); }
+.modal-root.open { display: flex; }
+.modal { position: relative; width: 860px; max-height: 850px; padding: 30px; background: linear-gradient(145deg, #102f40, #071d2a); border: 1px solid var(--gold); clip-path: polygon(0 22px, 22px 0, calc(100% - 22px) 0, 100% 22px, 100% calc(100% - 22px), calc(100% - 22px) 100%, 22px 100%, 0 calc(100% - 22px)); box-shadow: 0 30px 100px rgba(0,0,0,.55); animation: modalIn .25s ease-out; }
+@keyframes modalIn { from { opacity: 0; transform: translateY(14px) scale(.98); } }
+.modal-head { display: flex; align-items: baseline; justify-content: space-between; padding-bottom: 18px; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
+.modal-head span { color: var(--gold); font-size: 10px; letter-spacing: 4px; }
+.modal-head h3 { margin: 5px 0 0; font-family: var(--serif); font-size: 30px; letter-spacing: 5px; font-weight: 500; }
+.modal-close { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--line); color: var(--muted); transition: .2s; }
+.modal-close:hover { color: var(--paper); border-color: var(--gold); }
+.modal-close svg { width: 18px; height: 18px; }
+.roster-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.roster-card { position: relative; min-height: 152px; padding: 19px 16px 16px 76px; text-align: left; border: 1px solid rgba(232,193,123,.18); background: rgba(3,17,26,.4); transition: .2s; }
+.roster-card:hover { border-color: var(--el); transform: translateY(-2px); }
+.roster-card.selected { border-color: var(--gold); background: rgba(232,193,123,.08); }
+.roster-card .roster-icon { position: absolute; left: 17px; top: 24px; width: 42px; height: 42px; display: grid; place-items: center; color: var(--el); border: 1px solid var(--el); transform: rotate(45deg); }
+.roster-card .roster-icon svg { width: 24px; height: 24px; transform: rotate(-45deg); }
+.roster-card h4 { margin: 0; font-family: var(--serif); font-size: 22px; letter-spacing: 3px; font-weight: 500; }
+.roster-card p { margin: 6px 0 12px; color: var(--muted); font-size: 10px; letter-spacing: 1px; }
+.roster-card .roster-power { font-family: Georgia, serif; color: var(--gold-bright); font-size: 18px; }
+.roster-card .roster-level { float: right; color: var(--muted); font-size: 10px; padding-top: 5px; }
+.replacement-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.replacement-card { position: relative; min-height: 104px; padding: 15px 16px 14px 62px; text-align: left; border: 1px solid rgba(232,193,123,.18); background: rgba(3,17,26,.4); transition: .2s; }
+.replacement-card:hover { border-color: var(--el); }
+.replacement-card.selected { border-color: var(--gold); background: rgba(232,193,123,.09); }
+.replacement-card .replacement-icon { position: absolute; left: 15px; top: 19px; width: 34px; height: 34px; display: grid; place-items: center; color: var(--el); border: 1px solid var(--el); }
+.replacement-card .replacement-icon svg { width: 19px; height: 19px; }
+.replacement-card h4 { margin: 0; font-family: var(--serif); font-size: 17px; letter-spacing: 2px; font-weight: 500; }
+.replacement-card p { margin: 6px 0 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.replacement-card .replacement-meta { margin-top: 8px; color: var(--gold); font-size: 9px; letter-spacing: 1px; }
+.preview-strip { margin-top: 18px; padding: 14px 18px; display: flex; align-items: center; gap: 20px; border: 1px solid rgba(99,212,197,.24); background: rgba(99,212,197,.05); }
+.preview-strip > span { color: #9fd9cd; font-size: 10px; letter-spacing: 2px; }
+.preview-stat { display: flex; align-items: baseline; gap: 7px; color: var(--muted); font-size: 11px; }
+.preview-stat strong { color: var(--paper); font-family: Georgia, serif; font-size: 18px; }
+.preview-stat em { font-style: normal; font-size: 11px; }
+.preview-stat em.up { color: #7be0b5; }
+.preview-stat em.down { color: #f48670; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px; }
+.modal-actions .primary-button, .modal-actions .secondary-button { min-width: 160px; height: 52px; }
+.settings-row { display: flex; align-items: center; justify-content: space-between; min-height: 76px; border-bottom: 1px solid rgba(232,193,123,.13); }
+.settings-row > div span { display: block; font-family: var(--serif); font-size: 18px; letter-spacing: 2px; }
+.settings-row > div small { display: block; margin-top: 5px; color: var(--muted); font-size: 10px; letter-spacing: 1px; }
+.settings-toggle { width: 62px; height: 30px; padding: 3px; border: 1px solid var(--line); background: rgba(0,0,0,.25); }
+.settings-toggle i { display: block; width: 22px; height: 22px; background: var(--muted); transition: .2s; }
+.settings-toggle.on { border-color: var(--teal); }
+.settings-toggle.on i { transform: translateX(31px); background: var(--teal); }
+.toast { position: absolute; left: 50%; top: 90px; z-index: 100; transform: translate(-50%,-10px); padding: 12px 24px; color: #f5e8c9; background: rgba(5,24,35,.96); border: 1px solid var(--gold); font-size: 13px; letter-spacing: 2px; opacity: 0; visibility: hidden; transition: .25s; pointer-events: none; }
+.toast.show { opacity: 1; visibility: visible; transform: translate(-50%,0); }
+.tour-cursor { position: absolute; left: 0; top: 0; z-index: 120; width: 40px; height: 48px; pointer-events: none; opacity: 0; filter: drop-shadow(0 5px 7px rgba(0,0,0,.5)); }
+.tour-cursor.show { opacity: 1; }
+.tour-cursor svg { width: 100%; height: 100%; }
+.tour-cursor > i { position: absolute; left: -14px; top: -14px; width: 34px; height: 34px; border: 1px solid var(--gold-bright); border-radius: 50%; opacity: 0; }
+.tour-cursor.click > i { animation: cursorClick .55s ease-out; }
+@keyframes cursorClick { 0% { opacity: 1; transform: scale(.3); } 100% { opacity: 0; transform: scale(1.8); } }
+.export-badge { position: absolute; right: 28px; bottom: 22px; z-index: 110; display: none; padding: 7px 12px; color: #ff9a7d; border: 1px solid rgba(255,120,90,.45); background: rgba(10,20,26,.7); font-size: 9px; letter-spacing: 3px; }
+.export-mode .export-badge { display: block; }
+.export-mode .directory { display: none !important; }
+.export-mode *, .export-mode *::before, .export-mode *::after { animation: none !important; transition: none !important; }
+.transition-curtain { position: absolute; inset: 0; z-index: 90; display: grid; place-items: center; background: #05141e; opacity: 0; visibility: hidden; transition: opacity .38s, visibility .38s; pointer-events: none; }
+.transition-curtain.show { opacity: 1; visibility: visible; }
+.transition-curtain > div { width: 90px; height: 90px; display: grid; place-items: center; border: 1px solid rgba(232,193,123,.45); transform: rotate(45deg); color: var(--gold); font-size: 30px; }
+.transition-curtain.show > div { animation: curtainSpin 1.4s linear infinite; }
+@keyframes curtainSpin { to { transform: rotate(405deg); } }
+
+.element-wind { --el: #75dfbd; }
+.element-fire { --el: #f47758; }
+.element-water { --el: #59bce9; }
+.element-earth { --el: #d5a464; }
+.element-light { --el: #ffe39a; }
+.element-dark { --el: #ae91e8; }
+.rarity-copper { --rarity: #c88762; }
+.rarity-silver { --rarity: #b9d2dc; }
+.rarity-gold { --rarity: #f2ca77; }
+
+@media (prefers-reduced-motion: reduce) {
+  .airship, .title-start, .dialogue-next i, .chapter-orbit i:nth-child(2), .ultimate-speedlines { animation: none !important; }
+}
+</style>
+</head>
+<body>
+  <div id="viewport">
+    <main id="stage" aria-label="浮空群岛传说游戏界面">
+      <div class="world-bg" aria-hidden="true">
+        <svg viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+          <defs>
+            <linearGradient id="sky" x1="0" y1="0" x2="0.8" y2="1">
+              <stop offset="0" stop-color="#071725"/>
+              <stop offset="0.46" stop-color="#12364a"/>
+              <stop offset="1" stop-color="#2b6371"/>
+            </linearGradient>
+            <radialGradient id="sun" cx="50%" cy="50%" r="50%">
+              <stop offset="0" stop-color="#ffe7ac" stop-opacity=".78"/>
+              <stop offset=".28" stop-color="#efbd78" stop-opacity=".28"/>
+              <stop offset="1" stop-color="#e8b36c" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="islandTop" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#507d72"/>
+              <stop offset="1" stop-color="#193f42"/>
+            </linearGradient>
+            <linearGradient id="islandRock" x1="0" y1="0" x2="0.7" y2="1">
+              <stop offset="0" stop-color="#244752"/>
+              <stop offset="1" stop-color="#091b29"/>
+            </linearGradient>
+            <linearGradient id="cloud" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#d8eee8" stop-opacity=".44"/>
+              <stop offset="1" stop-color="#8ab8ba" stop-opacity="0"/>
+            </linearGradient>
+            <filter id="blur24"><feGaussianBlur stdDeviation="24"/></filter>
+            <filter id="blur8"><feGaussianBlur stdDeviation="8"/></filter>
+            <filter id="glow"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+          </defs>
+          <rect width="1920" height="1080" fill="url(#sky)"/>
+          <ellipse cx="1390" cy="300" rx="520" ry="420" fill="url(#sun)"/>
+          <g opacity=".25" fill="#b9ded8">
+            <circle cx="240" cy="170" r="1.5"/><circle cx="410" cy="92" r="1"/><circle cx="720" cy="180" r="1.4"/>
+            <circle cx="1010" cy="110" r="1"/><circle cx="1620" cy="130" r="1.5"/><circle cx="1790" cy="280" r="1"/>
+            <path d="M330 250h8m-4-4v8M1180 210h10m-5-5v10M1710 390h8m-4-4v8" stroke="#b9ded8" stroke-width="1"/>
+          </g>
+          <g opacity=".7">
+            <path d="M-120 690 Q80 610 280 666 T610 648 T960 674 T1320 630 T1720 666 T2050 630 V870 H-120Z" fill="url(#cloud)" filter="url(#blur24)"/>
+            <path d="M-80 805 Q180 710 430 776 T850 752 T1260 790 T1660 740 T2020 780 V980 H-80Z" fill="url(#cloud)" filter="url(#blur24)"/>
+          </g>
+          <g id="far-islands" opacity=".48">
+            <g transform="translate(150 330) scale(.55)">
+              <path d="M0 70 Q70 35 150 62 Q225 30 300 72 L270 112 L210 100 L168 170 L118 112 L62 128Z" fill="url(#islandRock)"/>
+              <path d="M0 70 Q70 35 150 62 Q225 30 300 72 Q220 92 150 82 Q70 96 0 70Z" fill="url(#islandTop)"/>
+              <path d="M78 64q18-42 42-4m70-4q24-55 50-2" fill="none" stroke="#75988a" stroke-width="8"/>
+            </g>
+            <g transform="translate(1540 420) scale(.38)">
+              <path d="M0 70 Q70 35 150 62 Q225 30 300 72 L270 112 L210 100 L168 170 L118 112 L62 128Z" fill="url(#islandRock)"/>
+              <path d="M0 70 Q70 35 150 62 Q225 30 300 72 Q220 92 150 82 Q70 96 0 70Z" fill="url(#islandTop)"/>
+            </g>
+          </g>
+          <g id="near-island" opacity=".92" transform="translate(112 650)">
+            <path d="M0 96 Q120 40 255 74 Q370 25 520 92 L478 150 L402 142 L345 250 L270 162 L182 178 L118 130 L42 150Z" fill="url(#islandRock)"/>
+            <path d="M0 96 Q120 40 255 74 Q370 25 520 92 Q370 118 255 101 Q120 124 0 96Z" fill="url(#islandTop)"/>
+            <path d="M90 84q30-70 68-10m62-2q35-92 78-8m76 2q25-66 58-4" fill="none" stroke="#6c9682" stroke-width="13" stroke-linecap="round"/>
+            <path d="M250 82V26m0 0 44 14-44 16" fill="none" stroke="#d8bd7f" stroke-width="4"/>
+            <path d="M266 38q42 4 67 26-41 8-67-5" fill="#e8d7ad" opacity=".75"/>
+            <path d="M104 160q55 42 102 8m69 12q44 37 90 2" fill="none" stroke="#5f9c9d" stroke-width="4" opacity=".45"/>
+          </g>
+          <g opacity=".28" filter="url(#blur8)" fill="#d9efea">
+            <ellipse cx="330" cy="918" rx="390" ry="52"/>
+            <ellipse cx="1510" cy="850" rx="430" ry="64"/>
+            <ellipse cx="970" cy="1010" rx="610" ry="70"/>
+          </g>
+          <g class="airship" transform="translate(1390 520) rotate(-4)" opacity=".72">
+            <path d="M-100 0 Q0-42 126 0 Q30 36-100 0Z" fill="#d8c89f"/>
+            <path d="M-80 0Q15-25 105 0" fill="none" stroke="#6c563b" stroke-width="3"/>
+            <path d="M12-8v31m0-31 35 12v17L12 22" fill="#7d6244" stroke="#e6d4a8" stroke-width="2"/>
+            <path d="M-72 8h176l-22 15H-54Z" fill="#5b4b3b"/>
+            <path d="M-112 4h-52m216-4h48" stroke="#d8c89f" stroke-width="3"/>
+            <circle cx="-142" cy="4" r="9" fill="none" stroke="#d8c89f" stroke-width="3"/>
+            <circle cx="172" cy="0" r="9" fill="none" stroke="#d8c89f" stroke-width="3"/>
+          </g>
+          <rect width="1920" height="1080" fill="#03101b" opacity=".18"/>
+        </svg>
+        <div class="bg-vignette"></div>
+        <div class="bg-grain"></div>
+      </div>
+
+      <section id="screen-title" class="screen active" data-screen="title">
+        <div class="title-topline"><span>晨星号航行记录</span><span class="line"></span><span>VER. 1.0</span></div>
+        <div class="title-crest" id="title-crest">
+          <svg viewBox="0 0 160 160" aria-hidden="true">
+            <circle cx="80" cy="80" r="66" fill="none" stroke="currentColor" stroke-width="1"/>
+            <circle cx="80" cy="80" r="52" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="2 8"/>
+            <path d="M80 8 96 54 146 42 108 80 146 118 96 106 80 152 64 106 14 118 52 80 14 42 64 54Z" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="m80 35 13 32 32 13-32 13-13 32-13-32-32-13 32-13Z" fill="currentColor" opacity=".92"/>
+            <circle cx="80" cy="80" r="9" fill="#0a2230" stroke="currentColor" stroke-width="3"/>
+          </svg>
+        </div>
+        <div class="title-logo" id="title-logo">
+          <div class="title-kicker">THE SKYBOUND CHRONICLES</div>
+          <h1>浮空群岛传说</h1>
+          <div class="title-en">Legend of the Floating Isles</div>
+          <div class="title-rule"><i></i><span>✦</span><i></i></div>
+        </div>
+        <div class="title-chapter"><span>CHAPTER I</span><strong>云海尽头的呼唤</strong></div>
+        <div class="title-start" id="title-start"><span class="keycap">SPACE</span><span>按任意键开始</span><i></i></div>
+        <nav class="title-menu" id="title-menu" aria-label="主选单">
+          <button data-action="continue"><span class="menu-no">01</span><span class="menu-name">继续游戏</span><span class="menu-en">CONTINUE</span><i></i></button>
+          <button data-action="newgame"><span class="menu-no">02</span><span class="menu-name">新游戏</span><span class="menu-en">NEW JOURNEY</span><i></i></button>
+          <button data-action="settings"><span class="menu-no">03</span><span class="menu-name">设置</span><span class="menu-en">SETTINGS</span><i></i></button>
+        </nav>
+        <div class="title-footer"><span>© 2026 MORNINGSTAR ATELIER</span><span>一段关于云海、群星与归途的冒险</span></div>
+      </section>
+
+      <section id="screen-story" class="screen" data-screen="story">
+        <header class="screen-header story-header">
+          <div class="eyebrow">PROLOGUE · 序章</div>
+          <h2>云海之上的晨星</h2>
+          <div class="header-meta"><span>晨星号 · 舰桥</span><span class="dot"></span><span>黎明 05:42</span></div>
+        </header>
+        <div class="story-scene-mark"><span>01</span><div></div><strong>向着未曾抵达之地</strong></div>
+        <div class="story-controls">
+          <button id="story-auto" class="text-button">自动 <span>AUTO</span></button>
+          <button id="story-fast" class="text-button">快进 <span>FAST</span></button>
+        </div>
+        <div class="dialogue-panel" id="dialogue-panel">
+          <div class="speaker-medallion" id="speaker-medallion"><span>艾</span></div>
+          <div class="speaker-name" id="speaker-name">艾琳</div>
+          <div class="speaker-role" id="speaker-role">晨星号 · 领航员</div>
+          <div class="dialogue-text" id="dialogue-text"></div>
+          <div class="dialogue-next" id="dialogue-next"><span>点击继续</span><i></i></div>
+          <div class="term-tooltip" id="term-tooltip"><strong></strong><span></span></div>
+        </div>
+        <div class="chapter-card" id="chapter-card">
+          <div class="chapter-orbit"><i></i><i></i><span>Ⅰ</span></div>
+          <div class="chapter-label">CHAPTER 01</div>
+          <h3>云海尽头的呼唤</h3>
+          <p>当群星偏离航路，沉睡的巨兽再次睁开双眼。</p>
+        </div>
+      </section>
+
+      <section id="screen-mission" class="screen" data-screen="mission">
+        <header class="screen-header compact">
+          <div><div class="eyebrow">MORNINGSTAR · CONTRACT BOARD</div><h2>任务柜台</h2></div>
+          <div class="header-status"><div><span>当前战力</span><strong id="mission-party-power">14,380</strong></div><i></i><div><span>航行货币</span><strong>◈ 86,420</strong></div></div>
+        </header>
+        <div class="mission-layout">
+          <aside class="difficulty-rail" id="difficulty-rail">
+            <div class="rail-label">委托等级</div>
+            <button data-difficulty="normal"><span class="diff-gem"></span><strong>普通</strong><small>NORMAL</small></button>
+            <button data-difficulty="hard"><span class="diff-gem"></span><strong>困难</strong><small>HARD</small></button>
+            <button data-difficulty="extreme" class="selected"><span class="diff-gem"></span><strong>极难</strong><small>EXTREME</small></button>
+            <button data-difficulty="legendary"><span class="diff-gem"></span><strong>传说</strong><small>LEGENDARY</small></button>
+          </aside>
+          <section class="mission-list-panel angular-panel">
+            <div class="panel-heading"><div><span>可用委托</span><strong id="mission-list-title">极难任务</strong></div><small id="mission-count">03 CONTRACTS</small></div>
+            <div class="mission-list" id="mission-list"></div>
+            <div class="list-footnote"><span>◆</span> 完成委托可提升晨星号声望</div>
+          </section>
+          <section class="mission-detail angular-panel" id="mission-detail"></section>
+        </div>
+      </section>
+
+      <section id="screen-formation" class="screen" data-screen="formation">
+        <header class="screen-header compact">
+          <div><div class="eyebrow">MORNINGSTAR · SQUAD FORMATION</div><h2>编队与养成</h2></div>
+          <div class="formation-power">
+            <div><span>队伍总战力</span><strong id="formation-power">14,380</strong></div>
+            <div class="power-compare"><i></i><span>推荐 13,800</span></div>
+            <button class="primary-button" id="deploy-button"><span>出击</span><small>DEPLOY</small></button>
+          </div>
+        </header>
+        <div class="formation-slots" id="formation-slots"></div>
+        <div class="formation-body">
+          <section class="character-summary angular-panel" id="character-summary"></section>
+          <section class="loadout-panel angular-panel" id="loadout-panel"></section>
+        </div>
+      </section>
+
+      <section id="screen-battle" class="screen" data-screen="battle">
+        <div class="battle-top">
+          <div class="battle-mission"><span>极难委托</span><strong>熔炉之巅的咆哮</strong><small><i></i> 熔岩竞技场</small></div>
+          <div class="battle-timer"><span>MISSION TIME</span><strong id="battle-time">00:00</strong></div>
+        </div>
+        <div class="team-hud" id="team-hud"></div>
+        <div class="boss-hud angular-panel" id="boss-hud">
+          <div class="boss-title-row"><div class="boss-level">Lv.48</div><div><span>天渊兽 · 火山霸主</span><strong>焰冠龙 伊格瑞斯</strong></div><div class="boss-weakness"><span>弱点</span><b data-icon="water"></b></div></div>
+          <div class="boss-layers" id="boss-layers"></div>
+          <div class="boss-mode-row"><span>模式槽</span><div class="mode-track"><i id="boss-mode-fill"></i><b></b><b></b></div><small id="boss-layer-count">剩余 3 层</small><strong id="boss-mode-label">稳定</strong></div>
+        </div>
+        <div class="target-lock" id="target-lock"><i></i><i></i><i></i><i></i><span>LOCK ON</span><small>焰冠龙 伊格瑞斯</small></div>
+        <div class="boss-emblem" id="boss-emblem" aria-hidden="true">
+          <svg viewBox="0 0 420 420">
+            <defs><radialGradient id="bossAura"><stop offset="0" stop-color="#ef7d4f" stop-opacity=".38"/><stop offset="1" stop-color="#ef7d4f" stop-opacity="0"/></radialGradient></defs>
+            <circle cx="210" cy="210" r="190" fill="url(#bossAura)"/>
+            <circle cx="210" cy="210" r="156" fill="none" stroke="#d99c63" stroke-width="1" stroke-dasharray="4 12" opacity=".6"/>
+            <circle cx="210" cy="210" r="124" fill="none" stroke="#d99c63" stroke-width="2" opacity=".38"/>
+            <path d="M210 48 246 118 330 96 294 174 366 210 294 246 330 324 246 302 210 372 174 302 90 324 126 246 54 210 126 174 90 96 174 118Z" fill="none" stroke="#e8b477" stroke-width="2" opacity=".45"/>
+            <path d="M128 188q30-58 82-30 52-28 82 30l-28 16 16 36-38-8-22 48-22-48-38 8 16-36Z" fill="#271f25" stroke="#ef9a62" stroke-width="3"/>
+            <path d="m153 196 34 8-26 12m106-20-34 8 26 12M184 246q26 18 52 0" fill="none" stroke="#f5bd7b" stroke-width="4"/>
+            <path d="M210 158v-38m0 38-24-22m24 22 24-22" fill="none" stroke="#ef9a62" stroke-width="4"/>
+          </svg>
+        </div>
+        <div class="chain-field" id="chain-field" aria-hidden="true"><i></i><i></i><span>ACTION SLOWED</span></div>
+        <div class="damage-layer" id="damage-layer"></div>
+        <div class="combo-counter" id="combo-counter"><strong>28</strong><span>HIT COMBO</span></div>
+        <div class="chain-hud angular-panel" id="chain-hud">
+          <div class="chain-ring"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="50" class="ring-bg"/><circle cx="60" cy="60" r="50" class="ring-fill" id="chain-ring-fill"/></svg><div><strong id="chain-value">68</strong><span>%</span><small>连携值</small></div></div>
+          <div class="chain-copy"><span>SYNCHRO GAUGE</span><strong id="chain-state">蓄势中</strong><small id="chain-hint">全员协作，积攒连携时刻</small></div>
+        </div>
+        <div class="battle-event" id="battle-event"><span></span><strong></strong><small></small></div>
+        <div class="skill-dock" id="skill-dock"></div>
+        <div class="battle-help"><span><b>1—4</b> 技能</span><span><b>Q</b> 奥义</span><span><b>E</b> 连携时刻</span><span><b>ESC</b> 返回</span></div>
+        <div class="boss-state-badge" id="boss-state-badge">稳定</div>
+        <div class="break-timer" id="break-timer">无法行动 · 3.0s</div>
+      </section>
+
+      <section id="screen-ultimate" class="screen" data-screen="ultimate">
+        <div class="ultimate-bg"></div>
+        <div class="ultimate-speedlines"></div>
+        <div class="ultimate-top"><span>CHAIN BURST</span><strong id="ultimate-chain-count">CHAIN 01</strong><small>连锁奥义</small></div>
+        <div class="ultimate-portrait" id="ultimate-portrait"><div class="portrait-ring"></div><span>艾</span><i></i></div>
+        <div class="ultimate-copy" id="ultimate-copy"><div class="ultimate-element" id="ultimate-element">风属性</div><h2 id="ultimate-name">风神解放 · 天翔龙吟</h2><p id="ultimate-user">艾琳</p><div class="ultimate-line"></div></div>
+        <div class="ultimate-damage" id="ultimate-damage"><span>DAMAGE</span><strong>0</strong><small>弱点属性</small></div>
+        <div class="chain-nodes" id="chain-nodes"></div>
+        <div class="ultimate-finisher" id="ultimate-finisher">
+          <div class="finisher-crest"><svg viewBox="0 0 300 300"><path d="M150 18 180 91 260 68 217 139 282 180 211 194 225 270 164 229 150 292 136 229 75 270 89 194 18 180 83 139 40 68 120 91Z" fill="none" stroke="currentColor" stroke-width="3"/><path d="M150 62q64 22 68 88-38-26-68-12-30-14-68 12 4-66 68-88Z" fill="currentColor" opacity=".85"/><circle cx="150" cy="150" r="20" fill="#09202b"/></svg></div>
+          <span>FULL CHAIN · 四人全员连锁</span>
+          <h2 id="finisher-name">终焉 · 风神龙吟</h2>
+          <p id="finisher-element">第一释放者属性 · 风</p>
+          <div class="finisher-total"><small>连锁总伤害</small><strong id="finisher-total">1,286,400</strong></div>
+        </div>
+        <button class="ultimate-skip" id="ultimate-skip">跳过演出 <span>SPACE</span></button>
+      </section>
+
+      <section id="screen-result" class="screen" data-screen="result">
+        <header class="result-header">
+          <div class="result-complete"><span>MISSION COMPLETE</span><h2>任务完成</h2><p>熔炉之巅的咆哮 · 极难</p></div>
+          <div class="result-time"><span>通关时间</span><strong id="result-time">03:42</strong></div>
+          <button class="text-button result-skip" id="result-skip">跳过演出 <span>SPACE</span></button>
+        </header>
+        <div class="result-body">
+          <section class="rank-panel angular-panel">
+            <div class="rank-label">综合评价</div>
+            <div class="rank-letter" id="rank-letter">C</div>
+            <div class="rank-caption" id="rank-caption">RANK</div>
+            <div class="rank-flourish"><i></i><span>✦</span><i></i></div>
+            <p id="rank-comment">航路仍待开拓</p>
+          </section>
+          <section class="contribution-panel angular-panel">
+            <div class="panel-heading"><div><span>队伍贡献</span><strong>CONTRIBUTION</strong></div><small>MVP</small></div>
+            <div id="contribution-list"></div>
+            <div class="exp-block"><div><span>获得经验</span><strong id="exp-gain">+24,800</strong></div><div class="level-up"><span>艾琳</span><b>Lv.42</b><i>→</i><strong id="level-after">Lv.43</strong></div><div class="exp-track"><i id="exp-fill"></i></div></div>
+          </section>
+          <section class="loot-panel angular-panel">
+            <div class="panel-heading"><div><span>委托奖励</span><strong>REWARD CHESTS</strong></div><small>03 CHESTS</small></div>
+            <div class="chest-row" id="chest-row"></div>
+            <div class="loot-summary" id="loot-summary"><span>点击宝箱开启奖励</span></div>
+          </section>
+        </div>
+        <footer class="result-footer"><button class="secondary-button" id="result-retry">再来一次</button><button class="primary-button" id="result-return">返回晨星号</button></footer>
+      </section>
+
+      <div class="directory" id="directory">
+        <button id="directory-toggle" aria-label="打开界面目录"><span>☷</span><small>界面目录</small></button>
+        <div class="directory-list" id="directory-list">
+          <div class="directory-title">SCENE INDEX <span>07</span></div>
+          <button data-jump="title"><b>01</b><span>标题画面</span><small>TITLE</small></button>
+          <button data-jump="story"><b>02</b><span>剧情画面</span><small>STORY</small></button>
+          <button data-jump="mission"><b>03</b><span>任务柜台</span><small>CONTRACTS</small></button>
+          <button data-jump="formation"><b>04</b><span>编队养成</span><small>SQUAD</small></button>
+          <button data-jump="battle"><b>05</b><span>战斗画面</span><small>BATTLE</small></button>
+          <button data-jump="ultimate"><b>06</b><span>奥义演出</span><small>ULTIMATE</small></button>
+          <button data-jump="result"><b>07</b><span>结算画面</span><small>RESULTS</small></button>
+          <button class="directory-demo" data-demo><b>▶</b><span>播放内置演示</span><small>TOUR 01:36</small></button>
+        </div>
+      </div>
+
+      <div class="modal-root" id="modal-root"></div>
+      <div class="toast" id="toast"><span></span></div>
+      <div class="tour-cursor" id="tour-cursor"><svg viewBox="0 0 40 48"><path d="M4 3 34 27 20 29 14 43Z" fill="#fff6dc" stroke="#102a38" stroke-width="3"/><path d="m13 31 8 8" stroke="#102a38" stroke-width="3"/></svg><i></i></div>
+      <div class="export-badge" id="export-badge">REC · TOUR</div>
+      <div class="transition-curtain" id="transition-curtain"><div><span>✦</span></div></div>
+    </main>
+  </div>
+  <script>(function () {
+  'use strict';
+
+  const ICONS = {
+    wind: '<path d="M3 8h11c4 0 4-5 1-5-2 0-2 2-2 2M3 12h15c4 0 4 6 0 6-2 0-3-2-3-2M3 16h8"/>',
+    fire: '<path d="M13 2c2 5-3 6-1 10 1-2 3-3 4-5 4 5 5 9 2 13-3 4-10 4-13 0-4-5 1-10 4-13 0 3 1 4 2 5 1-3 2-5 2-10Z"/>',
+    water: '<path d="M12 2C9 7 5 10 5 15a7 7 0 0 0 14 0c0-5-4-8-7-13Z"/><path d="M9 16c0 2 1 3 3 3"/>',
+    earth: '<path d="m3 18 5-9 4 5 3-8 6 12Z"/><path d="M3 21h18"/>',
+    light: '<path d="m12 2 2.8 7.2L22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8Z"/><circle cx="12" cy="12" r="3"/>',
+    dark: '<path d="M19 15A8 8 0 0 1 9 5a8 8 0 1 0 10 10Z"/><path d="m16 3 1 3 3 1-3 1-1 3-1-3-3-1 3-1Z"/>',
+    sword: '<path d="m14 3 7-1-1 7-9 9-5-5Z"/><path d="m4 14 6 6M3 21l4-4M11 13l3 3"/>',
+    spear: '<path d="m20 3-5 2-8 8 4 4 8-8Z"/><path d="m3 21 9-9M5 17l2 2"/>',
+    staff: '<path d="M11 21 17 9"/><path d="M17 9c-5 2-6-5-2-6 4-1 7 3 5 6-1 2-3 2-3 0Z"/>',
+    axe: '<path d="M7 21 16 6"/><path d="M13 4c4-3 8-1 9 3-4 0-7 2-9 6Z"/>',
+    dagger: '<path d="m5 19 5-5M8 16l9-13 4-1-1 4-12 10ZM3 21l4-4"/>',
+    gun: '<path d="M3 8h18v5H10l-2 6H4l2-6H3Z"/><path d="M14 8V5h4v3M17 13v4h-3"/>',
+    mission: '<path d="M6 3h12v18l-6-4-6 4Z"/><path d="m9 8 2 2 4-4"/>',
+    pin: '<path d="M19 10c0 5-7 12-7 12S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/>',
+    power: '<path d="m13 2-8 12h6l-1 8 9-13h-7Z"/>',
+    chestBronze: '<path d="M3 9h18v11H3Z"/><path d="M3 9V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v3M8 9v11m8-11v11"/><path d="M10 12h4v4h-4Z"/>',
+    chestSilver: '<path d="M3 9h18v11H3Z"/><path d="M3 9V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v3M8 9v11m8-11v11"/><path d="m12 11 1.5 3 3 1.5-3 1.5-1.5 3-1.5-3-3-1.5 3-1.5Z"/>',
+    chestGold: '<path d="M3 9h18v11H3Z"/><path d="M3 9V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v3M8 9v11m8-11v11"/><path d="m12 10 2 4 4 2-4 2-2 4-2-4-4-2 4-2Z"/>',
+    potion: '<path d="M9 2h6v5l4 7a5 5 0 0 1-4 8H9a5 5 0 0 1-4-8l4-7Z"/><path d="M7 14h10M9 5h6"/>',
+    crystal: '<path d="m12 2 7 6-7 14L5 8Z"/><path d="m5 8 7 3 7-3M12 2v9"/>',
+    badge: '<path d="m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z"/>',
+    hourglass: '<path d="M5 2h14M5 22h14M7 2v5l5 5-5 5v5M17 2v5l-5 5 5 5v5"/>',
+    star: '<path d="m12 2 2.8 7.2L22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8Z"/>',
+    ship: '<path d="M3 14h18l-4 6H7Z"/><path d="M12 14V3m0 0 7 7h-7M8 6h4"/>',
+    check: '<path d="m4 12 5 5L20 6"/>',
+    lock: '<rect x="5" y="10" width="14" height="11" rx="1"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>',
+    chevron: '<path d="m9 5 7 7-7 7"/>',
+    book: '<path d="M3 4h7l2 2 2-2h7v16h-7l-2 2-2-2H3Z"/><path d="M12 6v16"/>',
+    gear: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/>',
+    close: '<path d="m5 5 14 14M19 5 5 19"/>',
+    attack: '<path d="m14 3 7-1-1 7-9 9-5-5Z"/><path d="m4 14 6 6M3 21l4-4"/>',
+    health: '<path d="M12 21S3 15 3 9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c0 6-9 12-9 12Z"/>',
+    crit: '<path d="m12 2 2.6 6.4L21 11l-6.4 2.6L12 20l-2.6-6.4L3 11l6.4-2.6Z"/><path d="M19 3v4m-2-2h4"/>',
+    defense: '<path d="m12 2 8 4v7c0 5-8 9-8 9s-8-4-8-9V6Z"/><path d="m8 12 3 3 5-6"/>',
+    exp: '<path d="M4 20 20 4M8 4h12v12"/><path d="M4 12v8h8"/>',
+    feather: '<path d="M20 3C9 2 4 8 5 16l3 3C17 20 22 13 20 3Z"/><path d="M3 22 16 8M8 17v-5m4 1h5"/>',
+    scroll: '<path d="M6 3h12v18H6Z"/><path d="M9 7h6M9 11h6M9 15h4M6 3v4h12V3"/>',
+    target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/>',
+    spark: '<path d="m12 2 2 8 8 2-8 2-2 8-2-8-8-2 8-2Z"/>',
+    plus: '<path d="M12 4v16M4 12h16"/>',
+    arrow: '<path d="M3 12h17m-6-6 6 6-6 6"/>'
+  };
+
+  const ELEMENTS = {
+    wind: { name: '风', color: '#75dfbd', pale: '#d6fff0' },
+    fire: { name: '火', color: '#f47758', pale: '#ffe0cf' },
+    water: { name: '水', color: '#59bce9', pale: '#d8f4ff' },
+    earth: { name: '土', color: '#d5a464', pale: '#ffebc9' },
+    light: { name: '光', color: '#ffe39a', pale: '#fff7d6' },
+    dark: { name: '暗', color: '#ae91e8', pale: '#eee4ff' }
+  };
+
+  const RARITIES = {
+    copper: { name: '铜', color: '#c88762' },
+    silver: { name: '银', color: '#b9d2dc' },
+    gold: { name: '金', color: '#f2ca77' }
+  };
+
+  const SKILLS = {
+    swallow: { id: 'swallow', name: '燕返 · 疾风', cooldown: 6, desc: '向前方发动三段风刃，造成风属性伤害并缩短技能冷却。', icon: 'wind', delta: { atk: 0, hp: 0, crit: 0 } },
+    skyCross: { id: 'skyCross', name: '苍穹十字', cooldown: 12, desc: '挥出十字斩，命中后提升全队连携值。', icon: 'sword', delta: { atk: 8, hp: 0, crit: 0 } },
+    windDance: { id: 'windDance', name: '风神之舞', cooldown: 18, desc: '化身旋风持续切割敌人，期间获得霸体。', icon: 'feather', delta: { atk: 0, hp: 80, crit: 0 } },
+    starFall: { id: 'starFall', name: '星落斩', cooldown: 24, desc: '召唤星辉斩击目标，弱点命中时伤害提升。', icon: 'spark', delta: { atk: 0, hp: 0, crit: 3 } },
+    galeWing: { id: 'galeWing', name: '岚翼斩', cooldown: 10, desc: '以风翼掠过目标，造成两段伤害并回复少量生命。', icon: 'wind', delta: { atk: 12, hp: 120, crit: 0 } },
+    galeStep: { id: 'galeStep', name: '风隙步', cooldown: 8, desc: '闪身至目标侧后方，下一次攻击必定暴击。', icon: 'dagger', delta: { atk: 4, hp: 0, crit: 5 } },
+    tempest: { id: 'tempest', name: '苍岚阵', cooldown: 20, desc: '展开风暴领域，持续削弱敌人防御。', icon: 'target', delta: { atk: 16, hp: 0, crit: -2 } },
+    rocSpear: { id: 'rocSpear', name: '炽龙贯枪', cooldown: 8, desc: '将火焰凝聚于枪尖，贯穿直线上的敌人。', icon: 'fire', delta: { atk: 10, hp: 0, crit: 0 } },
+    shiaTide: { id: 'shiaTide', name: '潮汐法球', cooldown: 9, desc: '释放水灵法球，命中后留下治疗领域。', icon: 'water', delta: { atk: 6, hp: 160, crit: 0 } },
+    baldoQuake: { id: 'baldoQuake', name: '裂地重击', cooldown: 14, desc: '重击地面，对周围敌人造成土属性伤害。', icon: 'earth', delta: { atk: 18, hp: 0, crit: 0 } },
+    linShadow: { id: 'linShadow', name: '影缝', cooldown: 7, desc: '以双刀撕裂目标，暗属性伤害会叠加易伤。', icon: 'dark', delta: { atk: 9, hp: 0, crit: 2 } },
+    violaRay: { id: 'violaRay', name: '星铳射击', cooldown: 7, desc: '连续发射光弹，远距离下伤害提升。', icon: 'light', delta: { atk: 11, hp: 0, crit: 1 } }
+  };
+
+  const SIGILS = {
+    courage: { id: 'courage', name: '勇气徽印', trait: '攻击', level: 3, desc: '攻击力提升，同类徽印可叠加。', icon: 'attack', stats: { atk: 24, hp: 0, crit: 0 }, rarity: 'silver' },
+    vitality: { id: 'vitality', name: '生机徽印', trait: '生命', level: 2, desc: '最大生命值提升，同类徽印可叠加。', icon: 'health', stats: { atk: 0, hp: 240, crit: 0 }, rarity: 'silver' },
+    focus: { id: 'focus', name: '专注徽印', trait: '暴击', level: 2, desc: '暴击率提升，同类徽印可叠加。', icon: 'crit', stats: { atk: 0, hp: 0, crit: 4 }, rarity: 'gold' },
+    guard: { id: 'guard', name: '守护徽印', trait: '防御', level: 2, desc: '防御力提升，同类徽印可叠加。', icon: 'defense', stats: { atk: 0, hp: 0, crit: 0 }, rarity: 'copper' },
+    swift: { id: 'swift', name: '疾风徽印', trait: '技能', level: 1, desc: '技能冷却缩减，同类徽印可叠加。', icon: 'wind', stats: { atk: 8, hp: 0, crit: 1 }, rarity: 'gold' },
+    fortitude: { id: 'fortitude', name: '不屈徽印', trait: '生命', level: 3, desc: '最大生命值提升，同类徽印可叠加。', icon: 'shield', stats: { atk: 0, hp: 360, crit: 0 }, rarity: 'gold' },
+    precision: { id: 'precision', name: '鹰眼徽印', trait: '暴击', level: 3, desc: '暴击率提升，同类徽印可叠加。', icon: 'target', stats: { atk: 10, hp: 0, crit: 6 }, rarity: 'gold' }
+  };
+  SIGILS.fortitude.icon = 'defense';
+
+  const CHARACTERS = [
+    { id: 'elin', name: '艾琳', title: '晨星号的领航员', weapon: '单手剑', weaponIcon: 'sword', element: 'wind', level: 42, exp: 68, power: 3860, stats: { atk: 428, hp: 5680, def: 216, crit: 18 }, ultimate: '风神解放 · 天翔龙吟', weaponName: '逐风者 · 苍羽', weaponLevel: 42, skills: ['swallow', 'skyCross', 'windDance', 'starFall'], sigils: ['courage', 'vitality', 'focus', null] },
+    { id: 'roc', name: '罗克', title: '赤焰枪骑士', weapon: '长枪', weaponIcon: 'spear', element: 'fire', level: 41, exp: 42, power: 3620, stats: { atk: 452, hp: 5240, def: 238, crit: 14 }, ultimate: '炽焰觉醒 · 龙穿枪', weaponName: '熔核长枪', weaponLevel: 41, skills: ['rocSpear', 'skyCross', 'tempest', 'starFall'], sigils: ['courage', 'guard', 'precision', null] },
+    { id: 'shia', name: '希娅', title: '潮汐咏叹者', weapon: '法杖', weaponIcon: 'staff', element: 'water', level: 40, exp: 77, power: 3490, stats: { atk: 406, hp: 4920, def: 188, crit: 20 }, ultimate: '深海之歌 · 沧澜星落', weaponName: '潮鸣法杖', weaponLevel: 40, skills: ['shiaTide', 'windDance', 'skyCross', 'galeStep'], sigils: ['vitality', 'focus', 'swift', null] },
+    { id: 'baldo', name: '巴尔多', title: '磐岩守卫', weapon: '大斧', weaponIcon: 'axe', element: 'earth', level: 40, exp: 31, power: 3410, stats: { atk: 438, hp: 6120, def: 286, crit: 10 }, ultimate: '山岳之怒 · 大地断罪', weaponName: '镇岳巨斧', weaponLevel: 40, skills: ['baldoQuake', 'starFall', 'tempest', 'galeWing'], sigils: ['fortitude', 'guard', 'courage', null] },
+    { id: 'lin', name: '凛', title: '无声的影刃', weapon: '双刀', weaponIcon: 'dagger', element: 'dark', level: 39, exp: 56, power: 3350, stats: { atk: 470, hp: 4380, def: 172, crit: 26 }, ultimate: '月影断罪 · 无明闪', weaponName: '夜隼双刃', weaponLevel: 39, skills: ['linShadow', 'galeStep', 'windDance', 'skyCross'], sigils: ['precision', 'swift', 'courage', null] },
+    { id: 'viola', name: '薇奥拉', title: '星光辉耀者', weapon: '双枪', weaponIcon: 'gun', element: 'light', level: 38, exp: 18, power: 3300, stats: { atk: 444, hp: 4560, def: 180, crit: 22 }, ultimate: '圣裁时刻 · 晨星弹幕', weaponName: '曙光双铳', weaponLevel: 38, skills: ['violaRay', 'galeStep', 'skyCross', 'starFall'], sigils: ['focus', 'precision', 'vitality', null] }
+  ];
+
+  const MISSIONS = {
+    normal: [
+      { id: 'n1', name: '群岛间的轻风', type: '运输护卫', location: '青岚群岛', power: 8200, time: '08:00', reward: '航行货币 · 铜宝箱', icon: 'ship', objective: '护送晨星号补给艇穿越青岚群岛，击退沿途风魔物。', rewards: ['◈ 8,400', '铜宝箱', '风之结晶 ×2'] },
+      { id: 'n2', name: '失落的航标', type: '探索调查', location: '白鹭浅滩', power: 7600, time: '06:00', reward: '银宝箱 · 经验', icon: 'pin', objective: '修复三座废弃航标，并调查异常气流的来源。', rewards: ['◈ 6,800', '银宝箱', '航标零件 ×3'] },
+      { id: 'n3', name: '云海邮差', type: '物资运送', location: '蒲公英航线', power: 7000, time: '05:00', reward: '铜宝箱 · 货币', icon: 'scroll', objective: '将晨星号的邮件与药品送往三座浮空村落。', rewards: ['◈ 5,600', '铜宝箱', '恢复药 ×4'] }
+    ],
+    hard: [
+      { id: 'h1', name: '雷鸣之子的试炼', type: '首领讨伐', location: '雷鸣断崖', power: 11200, time: '12:00', reward: '银宝箱 · 雷之结晶', icon: 'mission', objective: '登上雷鸣断崖，平息盘旋于古代遗迹的雷云。', rewards: ['◈ 16,800', '银宝箱', '雷之结晶 ×3'] },
+      { id: 'h2', name: '沉没图书馆', type: '遗迹探索', location: '书页浮岛', power: 10800, time: '10:00', reward: '银宝箱 · 技能手册', icon: 'book', objective: '深入被水淹没的图书馆，取回记载着天渊兽传说的书页。', rewards: ['◈ 14,200', '银宝箱', '古旧书页 ×5'] },
+      { id: 'h3', name: '双岛的盟约', type: '连续战斗', location: '双子溪谷', power: 11600, time: '14:00', reward: '金宝箱 · 稀有徽印', icon: 'target', objective: '守护双子溪谷的契约仪式，抵御两波魔物袭击。', rewards: ['◈ 18,600', '金宝箱', '盟约徽印 ×1'] }
+    ],
+    extreme: [
+      { id: 'e1', name: '熔炉之巅的咆哮', type: '首领讨伐', location: '火山岛 · 熔岩竞技场', power: 13800, time: '18:00', reward: '金宝箱 · 火核晶', icon: 'mission', objective: '登陆火山岛，在熔岩竞技场讨伐苏醒的天渊兽「焰冠龙 伊格瑞斯」。削弱它的力量，让群岛的平衡得以恢复。', boss: { name: '焰冠龙 伊格瑞斯', title: '天渊兽 · 火山霸主', element: 'fire', weakness: 'water', level: 48 }, rewards: ['◈ 32,000', '金宝箱', '火核晶 ×2', '极难徽印'] },
+      { id: 'e2', name: '风暴眼的寂静', type: '限时挑战', location: '苍穹风眼', power: 13400, time: '15:00', reward: '金宝箱 · 风之羽', icon: 'wind', objective: '穿越永不停歇的风暴眼，在气流倒转前抵达核心。', rewards: ['◈ 28,400', '金宝箱', '风之羽 ×3'] },
+      { id: 'e3', name: '岩心归还作战', type: '据点防卫', location: '地脉堡垒', power: 14100, time: '20:00', reward: '金宝箱 · 地脉石', icon: 'earth', objective: '夺回被魔物占据的地脉堡垒，保护岩心不被破坏。', rewards: ['◈ 35,200', '金宝箱', '地脉石 ×2'] }
+    ],
+    legendary: [
+      { id: 'l1', name: '云海之下的大地', type: '传说探索', location: '未知空域 · 天渊', power: 18000, time: '30:00', reward: '金宝箱 · 星图', icon: 'star', objective: '追随晨星之光前往从未被标注的空域，寻找云海之下的真相。', rewards: ['金宝箱', '失落星图', '◈ 88,000'] },
+      { id: 'l2', name: '群星归位之夜', type: '终局仪式', location: '星环遗迹', power: 17600, time: '28:00', reward: '金宝箱 · 星核', icon: 'spark', objective: '在星环遗迹重启古老的导航仪式，让偏离的群星重新归位。', rewards: ['金宝箱', '星核 ×1', '◈ 76,000'] },
+      { id: 'l3', name: '晨星号的最后一程', type: '史诗远征', location: '边界群岛', power: 19000, time: '35:00', reward: '金宝箱 · 王印', icon: 'ship', objective: '驾驶晨星号穿越边界群岛，开启通往新世界的航路。', rewards: ['金宝箱', '空行者王印', '◈ 96,000'] }
+    ]
+  };
+
+  const ITEMS = [
+    { id: 'fireCore', name: '火核晶', rarity: 'gold', icon: 'crystal', qty: 2, desc: '封存着火山脉动的稀有结晶' },
+    { id: 'sigil', name: '极难徽印', rarity: 'gold', icon: 'badge', qty: 1, desc: '唯有强者才能铭刻的特性' },
+    { id: 'potion', name: '星辉恢复药', rarity: 'silver', icon: 'potion', qty: 3, desc: '恢复全队生命与异常状态' },
+    { id: 'coin', name: '航行货币', rarity: 'copper', icon: 'star', qty: 32000, desc: '晨星号专用的通行货币' }
+  ];
+
+  const STORY = [
+    { speaker: '艾琳', role: '晨星号 · 领航员', initial: '艾', text: '看到了！云层的尽头——那座岛，还在发光。[[天渊兽|沉眠于群岛深处的远古巨兽。它们的苏醒会让浮空岛失去平衡。]]一定又发生了什么。' },
+    { speaker: '罗克', role: '晨星号 · 枪骑士', initial: '罗', text: '火山岛的方向吗……那股热浪，连甲板都能感觉到。[[空行者|驾驶飞空艇往来群岛、接受委托并讨伐魔物的人。]]可不会坐视不管。' },
+    { speaker: '希娅', role: '晨星号 · 咏叹者', initial: '希', text: '晨星号，准备转向。水之流会为我们指引航路——但在那之前，先把大家召集到舰桥吧。' },
+    { speaker: '艾琳', role: '晨星号 · 领航员', initial: '艾', text: '嗯。目的地：火山岛，熔岩竞技场。我们的任务，是重新点亮群岛的星空。' }
+  ];
+
+  window.GAME_DATA = { ICONS, ELEMENTS, RARITIES, SKILLS, SIGILS, CHARACTERS, MISSIONS, ITEMS, STORY };
+})();
+</script>
+  <script>(function () {
+  'use strict';
+
+  const D = window.GAME_DATA;
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeOut = t => 1 - Math.pow(1 - clamp(t), 3);
+  const fmt = n => Math.round(n).toLocaleString('en-US');
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const stage = $('#stage');
+  const screens = $$('.screen');
+
+  const state = {
+    screen: 'title',
+    titleStarted: false,
+    menuIndex: 0,
+    difficulty: 'extreme',
+    selectedMission: 'e1',
+    party: ['elin', 'roc', 'shia', 'baldo'],
+    selectedChar: 'elin',
+    chars: D.CHARACTERS.map(c => JSON.parse(JSON.stringify(c))),
+    storyIndex: 0,
+    storyShown: 0,
+    storyFull: false,
+    storyAuto: false,
+    storyFast: false,
+    storyTimer: null,
+    chapterShown: false,
+    battle: null,
+    ultimate: null,
+    result: null,
+    transitioning: false,
+    exportMode: false,
+    demoPlaying: false,
+    demoTime: 0,
+    demoLast: 0,
+    sound: true,
+    reducedMotion: false,
+    modal: null,
+    lastFrame: performance.now()
+  };
+
+  function icon(name, cls = '') {
+    return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${D.ICONS[name] || D.ICONS.spark}</svg>`;
+  }
+
+  function charById(id) { return state.chars.find(c => c.id === id); }
+  function originalChar(id) { return D.CHARACTERS.find(c => c.id === id); }
+  function skillById(id) { return D.SKILLS[id]; }
+  function sigilById(id) { return D.SIGILS[id]; }
+  function missionById(id) { return Object.values(D.MISSIONS).flat().find(m => m.id === id); }
+  function elementInfo(id) { return D.ELEMENTS[id]; }
+
+  function bonusForLoadout(skills, sigils) {
+    const bonus = { atk: 0, hp: 0, def: 0, crit: 0 };
+    skills.filter(Boolean).forEach(id => {
+      const s = skillById(id);
+      if (s) Object.keys(bonus).forEach(k => bonus[k] += s.delta[k] || 0);
+    });
+    sigils.filter(Boolean).forEach(id => {
+      const s = sigilById(id);
+      if (s) Object.keys(bonus).forEach(k => bonus[k] += s.stats[k] || 0);
+    });
+    return bonus;
+  }
+
+  function effectiveStats(char, skills = char.skills, sigils = char.sigils) {
+    const original = originalChar(char.id);
+    const baseBonus = bonusForLoadout(original.skills, original.sigils);
+    const bonus = bonusForLoadout(skills, sigils);
+    const stats = {};
+    Object.keys(char.stats).forEach(k => stats[k] = char.stats[k] + (bonus[k] || 0) - (baseBonus[k] || 0));
+    return stats;
+  }
+
+  function powerFor(char) {
+    const stats = effectiveStats(char);
+    const base = originalChar(char.id);
+    return Math.round(base.power + (stats.atk - base.stats.atk) * 6 + (stats.hp - base.stats.hp) * .35 + (stats.def - base.stats.def) * 3 + (stats.crit - base.stats.crit) * 45);
+  }
+
+  function partyPower() { return state.party.reduce((sum, id) => sum + powerFor(charById(id)), 0); }
+
+  function traitSummary(char) {
+    const map = new Map();
+    char.sigils.filter(Boolean).forEach(id => {
+      const s = sigilById(id);
+      map.set(s.trait, (map.get(s.trait) || 0) + s.level);
+    });
+    return Array.from(map.entries());
+  }
+
+  function fitStage() {
+    const scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+    stage.style.transform = `translate(-50%, -50%) scale(${scale})`;
+  }
+  window.addEventListener('resize', fitStage);
+  fitStage();
+
+  let audioCtx = null;
+  function playSound(type = 'move') {
+    if (!state.sound) return;
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      const tones = { move: [520, .025, .025], confirm: [740, .07, .06], back: [330, .05, .045], hit: [130, .045, .035], chest: [880, .09, .07] };
+      const [freq, dur, vol] = tones[type] || tones.move;
+      osc.type = type === 'hit' ? 'sawtooth' : 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+      if (type === 'confirm') osc.frequency.exponentialRampToValueAtTime(freq * 1.5, now + dur);
+      gain.gain.setValueAtTime(vol, now);
+      gain.gain.exponentialRampToValueAtTime(.0001, now + dur);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(now); osc.stop(now + dur + .02);
+    } catch (_) { /* audio is optional */ }
+  }
+
+  function showScreen(name, instant = false) {
+    state.screen = name;
+    screens.forEach(s => {
+      const active = s.dataset.screen === name;
+      s.classList.toggle('active', active);
+      s.inert = !active;
+      s.setAttribute('aria-hidden', active ? 'false' : 'true');
+    });
+    stage.dataset.current = name;
+    if (name !== 'story') clearStoryTimer();
+    if (!instant) {
+      const active = $(`#screen-${name}`);
+      if (active && !state.reducedMotion) active.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: 'ease-out' });
+    }
+  }
+
+  async function transitionTo(name, prepare) {
+    if (state.transitioning || state.exportMode) return;
+    state.transitioning = true;
+    playSound('confirm');
+    $('#transition-curtain').classList.add('show');
+    await wait(290);
+    if (prepare) prepare();
+    showScreen(name, true);
+    await wait(170);
+    $('#transition-curtain').classList.remove('show');
+    state.transitioning = false;
+  }
+
+  function toast(message) {
+    const el = $('#toast');
+    el.querySelector('span').textContent = message;
+    el.classList.add('show');
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(() => el.classList.remove('show'), 1700);
+  }
+
+  function openModal(html, tour = false) {
+    const root = $('#modal-root');
+    root.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
+    root.classList.add('open');
+    if (!tour) playSound('move');
+  }
+  function closeModal() {
+    $('#modal-root').classList.remove('open');
+    $('#modal-root').innerHTML = '';
+    state.modal = null;
+  }
+  function modalHead(kicker, title) {
+    return `<div class="modal-head"><div><span>${kicker}</span><h3>${title}</h3></div><button class="modal-close" data-modal-close aria-label="关闭">${icon('close')}</button></div>`;
+  }
+
+  /* TITLE */
+  function resetTitle() {
+    state.titleStarted = false;
+    state.menuIndex = 0;
+    stage.classList.remove('title-started');
+    stage.classList.remove('title-ready');
+    void stage.offsetWidth;
+    stage.classList.add('title-ready');
+    $('#title-menu').classList.remove('open');
+    $('#title-menu').style.display = '';
+    $$('#title-menu button').forEach((b, i) => {
+      b.classList.toggle('selected', i === 0);
+      b.style.opacity = '';
+      b.style.transform = '';
+    });
+    $('#title-crest').style.opacity = '';
+    $('#title-crest').style.transform = '';
+    $('#title-logo').style.opacity = '';
+    $('#title-logo').style.transform = '';
+    $('#title-logo').style.top = '';
+  }
+  function startTitleMenu() {
+    if (state.titleStarted) return;
+    state.titleStarted = true;
+    stage.classList.add('title-started');
+    $('#title-menu').classList.add('open');
+    playSound('confirm');
+  }
+  function selectMenu(index) {
+    state.menuIndex = (index + 3) % 3;
+    $$('#title-menu button').forEach((b, i) => b.classList.toggle('selected', i === state.menuIndex));
+    playSound('move');
+  }
+  function activateMenu(action) {
+    if (action === 'settings') {
+      openModal(`${modalHead('SYSTEM · OPTIONS', '设置')}
+        <div class="settings-row"><div><span>界面音效</span><small>技能、确认与宝箱的合成音效</small></div><button class="settings-toggle ${state.sound ? 'on' : ''}" data-setting="sound" aria-label="切换界面音效"><i></i></button></div>
+        <div class="settings-row"><div><span>减少动态效果</span><small>降低界面装饰动画，保留必要反馈</small></div><button class="settings-toggle ${state.reducedMotion ? 'on' : ''}" data-setting="motion" aria-label="切换减少动态效果"><i></i></button></div>
+        <div class="settings-row"><div><span>画面比例</span><small>固定 16:9 · 自动等比适配窗口</small></div><button class="text-button" data-modal-close>1920 × 1080</button></div>
+        <div class="modal-actions"><button class="primary-button" data-modal-close><span>完成</span></button></div>`);
+    } else {
+      transitionTo('story', () => startStory());
+    }
+  }
+
+  /* STORY */
+  function clearStoryTimer() {
+    if (state.storyTimer) { clearTimeout(state.storyTimer); state.storyTimer = null; }
+  }
+  function startStory() {
+    clearStoryTimer();
+    state.storyIndex = 0;
+    state.storyShown = 0;
+    state.storyFull = false;
+    state.storyAuto = false;
+    state.storyFast = false;
+    state.chapterShown = false;
+    $('#chapter-card').classList.remove('show');
+    $('#story-auto').classList.remove('active');
+    $('#story-fast').classList.remove('active');
+    $('#term-tooltip').classList.remove('show');
+    renderStoryLine();
+  }
+  function storyPlainText(line) { return line.text.replace(/\[\[(.*?)\|(.*?)\]\]/g, '$1'); }
+  function renderStoryText(line, shown = Infinity) {
+    const raw = line.text;
+    let visible = '';
+    let count = 0;
+    let i = 0;
+    while (i < raw.length) {
+      if (raw.startsWith('[[', i)) {
+        const end = raw.indexOf(']]', i);
+        const inner = raw.slice(i + 2, end);
+        const split = inner.indexOf('|');
+        const term = inner.slice(0, split);
+        const definition = inner.slice(split + 1);
+        const take = Math.max(0, Math.min(term.length, shown - count));
+        if (take > 0) visible += `<span class="term" data-term="${term}" data-def="${definition}">${term.slice(0, take)}</span>`;
+        count += term.length;
+        i = end + 2;
+      } else {
+        if (count < shown) visible += raw[i];
+        count++;
+        i++;
+      }
+      if (count >= shown) break;
+    }
+    $('#dialogue-text').innerHTML = visible;
+  }
+  function renderStoryLine() {
+    clearStoryTimer();
+    const line = D.STORY[state.storyIndex];
+    state.storyShown = 0;
+    state.storyFull = false;
+    $('#speaker-name').textContent = line.speaker;
+    $('#speaker-role').textContent = line.role;
+    $('#speaker-medallion span').textContent = line.initial;
+    $('#term-tooltip').classList.remove('show');
+    renderStoryText(line, 0);
+    const full = storyPlainText(line);
+    const step = () => {
+      if (state.exportMode || state.screen !== 'story' || state.chapterShown) return;
+      if (state.storyFull) return;
+      state.storyShown = Math.min(full.length, state.storyShown + (state.storyFast ? 4 : 1));
+      renderStoryText(line, state.storyShown);
+      if (state.storyShown >= full.length) {
+        state.storyFull = true;
+        if (state.storyAuto) state.storyTimer = setTimeout(nextStory, state.storyFast ? 700 : 1900);
+      } else {
+        state.storyTimer = setTimeout(step, state.storyFast ? 18 : 34);
+      }
+    };
+    state.storyTimer = setTimeout(step, 180);
+  }
+  function completeStoryLine() {
+    const line = D.STORY[state.storyIndex];
+    state.storyShown = storyPlainText(line).length;
+    state.storyFull = true;
+    renderStoryText(line, state.storyShown);
+  }
+  function nextStory() {
+    clearStoryTimer();
+    if (state.chapterShown) return;
+    if (!state.storyFull) { completeStoryLine(); return; }
+    if (state.storyIndex < D.STORY.length - 1) {
+      state.storyIndex++;
+      renderStoryLine();
+    } else {
+      state.chapterShown = true;
+      $('#chapter-card').classList.add('show');
+      playSound('confirm');
+    }
+  }
+  function finishChapter() {
+    if (!state.chapterShown) return;
+    transitionTo('mission', () => renderMissions());
+  }
+  function showTermTooltip(termEl) {
+    const tooltip = $('#term-tooltip');
+    tooltip.querySelector('strong').textContent = termEl.dataset.term;
+    tooltip.querySelector('span').textContent = termEl.dataset.def;
+    const panel = $('#dialogue-panel').getBoundingClientRect();
+    const rect = termEl.getBoundingClientRect();
+    const scale = panel.width / $('#dialogue-panel').offsetWidth;
+    let left = (rect.left - panel.left) / scale - 40;
+    let top = (rect.top - panel.top) / scale + 34;
+    left = clamp(left, 20, panel.width / scale - 360);
+    top = Math.min(top, 120);
+    tooltip.style.left = `${left}px`;
+    tooltip.style.top = `${top}px`;
+    tooltip.classList.add('show');
+  }
+
+  /* MISSIONS */
+  function renderMissions() {
+    const list = D.MISSIONS[state.difficulty];
+    if (!list.some(m => m.id === state.selectedMission)) state.selectedMission = list[0].id;
+    $$('#difficulty-rail button').forEach(b => b.classList.toggle('selected', b.dataset.difficulty === state.difficulty));
+    const labels = { normal: '普通任务', hard: '困难任务', extreme: '极难任务', legendary: '传说任务' };
+    $('#mission-list-title').textContent = labels[state.difficulty];
+    $('#mission-count').textContent = `${String(list.length).padStart(2, '0')} CONTRACTS`;
+    $('#mission-party-power').textContent = fmt(partyPower());
+    $('#mission-list').innerHTML = list.map(m => `
+      <button class="mission-item ${m.id === state.selectedMission ? 'selected' : ''}" data-mission="${m.id}">
+        <span class="mission-icon">${icon(m.icon)}</span>
+        <h3>${m.name}<span class="mission-type">${m.type}</span></h3>
+        <div class="mission-meta"><span>${icon('pin')}${m.location}</span><span>${icon('power')}推荐 ${fmt(m.power)}</span><span>${icon('hourglass')}${m.time}</span></div>
+        <div class="mission-reward">主要奖励 · <b>${m.reward}</b></div>
+      </button>`).join('');
+    renderMissionDetail();
+  }
+  function renderMissionDetail() {
+    const m = missionById(state.selectedMission);
+    const power = partyPower();
+    const ratio = clamp(power / m.power, 0, 1);
+    const boss = m.boss ? `<div class="boss-contract">
+      <div class="boss-contract-icon">${icon('fire')}</div>
+      <div><small>${m.boss.title} · Lv.${m.boss.level}</small><strong>${m.boss.name}</strong></div>
+      <div class="boss-element"><span>弱点</span><b class="element-water">${icon('water')}</b></div>
+    </div>` : `<div class="boss-contract"><div class="boss-contract-icon">${icon(m.icon)}</div><div><small>任务目标</small><strong>${m.type} · ${m.location}</strong></div></div>`;
+    $('#mission-detail').innerHTML = `
+      <div class="detail-kicker"><span>CONTRACT DETAIL</span><i></i><span>${m.type}</span></div>
+      <h2>${m.name}</h2>
+      <div class="detail-location">${icon('pin')}${m.location}<span>·</span>预计 ${m.time}</div>
+      <p class="detail-objective">${m.objective}</p>
+      ${boss}
+      <div class="contract-rewards"><span>可能获得的奖励</span><div class="reward-chips">${m.rewards.map(r => `<b>${r}</b>`).join('')}</div></div>
+      <div class="power-contract">
+        <div><span>当前队伍战力</span><strong>${fmt(power)}</strong></div>
+        <div class="power-bar"><i style="width:${ratio * 100}%"></i><b style="left:${Math.min(99, ratio * 100)}%"></b></div>
+        <button class="primary-button" id="mission-depart"><span>出发</span><small>DEPLOY</small></button>
+      </div>`;
+  }
+
+  /* FORMATION */
+  function renderFormation() {
+    $('#formation-power').textContent = fmt(partyPower());
+    $('#formation-slots').innerHTML = state.party.map((id, index) => {
+      const c = charById(id);
+      const el = elementInfo(c.element);
+      return `<button class="formation-slot element-${c.element} ${id === state.selectedChar ? 'selected' : ''}" data-slot="${index}">
+        <span class="slot-element">${icon(el.name === '风' ? 'wind' : c.element)}</span>
+        <span class="slot-role">${index === 0 ? '操作角色 · 点击更换' : '队员 · 点击更换'}</span>
+        <h3>${c.name}</h3>
+        <div class="slot-weapon">${c.weapon}<b>${el.name}属性</b></div>
+        <div class="slot-stats"><span>Lv.${c.level} · ${c.weapon}</span><strong>${fmt(powerFor(c))}</strong></div>
+      </button>`;
+    }).join('');
+    renderCharacterSummary();
+    renderLoadout();
+  }
+  function renderCharacterSummary(previewStats = null, previewPower = null) {
+    const c = charById(state.selectedChar);
+    const el = elementInfo(c.element);
+    const stats = previewStats || effectiveStats(c);
+    const base = effectiveStats(c);
+    const power = previewPower == null ? powerFor(c) : previewPower;
+    const deltaClass = (key) => {
+      const diff = stats[key] - base[key];
+      return diff > 0 ? 'delta-up' : diff < 0 ? 'delta-down' : '';
+    };
+    const deltaText = (key) => {
+      const diff = Math.round(stats[key] - base[key]);
+      return diff ? `${diff > 0 ? '+' : ''}${diff}` : '';
+    };
+    $('#character-summary').style.setProperty('--el', el.color);
+    $('#character-summary').innerHTML = `
+      <div class="summary-top">
+        <div class="summary-emblem">${icon(c.element)}</div>
+        <div class="summary-name"><h3>${c.name}</h3><p>${c.title} · ${c.weapon}</p></div>
+        <div class="summary-level"><span>LEVEL</span><strong>${c.level}</strong></div>
+      </div>
+      <div class="summary-exp"><div><span>经验值</span><span>${c.exp}% · 距离下一级 ${Math.round((100 - c.exp) * 128)} EXP</span></div><div class="exp-track"><i style="width:${c.exp}%"></i></div></div>
+      <div class="stat-grid">
+        ${[['atk', '攻击', 'attack'], ['hp', '生命', 'health'], ['def', '防御', 'defense'], ['crit', '暴击', 'crit']].map(([key, label, ic]) => `<div class="stat-cell">${icon(ic)}<span>${label}</span><strong>${fmt(stats[key])}${key === 'crit' ? '%' : ''}</strong><em class="${deltaClass(key)}">${deltaText(key)}</em></div>`).join('')}
+      </div>
+      <div class="summary-power"><span>角色战力</span><strong>${fmt(power)}</strong></div>`;
+  }
+  function renderLoadout() {
+    const c = charById(state.selectedChar);
+    const el = elementInfo(c.element);
+    $('#loadout-panel').style.setProperty('--el', el.color);
+    const traits = traitSummary(c);
+    $('#loadout-panel').innerHTML = `
+      <div class="loadout-section">
+        <div class="loadout-heading"><div><span>WEAPON</span><strong>武器</strong></div><small>已装备</small></div>
+        <div class="weapon-row"><div class="weapon-icon">${icon(c.weaponIcon)}</div><div><h4>${c.weaponName}</h4><p>${c.weapon} · ${el.name}属性 · 契合度 92%</p></div><span class="weapon-level">Lv.${c.weaponLevel}</span></div>
+      </div>
+      <div class="loadout-section">
+        <div class="loadout-heading"><div><span>SKILLS</span><strong>技能配置</strong></div><small>点击技能替换 · 属性实时预览</small></div>
+        <div class="skill-grid">${c.skills.map((id, i) => { const s = skillById(id); return `<button class="skill-slot" data-skill-slot="${i}"><span class="skill-replace">⇄</span><div class="skill-icon">${icon(s.icon)}</div><h4>${s.name}</h4><p>冷却 ${s.cooldown} 秒</p><p class="skill-desc">${s.desc}</p></button>`; }).join('')}</div>
+      </div>
+      <div class="loadout-section">
+        <div class="loadout-heading"><div><span>SIGILS</span><strong>徽印镶嵌</strong></div><small>同类特性可叠加</small></div>
+        <div class="sigil-row">${c.sigils.map((id, i) => { const s = id ? sigilById(id) : null; return s ? `<button class="sigil-slot rarity-${s.rarity}" data-sigil-slot="${i}"><span class="sigil-gem">${icon(s.icon)}</span><span><h4>${s.name}</h4><p>${s.trait} · Lv.${s.level}</p></span></button>` : `<button class="sigil-slot empty" data-sigil-slot="${i}">${icon('plus')}<span>空置徽印槽</span></button>`; }).join('')}</div>
+        <div class="trait-summary">${traits.map(([trait, lv]) => `<b>${trait}特性 · Lv.${lv}</b>`).join('')}</div>
+      </div>`;
+  }
+  function selectFormationSlot(index) {
+    state.selectedChar = state.party[index];
+    renderFormation();
+    playSound('move');
+  }
+  function renderRosterModal(slotIndex, tour = false, selectedId = null) {
+    state.modal = { type: 'roster', slotIndex, selectedId };
+    openModal(`${modalHead(`SQUAD SLOT 0${slotIndex + 1}`, '选择队员')}
+      <div class="roster-grid">${state.chars.map(c => `<button class="roster-card element-${c.element} ${c.id === selectedId ? 'selected' : ''}" data-roster="${c.id}"><span class="roster-icon">${icon(c.element)}</span><h4>${c.name}</h4><p>${c.weapon} · ${elementInfo(c.element).name}属性</p><span class="roster-power">${fmt(powerFor(c))}</span><span class="roster-level">Lv.${c.level}</span></button>`).join('')}</div>
+      <div class="modal-actions"><button class="secondary-button" data-modal-close><span>取消</span></button><button class="primary-button" data-tour="confirm" data-confirm-roster ${selectedId ? '' : 'style="opacity:.45"'}><span>确认替换</span></button></div>`, tour);
+  }
+  function confirmRoster(id) {
+    if (!state.modal || state.modal.type !== 'roster') return;
+    const slot = state.modal.slotIndex;
+    state.party[slot] = id;
+    state.selectedChar = id;
+    closeModal();
+    renderFormation();
+    playSound('confirm');
+    toast(`${charById(id).name} 已加入编队`);
+  }
+  function renderSkillModal(slotIndex, selectedId, tour = false) {
+    const c = charById(state.selectedChar);
+    state.modal = { type: 'skill', slotIndex, selectedId };
+    const oldId = c.skills[slotIndex];
+    const nextSkills = c.skills.slice(); nextSkills[slotIndex] = selectedId;
+    const preview = effectiveStats(c, nextSkills, c.sigils);
+    const current = effectiveStats(c);
+    const previewPower = powerFor({ ...c, skills: nextSkills });
+    openModal(`${modalHead('SKILL LOADOUT · 实时预览', '替换技能')}
+      <div class="replacement-list">${Object.values(D.SKILLS).map(s => `<button class="replacement-card element-${c.element} ${s.id === selectedId ? 'selected' : ''}" data-replace-skill="${s.id}"><span class="replacement-icon">${icon(s.icon)}</span><h4>${s.name}</h4><p>${s.desc}</p><div class="replacement-meta">冷却 ${s.cooldown} 秒 · ${s.id === oldId ? '当前装备' : '可替换'}</div></button>`).join('')}</div>
+      <div class="preview-strip"><span>属性预览</span>${[['atk', '攻击'], ['hp', '生命'], ['crit', '暴击']].map(([k, label]) => { const diff = Math.round(preview[k] - current[k]); return `<div class="preview-stat">${label}<strong>${fmt(preview[k])}${k === 'crit' ? '%' : ''}</strong><em class="${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff > 0 ? '+' : ''}${diff || '—'}</em></div>`; }).join('')}<div class="preview-stat">战力<strong>${fmt(previewPower)}</strong></div></div>
+      <div class="modal-actions"><button class="secondary-button" data-modal-close><span>取消</span></button><button class="primary-button" data-tour="confirm" data-confirm-skill><span>确认替换</span></button></div>`, tour);
+    renderCharacterSummary(preview, previewPower);
+  }
+  function confirmSkill(id) {
+    if (!state.modal || state.modal.type !== 'skill') return;
+    const c = charById(state.selectedChar);
+    c.skills[state.modal.slotIndex] = id;
+    closeModal();
+    renderFormation();
+    playSound('confirm');
+    toast(`已装备 ${skillById(id).name}`);
+  }
+  function renderSigilModal(slotIndex, selectedId, tour = false) {
+    const c = charById(state.selectedChar);
+    state.modal = { type: 'sigil', slotIndex, selectedId };
+    const nextSigils = c.sigils.slice(); nextSigils[slotIndex] = selectedId;
+    const preview = effectiveStats(c, c.skills, nextSigils);
+    const current = effectiveStats(c);
+    const previewPower = powerFor({ ...c, sigils: nextSigils });
+    openModal(`${modalHead('SIGIL ATTUNEMENT · 实时预览', '替换徽印')}
+      <div class="replacement-list">${Object.values(D.SIGILS).map(s => `<button class="replacement-card rarity-${s.rarity} ${s.id === selectedId ? 'selected' : ''}" data-replace-sigil="${s.id}"><span class="replacement-icon">${icon(s.icon)}</span><h4>${s.name}</h4><p>${s.desc}</p><div class="replacement-meta">${s.trait}特性 · Lv.${s.level} · ${D.RARITIES[s.rarity].name}品</div></button>`).join('')}</div>
+      <div class="preview-strip"><span>属性预览</span>${[['atk', '攻击'], ['hp', '生命'], ['crit', '暴击']].map(([k, label]) => { const diff = Math.round(preview[k] - current[k]); return `<div class="preview-stat">${label}<strong>${fmt(preview[k])}${k === 'crit' ? '%' : ''}</strong><em class="${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff > 0 ? '+' : ''}${diff || '—'}</em></div>`; }).join('')}<div class="preview-stat">战力<strong>${fmt(previewPower)}</strong></div></div>
+      <div class="modal-actions"><button class="secondary-button" data-modal-close><span>取消</span></button><button class="primary-button" data-tour="confirm" data-confirm-sigil><span>确认镶嵌</span></button></div>`, tour);
+    renderCharacterSummary(preview, previewPower);
+  }
+  function confirmSigil(id) {
+    if (!state.modal || state.modal.type !== 'sigil') return;
+    const c = charById(state.selectedChar);
+    c.sigils[state.modal.slotIndex] = id;
+    closeModal();
+    renderFormation();
+    playSound('confirm');
+    toast(`已镶嵌 ${sigilById(id).name}`);
+  }
+
+  /* BATTLE */
+  function startBattle() {
+    closeModal();
+    state.ultimate = null;
+    state.battle = {
+      t: 0,
+      layers: [100, 100, 100],
+      mode: 0,
+      chain: 0,
+      chainTime: false,
+      overload: false,
+      broken: false,
+      chainDone: false,
+      overloadDone: false,
+      ultimateStarted: false,
+      skillCds: [0, 0, 0, 0],
+      ults: [100, 58, 26, 12],
+      hp: [86, 74, 81, 92],
+      combo: 0,
+      event: null,
+      eventUntil: 0,
+      nextDamage: 3.0,
+      finished: false
+    };
+    $('#damage-layer').innerHTML = '';
+    $('#screen-battle').classList.remove('chain-time', 'overload', 'break-state');
+    buildTeamHud();
+    buildBossLayers();
+    buildSkillDock();
+    updateBattleHud();
+    showScreen('battle', true);
+    showBattleEvent('天渊兽现身', '焰冠龙 伊格瑞斯 · 火山霸主', '', 2.5);
+    playSound('confirm');
+  }
+
+  function buildTeamHud() {
+    $('#team-hud').innerHTML = state.party.map((id, i) => {
+      const c = charById(id);
+      return `<div class="team-member element-${c.element} ${i === 0 ? 'active' : ''}" data-team="${i}">
+        <div class="team-portrait">${icon(c.element)}</div>
+        <div class="team-name-row"><strong>${c.name}</strong><span>Lv.${c.level}</span><b>${i === 0 ? '操作角色' : elementInfo(c.element).name + '属性'}</b></div>
+        <div class="team-bars"><div class="hp-track"><i data-hp="${i}"></i></div><div class="ult-row"><span>奥义</span><div class="ult-track">${Array.from({ length: 5 }, (_, j) => `<i data-ult="${i}-${j}"></i>`).join('')}</div><b data-ult-value="${i}">0%</b></div></div>
+      </div>`;
+    }).join('');
+  }
+
+  function buildBossLayers() {
+    $('#boss-layers').innerHTML = ['I', 'II', 'III'].map((label, i) => `<div class="boss-layer" data-layer-row="${i}"><span>${label}</span><div class="layer-track"><i data-layer="${i}"></i></div></div>`).join('');
+  }
+
+  function buildSkillDock() {
+    const c = charById(state.party[0]);
+    const el = elementInfo(c.element);
+    $('#skill-dock').innerHTML = c.skills.map((id, i) => {
+      const s = skillById(id);
+      return `<button class="battle-skill element-${c.element}" data-battle-skill="${i}"><span class="skill-key">${i + 1}</span><span class="cooldown-mask"></span><span class="cooldown-text">0</span><span class="battle-skill-icon">${icon(s.icon)}</span><h4>${s.name}</h4></button>`;
+    }).join('') + `<button class="ultimate-button element-${c.element}" id="battle-ultimate"><span class="ult-key">Q</span><span class="ult-icon">${icon(c.element)}</span><strong>奥义</strong><small id="ult-button-state">READY</small></button>`;
+    $('#skill-dock').style.setProperty('--el', el.color);
+  }
+
+  function updateBattleHud() {
+    const b = state.battle;
+    if (!b) return;
+    const total = Math.floor(b.t);
+    $('#battle-time').textContent = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+    b.layers.forEach((v, i) => {
+      const bar = $(`[data-layer="${i}"]`);
+      if (bar) bar.style.width = `${clamp(v, 0, 100)}%`;
+      const row = $(`[data-layer-row="${i}"]`);
+      if (row) row.classList.toggle('depleted', v <= 0);
+    });
+    const remainingLayers = b.layers.filter(v => v > 0).length;
+    $('#boss-layer-count').textContent = remainingLayers ? `剩余 ${remainingLayers} 层` : '生命层耗尽';
+    const modeWidth = b.broken ? 0 : b.overload ? b.mode : Math.min(100, b.mode);
+    $('#boss-mode-fill').style.width = `${modeWidth}%`;
+    $('#boss-mode-label').textContent = b.broken ? '破防' : b.overload ? '超载' : b.mode > 70 ? '临界' : '稳定';
+    $('#boss-hud').classList.toggle('overload', b.overload && !b.broken);
+    $('#boss-state-badge').textContent = b.broken ? 'BREAK · 破防' : b.overload ? 'OVERLOAD · 超载' : b.chainTime ? 'SYNCHRO · 连携时刻' : '稳定';
+    $('#boss-state-badge').style.color = b.broken ? '#8ff0db' : b.overload ? '#ff8c68' : b.chainTime ? '#8ff0db' : '#cf9e74';
+    $('#break-timer').textContent = `无法行动 · ${Math.max(0, 39 - b.t).toFixed(1)}s`;
+    $('#screen-battle').classList.toggle('chain-time', b.chainTime);
+    $('#screen-battle').classList.toggle('overload', b.overload && !b.broken);
+    $('#screen-battle').classList.toggle('break-state', b.broken);
+    $('#chain-value').textContent = Math.round(b.chain);
+    $('#chain-ring-fill').style.strokeDashoffset = 314 * (1 - b.chain / 100);
+    $('#chain-state').textContent = b.chainTime ? '连携时刻' : b.chain >= 100 ? '可以发动' : '蓄势中';
+    $('#chain-hint').textContent = b.chainTime ? '敌军动作减慢 · 全队强化' : b.chain >= 100 ? '按 E 发动连携时刻' : '全员协作，积攒连携时刻';
+    $('#combo-counter strong').textContent = b.combo;
+    state.party.forEach((id, i) => {
+      const hp = $(`[data-hp="${i}"]`);
+      if (hp) hp.style.width = `${b.hp[i]}%`;
+      const ult = b.ults[i];
+      for (let j = 0; j < 5; j++) {
+        const seg = $(`[data-ult="${i}-${j}"]`);
+        if (seg) seg.classList.toggle('filled', ult >= (j + 1) * 20);
+      }
+      const value = $(`[data-ult-value="${i}"]`);
+      if (value) value.textContent = `${Math.round(ult)}%`;
+      const member = $(`[data-team="${i}"]`);
+      if (member) member.classList.toggle('ult-ready', ult >= 100);
+    });
+    const c = charById(state.party[0]);
+    c.skills.forEach((id, i) => {
+      const btn = $(`[data-battle-skill="${i}"]`);
+      if (!btn) return;
+      const max = skillById(id).cooldown;
+      const cd = b.skillCds[i];
+      const wasCooling = btn.dataset.cooling === '1';
+      const isCooling = cd > 0;
+      btn.classList.toggle('cooling', isCooling);
+      btn.dataset.cooling = isCooling ? '1' : '0';
+      if (wasCooling && !isCooling) {
+        btn.classList.remove('ready-flash');
+        void btn.offsetWidth;
+        btn.classList.add('ready-flash');
+      }
+      btn.style.setProperty('--cd', `${cd / max * 360}deg`);
+      btn.querySelector('.cooldown-text').textContent = cd > 0 ? Math.ceil(cd) : '';
+    });
+    const ultBtn = $('#battle-ultimate');
+    if (ultBtn) {
+      ultBtn.classList.toggle('locked', b.ults[0] < 100);
+      $('#ult-button-state').textContent = b.ults[0] >= 100 ? 'READY' : `${Math.round(b.ults[0])}%`;
+    }
+    const event = $('#battle-event');
+    if (b.event && performance.now() < b.eventUntil) {
+      event.classList.add('show');
+      event.className = `battle-event show ${b.event.type || ''}`;
+      event.querySelector('span').textContent = b.event.kicker || 'BATTLE EVENT';
+      event.querySelector('strong').textContent = b.event.title;
+      event.querySelector('small').textContent = b.event.sub;
+    } else {
+      event.classList.remove('show');
+    }
+  }
+
+  function showBattleEvent(title, sub, type = '', duration = 2.2, kicker = 'BATTLE EVENT') {
+    if (!state.battle) return;
+    state.battle.event = { title, sub, type, kicker };
+    state.battle.eventUntil = performance.now() + duration * 1000;
+    updateBattleHud();
+  }
+
+  function spawnDamage(amount, type = 'normal', x, y) {
+    const layer = $('#damage-layer');
+    const el = document.createElement('div');
+    el.className = `damage-number ${type}`;
+    const px = x == null ? 760 + Math.random() * 400 : x;
+    const py = y == null ? 350 + Math.random() * 270 : y;
+    el.style.left = `${px}px`;
+    el.style.top = `${py}px`;
+    const label = type === 'crit' ? 'CRITICAL' : type === 'weak' ? 'WEAK HIT' : type === 'heal' ? 'RECOVER' : '';
+    el.innerHTML = `${fmt(amount)}${label ? `<small>${label}</small>` : ''}`;
+    layer.appendChild(el);
+    setTimeout(() => el.remove(), 1150);
+  }
+
+  function damageBoss(percent) {
+    const b = state.battle;
+    if (!b || b.broken) return;
+    let remaining = percent;
+    for (let i = 0; i < b.layers.length && remaining > 0; i++) {
+      const dealt = Math.min(b.layers[i], remaining);
+      b.layers[i] -= dealt;
+      remaining -= dealt;
+    }
+    if (b.layers.every(v => v <= 0) && !b.broken) b.layers[2] = 1;
+  }
+
+  function useBattleSkill(index) {
+    const b = state.battle;
+    if (!b || state.screen !== 'battle' || b.broken || b.skillCds[index] > 0) return;
+    const c = charById(state.party[0]);
+    const s = skillById(c.skills[index]);
+    b.skillCds[index] = s.cooldown;
+    b.combo += 3 + index;
+    b.ults[0] = clamp(b.ults[0] + 9, 0, 100);
+    b.ults[1] = clamp(b.ults[1] + 3, 0, 100);
+    b.chain = clamp(b.chain + 6, 0, 100);
+    const type = index === 3 ? 'weak' : index === 1 ? 'crit' : 'normal';
+    const amount = type === 'crit' ? 18600 : type === 'weak' ? 24800 : 12400 + index * 1800;
+    damageBoss(type === 'weak' ? 7 : 4.5);
+    spawnDamage(amount, type);
+    playSound('hit');
+    const btn = $(`[data-battle-skill="${index}"]`);
+    if (btn) { btn.classList.remove('ready-flash'); void btn.offsetWidth; btn.classList.add('ready-flash'); }
+    updateBattleHud();
+  }
+
+  function triggerChainTime() {
+    const b = state.battle;
+    if (!b || b.chainTime) return;
+    b.chainTime = true;
+    b.chain = 100;
+    b.ults = b.ults.map(v => clamp(v + 18, 0, 100));
+    showBattleEvent('连携时刻', '敌军动作减慢 · 全队攻击与奥义获得强化', '', 2.6, 'SYNCHRO TIME');
+    playSound('confirm');
+  }
+
+  function triggerOverload() {
+    const b = state.battle;
+    if (!b || b.overload || b.broken) return;
+    b.overload = true;
+    b.overloadDone = true;
+    b.mode = 100;
+    showBattleEvent('首领超载', '警告：伊格瑞斯的攻击变得狂暴', 'danger', 2.8, 'OVERLOAD WARNING');
+    playSound('hit');
+  }
+
+  function triggerBreak() {
+    const b = state.battle;
+    if (!b) return;
+    b.broken = true;
+    b.overload = false;
+    b.chainTime = false;
+    b.chain = 0;
+    b.mode = 0;
+    b.layers = [0, 0, 0];
+    showBattleEvent('破防', '焰冠龙 伊格瑞斯 无法行动 · 全队输出提升', 'break', 2.8, 'BREAK STATE');
+    playSound('confirm');
+  }
+
+  function startUltimate() {
+    const b = state.battle;
+    if (!b || state.ultimate || b.broken) return;
+    if (b.ults[0] < 100) { toast('奥义槽尚未充满'); return; }
+    b.ultimateStarted = true;
+    b.ults = [100, 100, 100, 100];
+    b.chain = 100;
+    state.ultimate = { t: 0, skipped: false, total: 1286400 };
+    $('#chain-nodes').innerHTML = state.party.map(charById).map((c, i) => `<div class="chain-node element-${c.element}"><b><span>${i + 1}</span></b><div><strong>${c.name}</strong><small>${elementInfo(c.element).name}属性 · 奥义</small></div></div>`).join('');
+    showScreen('ultimate', true);
+    applyUltimateVisual(0);
+    playSound('confirm');
+  }
+
+  function applyUltimateVisual(time) {
+    const u = state.ultimate;
+    if (!u) return;
+    const party = state.party.map(charById);
+    const stageIndex = Math.min(3, Math.floor(time / 1.8));
+    const c = party[stageIndex];
+    const el = elementInfo(c.element);
+    const screen = $('#screen-ultimate');
+    screen.style.setProperty('--ult-color', el.color);
+    $('#ultimate-portrait').style.color = el.color;
+    $('#ultimate-portrait span').textContent = c.name.slice(0, 1);
+    $('#ultimate-element').textContent = `${el.name}属性`;
+    $('#ultimate-element').style.color = el.color;
+    $('#ultimate-name').textContent = c.ultimate;
+    $('#ultimate-user').textContent = c.name;
+    $('#ultimate-chain-count').textContent = `CHAIN 0${stageIndex + 1}`;
+    $$('.chain-node').forEach((n, i) => n.classList.toggle('active', i <= stageIndex));
+    const stageTime = time - stageIndex * 1.8;
+    const damages = [186400, 224800, 198600, 241000];
+    $('#ultimate-damage').classList.toggle('show', stageTime > .75);
+    $('#ultimate-damage strong').textContent = fmt(damages[stageIndex]);
+    $('#ultimate-damage small').textContent = stageIndex === 2 ? '弱点属性' : '奥义伤害';
+    $('#ultimate-finisher').classList.toggle('show', time >= 7.2);
+    const first = party[0];
+    const firstEl = elementInfo(first.element);
+    const finisherNames = { wind: '风神龙吟', fire: '炎帝龙吟', water: '沧澜龙吟', earth: '山岳龙吟', light: '晨星龙吟', dark: '无明龙吟' };
+    if (time >= 7.2) screen.style.setProperty('--ult-color', firstEl.color);
+    $('#finisher-name').textContent = `终焉 · ${finisherNames[first.element]}`;
+    $('#finisher-element').textContent = `第一释放者属性 · ${firstEl.name}`;
+    $('#finisher-total').textContent = fmt(u.total);
+  }
+
+  function finishUltimate(skipped = false) {
+    if (!state.ultimate) return;
+    state.ultimate = null;
+    const b = state.battle;
+    if (b) {
+      b.t = 36;
+      b.layers = [0, 0, 0];
+      b.mode = 0;
+      b.chain = 0;
+      b.chainTime = false;
+      b.broken = true;
+      b.overload = false;
+    }
+    showScreen('battle', true);
+    triggerBreak();
+    if (skipped) toast('已跳过连锁奥义演出');
+  }
+
+  function updateUltimate(dt) {
+    const u = state.ultimate;
+    if (!u) return;
+    u.t += dt;
+    applyUltimateVisual(u.t);
+    if (u.t >= 10.4) finishUltimate(false);
+  }
+
+  function updateBattle(dt) {
+    const b = state.battle;
+    if (!b || state.screen !== 'battle' || state.ultimate || b.finished) return;
+    b.t += dt;
+    b.skillCds = b.skillCds.map(v => Math.max(0, v - dt));
+    b.ults = b.ults.map((v, i) => clamp(v + (i === 0 ? .7 : .35) * dt, 0, 100));
+    if (b.chainTime) {
+      b.chain = Math.max(0, b.chain - dt * 18);
+      if (b.chain <= 0) b.chainTime = false;
+    } else if (!b.broken) {
+      b.chain = clamp(b.chain + dt * 14.2, 0, 100);
+    }
+    if (b.overload && !b.broken) {
+      b.mode = Math.max(12, b.mode - dt * 3.2);
+    } else if (!b.broken) {
+      b.mode = clamp(b.mode + dt * 6.8, 0, 100);
+    }
+    if (b.t >= 7 && !b.chainDone) {
+      b.chainDone = true;
+      triggerChainTime();
+    }
+    if (b.t >= 15 && !b.overloadDone) triggerOverload();
+    if (b.t > 2.7 && b.t < 20 && b.t >= b.nextDamage && !b.broken) {
+      const type = Math.random() > .72 ? 'crit' : Math.random() > .55 ? 'weak' : 'normal';
+      const amount = type === 'crit' ? 18600 : type === 'weak' ? 22400 : 12800;
+      spawnDamage(amount, type);
+      damageBoss(type === 'weak' ? 6 : 4);
+      b.combo += type === 'crit' ? 5 : 3;
+      b.nextDamage = b.t + 1.05;
+    }
+    if (b.t >= 20 && !b.ultimateStarted) startUltimate();
+    if (b.broken && b.t >= 39 && !b.finished) {
+      b.finished = true;
+      showResults();
+    }
+    updateBattleHud();
+  }
+
+  /* RESULTS */
+  const CONTRIBUTIONS = [
+    { id: 'elin', value: 38, damage: '486,200' },
+    { id: 'roc', value: 27, damage: '344,900' },
+    { id: 'shia', value: 21, damage: '267,300' },
+    { id: 'baldo', value: 14, damage: '178,000' }
+  ];
+  const RANKS = ['C', 'B', 'A', 'S', 'S+'];
+  const RANK_COMMENTS = ['航路仍待开拓', '可靠的空行者', '出色的战术执行', '群岛传颂的威名', '超越传说的晨星'];
+
+  function chestSvg(rarity) {
+    return `<svg viewBox="0 0 120 96" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round">
+      <g class="chest-lid"><path d="M12 40V26a14 14 0 0 1 14-14h68a14 14 0 0 1 14 14v14Z"/><path d="M12 40h96M31 13v27m58-27v27"/></g>
+      <path d="M12 40h96v42H12Z"/><path d="M31 40v42m58-42v42"/><path d="m60 47 6 12 12 6-12 6-6 12-6-12-12-6 12-6Z" fill="currentColor" opacity=".55"/>
+    </svg>`;
+  }
+
+  function showResults() {
+    state.ultimate = null;
+    state.result = { t: 0, opened: [false, false, false], skipped: false, rankIndex: 0, exp: 0 };
+    $('#result-time').textContent = '03:42';
+    $('#contribution-list').innerHTML = CONTRIBUTIONS.map((row, i) => {
+      const c = charById(row.id);
+      return `<div class="contribution-row element-${c.element} ${i === 0 ? 'mvp' : ''}" data-contribution="${i}"><div class="contribution-name">${icon(c.element)}${c.name}</div><div class="contribution-track"><i style="width:0"></i></div><div class="contribution-value">${row.value}%</div></div>`;
+    }).join('');
+    const chestItems = [[D.ITEMS[3]], [D.ITEMS[2]], [D.ITEMS[0], D.ITEMS[1]]];
+    $('#chest-row').innerHTML = ['copper', 'silver', 'gold'].map((rarity, i) => `<button class="chest-card rarity-${rarity}" data-chest="${i}"><span class="chest-rarity">${D.RARITIES[rarity].name}宝箱</span><div class="chest-visual">${chestSvg(rarity)}</div><strong class="chest-name">${['铜', '银', '金'][i]}之宝箱</strong><span class="chest-status">点击开启</span><div class="chest-items">${chestItems[i].map(item => `<b style="--item-color:${D.RARITIES[item.rarity].color}" title="${item.name} ×${item.qty}">${icon(item.icon)}</b>`).join('')}</div></button>`).join('');
+    $('#loot-summary').innerHTML = '<span>点击宝箱开启奖励</span>';
+    $('#rank-letter').textContent = 'C';
+    $('#rank-caption').textContent = 'RANK';
+    $('#rank-comment').textContent = RANK_COMMENTS[0];
+    $('#exp-gain').textContent = '+0';
+    $('#level-after').textContent = 'Lv.42';
+    $('#exp-fill').style.width = '0%';
+    $$('.contribution-track i').forEach(i => i.style.width = '0%');
+    showScreen('result', true);
+    playSound('confirm');
+  }
+
+  function openChest(index, silent = false) {
+    const r = state.result;
+    if (!r || r.opened[index]) return;
+    r.opened[index] = true;
+    const card = $(`[data-chest="${index}"]`);
+    if (card) card.classList.add('opened');
+    const names = ['铜宝箱：航行货币 ×32,000', '银宝箱：星辉恢复药 ×3', '金宝箱：火核晶 ×2、极难徽印 ×1'];
+    $('#loot-summary').innerHTML = `<span>${names[index]}</span>`;
+    if (!silent) playSound('chest');
+  }
+
+  function skipResults() {
+    const r = state.result;
+    if (!r) return;
+    r.skipped = true;
+    r.t = 12;
+    r.rankIndex = 4;
+    r.exp = 24800;
+    for (let i = 0; i < 3; i++) openChest(i, true);
+    updateResultsVisual();
+  }
+
+  function updateResultsVisual() {
+    const r = state.result;
+    if (!r) return;
+    $('#rank-letter').textContent = RANKS[r.rankIndex];
+    $('#rank-comment').textContent = RANK_COMMENTS[r.rankIndex];
+    $('#rank-caption').textContent = r.rankIndex === 4 ? 'LEGENDARY RANK' : 'RANK';
+    $('#exp-gain').textContent = `+${fmt(r.exp)}`;
+    $('#level-after').textContent = r.exp >= 20000 ? 'Lv.43' : 'Lv.42';
+    $('#exp-fill').style.width = `${clamp(r.exp / 24800) * 100}%`;
+    $$('.contribution-row').forEach((row, i) => {
+      const width = clamp((r.t - .7 - i * .18) / 1.1) * CONTRIBUTIONS[i].value;
+      row.querySelector('.contribution-track i').style.width = `${width}%`;
+    });
+  }
+
+  function updateResults(dt) {
+    const r = state.result;
+    if (!r || state.screen !== 'result' || r.skipped) return;
+    r.t += dt;
+    r.rankIndex = r.t < 2.3 ? Math.min(4, Math.floor(r.t / .46)) : 4;
+    r.exp = Math.round(24800 * easeOut((r.t - .8) / 2.2));
+    if (r.t >= 4.2) openChest(0, true);
+    if (r.t >= 6.1) openChest(1, true);
+    if (r.t >= 8.2) openChest(2, true);
+    updateResultsVisual();
+  }
+
+  /* NAVIGATION + INPUT */
+  function goBack() {
+    if ($('#modal-root').classList.contains('open')) { closeModal(); renderFormation(); return; }
+    if ($('#directory').classList.contains('open')) { $('#directory').classList.remove('open'); return; }
+    if (state.screen === 'title' && state.titleStarted) { resetTitle(); return; }
+    if (state.screen === 'story') transitionTo('title', resetTitle);
+    else if (state.screen === 'mission') transitionTo('story', startStory);
+    else if (state.screen === 'formation') transitionTo('mission', renderMissions);
+    else if (state.screen === 'battle') transitionTo('formation', renderFormation);
+    else if (state.screen === 'ultimate') finishUltimate(true);
+    else if (state.screen === 'result') transitionTo('mission', renderMissions);
+  }
+
+  function jumpTo(name) {
+    $('#directory').classList.remove('open');
+    $('#directory-toggle').classList.remove('active');
+    closeModal();
+    if (name === 'title') { resetTitle(); showScreen('title', true); }
+    else if (name === 'story') { startStory(); showScreen('story', true); }
+    else if (name === 'mission') { renderMissions(); showScreen('mission', true); }
+    else if (name === 'formation') { renderFormation(); showScreen('formation', true); }
+    else if (name === 'battle') startBattle();
+    else if (name === 'ultimate') { startBattle(); startUltimate(); }
+    else if (name === 'result') showResults();
+  }
+
+  document.addEventListener('click', async (event) => {
+    const target = event.target;
+    if (state.exportMode || state.demoPlaying) return;
+    const menuButton = target.closest('#title-menu button');
+    if (menuButton) { activateMenu(menuButton.dataset.action); return; }
+    if (target.closest('#screen-title') && !state.titleStarted && !target.closest('button')) { startTitleMenu(); return; }
+    if (target.closest('#story-auto')) {
+      state.storyAuto = !state.storyAuto;
+      $('#story-auto').classList.toggle('active', state.storyAuto);
+      if (!state.storyAuto && state.storyFull) clearStoryTimer();
+      if (state.storyAuto && state.storyFull) state.storyTimer = setTimeout(nextStory, 700);
+      playSound('move'); return;
+    }
+    if (target.closest('#story-fast')) {
+      state.storyFast = !state.storyFast;
+      $('#story-fast').classList.toggle('active', state.storyFast);
+      if (state.storyFast) completeStoryLine();
+      playSound('move'); return;
+    }
+    if (target.closest('#dialogue-panel') && !target.closest('.term')) { nextStory(); return; }
+    if (target.closest('#chapter-card')) { finishChapter(); return; }
+    const diff = target.closest('[data-difficulty]');
+    if (diff) { state.difficulty = diff.dataset.difficulty; renderMissions(); playSound('move'); return; }
+    const mission = target.closest('[data-mission]');
+    if (mission) { state.selectedMission = mission.dataset.mission; renderMissions(); playSound('move'); return; }
+    if (target.closest('#mission-depart')) { transitionTo('formation', renderFormation); return; }
+    const slot = target.closest('[data-slot]');
+    if (slot) {
+      const index = Number(slot.dataset.slot);
+      const wasSelected = state.selectedChar === state.party[index];
+      selectFormationSlot(index);
+      if (target.closest('.slot-role') || wasSelected) renderRosterModal(index);
+      return;
+    }
+    const skillSlot = target.closest('[data-skill-slot]');
+    if (skillSlot) {
+      const index = Number(skillSlot.dataset.skillSlot);
+      const c = charById(state.selectedChar);
+      renderSkillModal(index, c.skills[index]); return;
+    }
+    const sigilSlot = target.closest('[data-sigil-slot]');
+    if (sigilSlot) {
+      const index = Number(sigilSlot.dataset.sigilSlot);
+      const c = charById(state.selectedChar);
+      renderSigilModal(index, c.sigils[index] || 'courage'); return;
+    }
+    if (target.closest('[data-modal-close]')) { closeModal(); renderFormation(); playSound('back'); return; }
+    const roster = target.closest('[data-roster]');
+    if (roster) {
+      const id = roster.dataset.roster;
+      $$('.roster-card').forEach(c => c.classList.toggle('selected', c.dataset.roster === id));
+      const confirm = $('[data-confirm-roster]');
+      if (confirm) confirm.style.opacity = '1';
+      state.modal.selectedId = id;
+      playSound('move'); return;
+    }
+    if (target.closest('[data-confirm-roster]')) { if (state.modal && state.modal.selectedId) confirmRoster(state.modal.selectedId); return; }
+    const replaceSkill = target.closest('[data-replace-skill]');
+    if (replaceSkill) { renderSkillModal(state.modal.slotIndex, replaceSkill.dataset.replaceSkill); return; }
+    if (target.closest('[data-confirm-skill]')) { if (state.modal) confirmSkill(state.modal.selectedId); return; }
+    const replaceSigil = target.closest('[data-replace-sigil]');
+    if (replaceSigil) { renderSigilModal(state.modal.slotIndex, replaceSigil.dataset.replaceSigil); return; }
+    if (target.closest('[data-confirm-sigil]')) { if (state.modal) confirmSigil(state.modal.selectedId); return; }
+    const setting = target.closest('[data-setting]');
+    if (setting) {
+      if (setting.dataset.setting === 'sound') state.sound = !state.sound;
+      if (setting.dataset.setting === 'motion') state.reducedMotion = !state.reducedMotion;
+      setting.classList.toggle('on', setting.dataset.setting === 'sound' ? state.sound : state.reducedMotion);
+      playSound('move'); return;
+    }
+    const battleSkill = target.closest('[data-battle-skill]');
+    if (battleSkill) { useBattleSkill(Number(battleSkill.dataset.battleSkill)); return; }
+    if (target.closest('#battle-ultimate')) { startUltimate(); return; }
+    if (target.closest('#ultimate-skip')) { finishUltimate(true); return; }
+    const chest = target.closest('[data-chest]');
+    if (chest) { openChest(Number(chest.dataset.chest)); updateResultsVisual(); return; }
+    if (target.closest('#result-skip')) { skipResults(); return; }
+    if (target.closest('#result-retry')) { transitionTo('battle', startBattle); return; }
+    if (target.closest('#result-return')) { transitionTo('mission', renderMissions); return; }
+    if (target.closest('#directory-toggle')) {
+      $('#directory').classList.toggle('open');
+      $('#directory-toggle').classList.toggle('active');
+      playSound('move'); return;
+    }
+    if (target.closest('[data-demo]')) { startDemo(); return; }
+    const jump = target.closest('[data-jump]');
+    if (jump) { jumpTo(jump.dataset.jump); return; }
+  });
+
+  document.addEventListener('dblclick', (event) => {
+    if (state.exportMode || state.demoPlaying) return;
+    const slot = event.target.closest('[data-slot]');
+    if (slot) renderRosterModal(Number(slot.dataset.slot));
+  });
+
+  document.addEventListener('mouseover', (event) => {
+    const term = event.target.closest('.term');
+    if (term && !state.exportMode && !state.demoPlaying) showTermTooltip(term);
+  });
+  document.addEventListener('mouseout', (event) => {
+    const term = event.target.closest('.term');
+    if (term && !event.relatedTarget?.closest?.('.term')) $('#term-tooltip').classList.remove('show');
+  });
+  document.addEventListener('click', (event) => {
+    const term = event.target.closest('.term');
+    if (term && !state.exportMode && !state.demoPlaying) { showTermTooltip(term); event.stopPropagation(); }
+  }, true);
+
+  document.addEventListener('keydown', (event) => {
+    if (state.demoPlaying) {
+      if (event.key === 'Escape') stopDemo();
+      return;
+    }
+    if (state.exportMode) return;
+    const key = event.key;
+    if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key)) event.preventDefault();
+    if (key === 'Escape') { goBack(); return; }
+    if (state.screen === 'title') {
+      if (!state.titleStarted) { startTitleMenu(); return; }
+      if (key === 'ArrowDown') selectMenu(state.menuIndex + 1);
+      else if (key === 'ArrowUp') selectMenu(state.menuIndex - 1);
+      else if (key === 'Enter' || key === ' ') activateMenu($$('#title-menu button')[state.menuIndex].dataset.action);
+      return;
+    }
+    if (state.screen === 'story') {
+      if (key === ' ' || key === 'Enter') nextStory();
+      else if (key.toLowerCase() === 'a') $('#story-auto').click();
+      else if (key.toLowerCase() === 'f') $('#story-fast').click();
+      return;
+    }
+    if (state.screen === 'mission') {
+      const list = D.MISSIONS[state.difficulty];
+      const index = list.findIndex(m => m.id === state.selectedMission);
+      if (key === 'ArrowDown' || key === 'ArrowUp') {
+        state.selectedMission = list[(index + (key === 'ArrowDown' ? 1 : -1) + list.length) % list.length].id;
+        renderMissions(); playSound('move');
+      } else if (key === 'Enter') $('#mission-depart')?.click();
+      return;
+    }
+    if (state.screen === 'formation') {
+      if (/^[1-4]$/.test(key)) selectFormationSlot(Number(key) - 1);
+      else if (key === 'Enter') $('#deploy-button').click();
+      return;
+    }
+    if (state.screen === 'battle') {
+      if (/^[1-4]$/.test(key)) useBattleSkill(Number(key) - 1);
+      else if (key.toLowerCase() === 'q') startUltimate();
+      else if (key.toLowerCase() === 'e') {
+        if (state.battle.chain >= 100) triggerChainTime(); else toast('连携值尚未达到 100%');
+      } else if (key === ' ') {
+        const b = state.battle;
+        b.combo += 1; b.chain = clamp(b.chain + 2, 0, 100); b.ults[0] = clamp(b.ults[0] + 3, 0, 100);
+        spawnDamage(9800, 'normal'); damageBoss(1.5); playSound('hit'); updateBattleHud();
+      }
+      return;
+    }
+    if (state.screen === 'ultimate') { if (key === ' ' || key === 'Enter') finishUltimate(true); return; }
+    if (state.screen === 'result') {
+      if (key === ' ') skipResults();
+      else if (key === 'Enter') $('#result-return').click();
+    }
+  });
+
+  $('#deploy-button').addEventListener('click', () => transitionTo('battle', startBattle));
+
+  function tick(now) {
+    const dt = Math.min(.05, (now - state.lastFrame) / 1000);
+    state.lastFrame = now;
+    if (state.demoPlaying) {
+      state.demoTime += dt;
+      if (state.demoTime >= TOUR_DURATION) stopDemo();
+      else renderTour(state.demoTime);
+      requestAnimationFrame(tick);
+      return;
+    }
+    if (!state.exportMode) {
+      if (state.screen === 'battle') updateBattle(dt);
+      else if (state.screen === 'ultimate') updateUltimate(dt);
+      else if (state.screen === 'result') updateResults(dt);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  /* DETERMINISTIC TOUR + VIDEO EXPORT */
+  const TOUR_DURATION = 96;
+  const tour = { time: 0, cache: new Map(), lastScreen: '', sound: false, fps: 60 };
+
+  function tourEnsure(key, fn) {
+    if (!tour.cache.has(key)) { tour.cache.set(key, true); fn(); }
+  }
+
+  function tourPoint(selector, fallback = { x: 960, y: 540 }) {
+    const el = $(selector);
+    if (!el) return fallback;
+    const r = el.getBoundingClientRect();
+    const s = stage.getBoundingClientRect();
+    return { x: (r.left + r.width / 2 - s.left) / (s.width / 1920), y: (r.top + r.height / 2 - s.top) / (s.height / 1080) };
+  }
+
+  function setTourCursor(points, local, show = true, clickTimes = []) {
+    const cursor = $('#tour-cursor');
+    cursor.classList.toggle('show', show);
+    if (!show || !points.length) return;
+    let a = points[0], b = points[points.length - 1];
+    for (let i = 0; i < points.length - 1; i++) {
+      if (local >= points[i].t && local <= points[i + 1].t) { a = points[i]; b = points[i + 1]; break; }
+    }
+    if (local <= points[0].t) { a = b = points[0]; }
+    if (local >= points[points.length - 1].t) { a = b = points[points.length - 1]; }
+    const p = clamp((local - a.t) / Math.max(.001, b.t - a.t));
+    const x = lerp(a.x, b.x, easeOut(p));
+    const y = lerp(a.y, b.y, easeOut(p));
+    cursor.style.transform = `translate(${x - 4}px, ${y - 3}px)`;
+    let clickAge = 99;
+    clickTimes.forEach(t => { if (local >= t) clickAge = Math.min(clickAge, local - t); });
+    const pulse = cursor.querySelector('i');
+    if (clickAge < .32) {
+      pulse.style.opacity = String(1 - clickAge / .32);
+      pulse.style.transform = `scale(${.3 + clickAge / .32 * 1.5})`;
+    } else {
+      pulse.style.opacity = '0';
+    }
+  }
+
+  function updateTourCurtain(t) {
+    let opacity = 0;
+    [8, 20, 31, 48, 84].forEach(b => {
+      const d = Math.abs(t - b);
+      if (d < .34) opacity = Math.max(opacity, 1 - d / .34);
+    });
+    const curtain = $('#transition-curtain');
+    curtain.style.opacity = String(opacity);
+    curtain.classList.toggle('show', opacity > 0);
+  }
+
+  function tourSceneAt(t) {
+    if (t < 8) return 'title';
+    if (t < 20) return 'story';
+    if (t < 31) return 'mission';
+    if (t < 48) return 'formation';
+    if (t < 84) return 'battle';
+    return 'result';
+  }
+
+  function renderTourTitle(local) {
+    stage.classList.add('title-ready');
+    const started = local >= 4.8;
+    stage.classList.toggle('title-started', started);
+    $('#title-menu').classList.toggle('open', started);
+    const crest = $('#title-crest');
+    const logo = $('#title-logo');
+    const crestP = easeOut((local - .15) / 1.15);
+    const logoP = easeOut((local - .35) / 1.25);
+    crest.style.opacity = String(crestP);
+    crest.style.transform = `translateX(-50%) scale(${lerp(.7, 1, crestP)}) rotate(${lerp(-25, 0, crestP)}deg)`;
+    logo.style.opacity = String(logoP);
+    logo.style.transform = `translateX(-50%) translateY(${lerp(30, 0, logoP)}px)`;
+    const moveP = easeOut((local - 4.8) / .8);
+    logo.style.top = `${lerp(274, 186, moveP)}px`;
+    $$('#title-menu button').forEach((btn, i) => {
+      const p = easeOut((local - 5.0 - i * .12) / .45);
+      btn.style.opacity = String(started ? p : 0);
+      btn.style.transform = `translateX(${lerp(-18, 0, p)}px)`;
+      btn.classList.toggle('selected', started && i === 0);
+    });
+    const cont = tourPoint('#title-menu button[data-action="continue"]', { x: 960, y: 590 });
+    setTourCursor([{ t: 0, x: 1480, y: 850 }, { t: 4.7, x: 1480, y: 850 }, { t: 6.0, ...cont }, { t: 8, ...cont }], local, local > 4.6, [6.25]);
+  }
+
+  function renderTourStory(local) {
+    const starts = [0, 3.2, 6.0, 8.4, 10.4];
+    let index = 0;
+    for (let i = 0; i < starts.length; i++) if (local >= starts[i]) index = i;
+    state.storyIndex = Math.min(index, D.STORY.length - 1);
+    state.chapterShown = local >= 10.4;
+    const line = D.STORY[state.storyIndex];
+    $('#speaker-name').textContent = line.speaker;
+    $('#speaker-role').textContent = line.role;
+    $('#speaker-medallion span').textContent = line.initial;
+    const full = storyPlainText(line);
+    const p = index >= 4 ? 1 : clamp((local - starts[index] - .2) / 1.45);
+    renderStoryText(line, Math.floor(full.length * p));
+    const lineReveal = index >= 4 ? 1 : easeOut((local - starts[index]) / .28);
+    $('#dialogue-panel').style.opacity = index >= 4 ? String(1 - easeOut((local - 10.4) / .35)) : String(lineReveal);
+    $('#chapter-card').classList.toggle('show', local >= 10.4);
+    const chapterReveal = easeOut((local - 10.4) / .65);
+    $('#chapter-card').style.opacity = String(chapterReveal);
+    $('#chapter-card').style.transform = `scale(${lerp(1.035, 1, chapterReveal)})`;
+    $('#term-tooltip').classList.remove('show');
+    let termPoint = null;
+    if (index === 0 && local >= 1.9 && local < 3.15) {
+      const term = $('.term');
+      if (term) {
+        showTermTooltip(term);
+        termPoint = tourPoint('.term');
+        const tipReveal = easeOut((local - 1.9) / .18);
+        $('#term-tooltip').style.opacity = String(tipReveal);
+        $('#term-tooltip').style.transform = `translateY(${lerp(8, 0, tipReveal)}px)`;
+      }
+    }
+    if (termPoint) setTourCursor([{ t: 1.2, x: 1250, y: 900 }, { t: 1.9, ...termPoint }, { t: 3.15, ...termPoint }], local, true, [2.2]);
+    else setTourCursor([], local, false);
+  }
+
+  function renderTourMission(local) {
+    const difficulty = local < 1.2 ? 'hard' : 'extreme';
+    const selected = local < 2.2 ? D.MISSIONS[difficulty][0].id : 'e1';
+    const key = `mission-${difficulty}-${selected}`;
+    tourEnsure(key, () => {
+      state.difficulty = difficulty;
+      state.selectedMission = selected;
+      renderMissions();
+    });
+    const detailOut = local >= 1.9 && local < 2.2 ? 1 - (local - 1.9) / .3 : 1;
+    const detailIn = local < 2.2 ? 0 : easeOut((local - 2.2) / .45);
+    const detailOpacity = local < 1.9 ? 1 : local < 2.2 ? detailOut : detailIn;
+    $('#mission-detail').style.opacity = String(detailOpacity);
+    $('#mission-detail').style.transform = `translateY(${local < 2.2 ? 0 : lerp(12, 0, detailIn)}px)`;
+    const extreme = tourPoint('[data-difficulty="extreme"]', { x: 150, y: 550 });
+    const mission = tourPoint('[data-mission="e1"]', { x: 560, y: 330 });
+    const depart = tourPoint('#mission-depart', { x: 1710, y: 900 });
+    setTourCursor([
+      { t: .5, x: 320, y: 880 }, { t: 1.1, ...extreme }, { t: 1.8, ...extreme },
+      { t: 2.25, ...mission }, { t: 7.9, ...mission }, { t: 8.8, ...depart }, { t: 11, ...depart }
+    ], local, local > .45, [1.2, 2.2, 8.9]);
+  }
+
+  function syncTourFormation(local) {
+    const party = ['elin', 'roc', 'shia', local >= 4.2 && local < 14.6 ? 'lin' : 'baldo'];
+    let changed = party.join() !== state.party.join();
+    state.party = party;
+    state.selectedChar = local >= 14.6 || local < 2.2 ? 'elin' : local >= 13.2 ? 'lin' : local >= 5.0 ? 'elin' : local >= 4.2 ? 'lin' : 'baldo';
+    const elin = charById('elin');
+    const skill = local >= 9.2 ? 'galeWing' : 'skyCross';
+    const sigil = local >= 12.8 ? 'precision' : 'focus';
+    if (elin.skills[1] !== skill || elin.sigils[2] !== sigil) changed = true;
+    elin.skills[1] = skill;
+    elin.sigils[2] = sigil;
+    return changed;
+  }
+
+  function renderTourFormation(local) {
+    syncTourFormation(local);
+    const elin = charById('elin');
+    const key = `formation-${state.party.join()}-${state.selectedChar}-${elin.skills.join()}-${elin.sigils.join()}`;
+    tourEnsure(key, renderFormation);
+    let modalKey = '';
+    if (local >= 2.2 && local < 4.2) modalKey = `roster-${local >= 3.0 ? 'lin' : ''}`;
+    else if (local >= 7.0 && local < 9.2) modalKey = `skill-${local >= 8.0 ? 'galeWing' : 'skyCross'}`;
+    else if (local >= 10.5 && local < 12.8) modalKey = `sigil-${local >= 11.5 ? 'precision' : 'focus'}`;
+    else if (local >= 13.2 && local < 14.6) modalKey = `roster-back-${local >= 13.7 ? 'baldo' : ''}`;
+    if (modalKey) {
+      tourEnsure(`modal-${modalKey}`, () => {
+        if (modalKey.startsWith('roster')) renderRosterModal(3, true, modalKey.endsWith('lin') ? 'lin' : modalKey.endsWith('baldo') ? 'baldo' : null);
+        else if (modalKey.startsWith('skill')) renderSkillModal(1, modalKey.endsWith('galeWing') ? 'galeWing' : 'skyCross', true);
+        else renderSigilModal(2, modalKey.endsWith('precision') ? 'precision' : 'focus', true);
+      });
+    } else if (state.modal) {
+      closeModal();
+      renderFormation();
+    }
+    if (modalKey) {
+      const modalStart = local < 4.2 ? 2.2 : local < 9.2 ? 7.0 : local < 12.8 ? 10.5 : 13.2;
+      const modalReveal = easeOut((local - modalStart) / .28);
+      const modal = $('.modal');
+      if (modal) {
+        modal.style.opacity = String(modalReveal);
+        modal.style.transform = `translateY(${lerp(14, 0, modalReveal)}px) scale(${lerp(.98, 1, modalReveal)})`;
+      }
+      $('#modal-root').style.opacity = String(modalReveal);
+    } else {
+      $('#modal-root').style.opacity = '';
+    }
+    let points = [];
+    if (local >= 1.7 && local < 4.2) {
+      const slot = tourPoint('[data-slot="3"]', { x: 1618, y: 279 });
+      const lin = tourPoint('[data-roster="lin"]', { x: 960, y: 590 });
+      const confirm = tourPoint('[data-confirm-roster]', { x: 1220, y: 900 });
+      points = [{ t: 1.7, x: 1200, y: 850 }, { t: 2.2, ...slot }, { t: 2.8, ...slot }, { t: 3.25, ...lin }, { t: 3.8, ...lin }, { t: 4.15, ...confirm }];
+    } else if (local >= 4.2 && local < 7.0) {
+      const slot = tourPoint('[data-slot="0"]', { x: 289, y: 279 });
+      const confirm = tourPoint('[data-confirm-roster]', { x: 1220, y: 900 });
+      points = [{ t: 4.2, x: confirm.x, y: confirm.y }, { t: 5.1, ...slot }, { t: 6.9, ...slot }];
+    } else if (local >= 7.0 && local < 10.5) {
+      const skill = tourPoint('[data-skill-slot="1"]', { x: 1060, y: 675 });
+      const gale = tourPoint('[data-replace-skill="galeWing"]', { x: 760, y: 670 });
+      const confirm = tourPoint('[data-confirm-skill]', { x: 1220, y: 900 });
+      points = [{ t: 7.0, x: 1100, y: 800 }, { t: 7.35, ...skill }, { t: 7.8, ...skill }, { t: 8.2, ...gale }, { t: 8.8, ...gale }, { t: 9.15, ...confirm }];
+    } else if (local >= 10.5 && local < 13.2) {
+      const sigil = tourPoint('[data-sigil-slot="2"]', { x: 1360, y: 850 });
+      const precision = tourPoint('[data-replace-sigil="precision"]', { x: 1100, y: 730 });
+      const confirm = tourPoint('[data-confirm-sigil]', { x: 1220, y: 900 });
+      points = [{ t: 10.5, x: 1200, y: 920 }, { t: 10.85, ...sigil }, { t: 11.25, ...sigil }, { t: 11.7, ...precision }, { t: 12.35, ...precision }, { t: 12.75, ...confirm }, { t: 13.15, ...confirm }];
+    } else if (local >= 13.2 && local < 14.6) {
+      const slot = tourPoint('[data-slot="3"]', { x: 1618, y: 279 });
+      const baldo = tourPoint('[data-roster="baldo"]', { x: 700, y: 590 });
+      const confirm = tourPoint('[data-confirm-roster]', { x: 1220, y: 900 });
+      points = [{ t: 13.2, x: 1480, y: 700 }, { t: 13.45, ...slot }, { t: 13.75, ...baldo }, { t: 14.15, ...baldo }, { t: 14.55, ...confirm }];
+    } else if (local >= 14.6) {
+      const deploy = tourPoint('#deploy-button', { x: 1740, y: 120 });
+      points = [{ t: 14.6, x: 1220, y: 900 }, { t: 15.7, ...deploy }, { t: 17, ...deploy }];
+    }
+    setTourCursor(points, local, points.length > 0, [2.25, 3.95, 5.1, 7.05, 8.95, 10.55, 12.65, 13.25, 14.45, 15.8]);
+  }
+
+  function tourLayers(local) {
+    if (local < 6) return [100 - local / 6 * 100, 100, 100];
+    if (local < 14) return [0, 100 - (local - 6) / 8 * 100, 100];
+    if (local < 20) return [0, 0, 100 - (local - 14) / 6 * 70];
+    if (local < 30) return [0, 0, 30];
+    return [0, 0, 0];
+  }
+
+  function renderTourDamage(local) {
+    const spawns = [
+      [3.1, '12,840', 'normal', 830, 430], [4.2, '18,600', 'crit', 1010, 380], [5.3, '22,400', 'weak', 920, 500],
+      [8.1, '16,200', 'normal', 860, 460], [9.3, '28,900', 'weak', 1040, 420], [12.1, '19,800', 'crit', 940, 520],
+      [13.2, '14,600', 'normal', 820, 390], [16.1, '24,100', 'weak', 1010, 480], [17.3, '21,800', 'crit', 900, 410], [18.4, '17,200', 'normal', 980, 530]
+    ];
+    $('#damage-layer').innerHTML = spawns.map(([t, amount, type, x, y]) => {
+      const age = local - t;
+      if (age < 0 || age > 1.05) return '';
+      const p = clamp(age / 1.05);
+      const label = type === 'crit' ? 'CRITICAL' : type === 'weak' ? 'WEAK HIT' : '';
+      return `<div class="damage-number ${type}" style="left:${x}px;top:${y}px;opacity:${p < .12 ? p / .12 : 1 - Math.max(0, p - .68) / .32};transform:translate(-50%,${10 - p * 95}px) scale(${.7 + Math.sin(Math.min(1, p * 4) * Math.PI / 2) * .35})">${amount}${label ? `<small>${label}</small>` : ''}</div>`;
+    }).join('');
+  }
+
+  function setTourBattleEvent(local) {
+    const el = $('#battle-event');
+    let data = null;
+    if (local >= .25 && local < 2.6) data = ['天渊兽现身', '焰冠龙 伊格瑞斯 · 火山霸主', '', 'BOSS ENCOUNTER', .25];
+    else if (local >= 7 && local < 9.7) data = ['连携时刻', '敌军动作减慢 · 全队攻击与奥义获得强化', '', 'SYNCHRO TIME', 7];
+    else if (local >= 15 && local < 17.8) data = ['首领超载', '警告：伊格瑞斯的攻击变得狂暴', 'danger', 'OVERLOAD WARNING', 15];
+    else if (local >= 30 && local < 33) data = ['破防', '焰冠龙 伊格瑞斯 无法行动 · 全队输出提升', 'break', 'BREAK STATE', 30];
+    else if (local >= 33 && local < 36) data = ['讨伐成功', '群岛的平衡正在恢复', 'break', 'MISSION COMPLETE', 33];
+    el.classList.toggle('show', !!data);
+    if (data) {
+      el.className = `battle-event show ${data[2]}`;
+      el.querySelector('span').textContent = data[3];
+      el.querySelector('strong').textContent = data[0];
+      el.querySelector('small').textContent = data[1];
+      const eventReveal = easeOut((local - data[4]) / .3);
+      el.style.opacity = String(eventReveal);
+      el.style.transform = `translate(-50%, ${lerp(-10, 0, eventReveal)}px)`;
+    } else {
+      el.querySelector('span').textContent = '';
+      el.querySelector('strong').textContent = '';
+      el.querySelector('small').textContent = '';
+      el.style.opacity = '';
+      el.style.transform = '';
+    }
+  }
+
+  function renderTourBattle(local) {
+    const inUltimate = local >= 20 && local < 30;
+    if (inUltimate) {
+      if (state.screen !== 'ultimate') {
+        showScreen('ultimate', true);
+        state.ultimate = { t: local - 20, total: 1286400 };
+        const party = state.party.map(charById);
+        $('#chain-nodes').innerHTML = party.map((c, i) => `<div class="chain-node element-${c.element}"><b><span>${i + 1}</span></b><div><strong>${c.name}</strong><small>${elementInfo(c.element).name}属性 · 奥义</small></div></div>`).join('');
+      }
+      state.ultimate.t = local - 20;
+      applyUltimateVisual(local - 20);
+      const ultimateTime = local - 20;
+      const stageIndex = Math.min(3, Math.floor(ultimateTime / 1.8));
+      const stageTime = ultimateTime - stageIndex * 1.8;
+      const reveal = easeOut(stageTime / .34);
+      $('#ultimate-portrait').style.opacity = String(reveal);
+      $('#ultimate-portrait').style.transform = `translateX(${lerp(-34, 0, reveal)}px) scale(${lerp(.94, 1, reveal)})`;
+      $('#ultimate-copy').style.opacity = String(reveal);
+      $('#ultimate-copy').style.transform = `translateX(${lerp(38, 0, reveal)}px)`;
+      const damageReveal = easeOut((stageTime - .75) / .24);
+      $('#ultimate-damage').style.opacity = String(damageReveal);
+      $('#ultimate-damage').style.transform = `translateY(${lerp(12, 0, damageReveal)}px)`;
+      const finisherReveal = easeOut((ultimateTime - 7.2) / .45);
+      $('#ultimate-finisher').style.opacity = String(finisherReveal);
+      $('#ultimate-finisher').style.transform = `scale(${lerp(1.04, 1, finisherReveal)})`;
+      setTourCursor([], local, false);
+      return;
+    }
+    if (state.screen !== 'battle') showScreen('battle', true);
+    state.ultimate = null;
+    if (!state.battle) {
+      state.battle = { t: 0, layers: [100, 100, 100], mode: 0, chain: 0, chainTime: false, overload: false, broken: false, chainDone: true, overloadDone: true, ultimateStarted: true, skillCds: [0, 0, 0, 0], ults: [100, 100, 100, 100], hp: [86, 74, 81, 92], combo: 0, event: null, eventUntil: 0, nextDamage: 0, finished: false };
+      buildTeamHud(); buildBossLayers(); buildSkillDock();
+    }
+    const b = state.battle;
+    b.t = local;
+    b.layers = tourLayers(local);
+    b.broken = local >= 30;
+    b.overload = local >= 15 && local < 30;
+    b.chainTime = local >= 7 && local < 11.5;
+    b.chain = local < 7 ? 68 : local < 11.5 ? 100 - (local - 7) / 4.5 * 80 : local < 15 ? 42 : local < 20 ? 76 : local < 30 ? 100 : 0;
+    b.mode = local < 15 ? Math.min(100, local / 15 * 100) : local < 30 ? Math.max(18, 100 - (local - 15) * 5) : 0;
+    b.ults = local < 7 ? [100, 62, 38, 20] : local < 15 ? [100, 84, 66, 48] : [100, 100, 100, 100];
+    b.skillCds = local < 20 ? [0, Math.max(0, 4 - (local % 5)), 0, Math.max(0, 7 - (local % 8))] : [0, 0, 0, 0];
+    b.combo = Math.floor(local * 2.4);
+    updateBattleHud();
+    if (local >= 30) $('#break-timer').textContent = `无法行动 · ${Math.max(0, 36 - local).toFixed(1)}s`;
+    setTourBattleEvent(local);
+    renderTourDamage(local);
+    const ult = tourPoint('#battle-ultimate', { x: 1450, y: 950 });
+    setTourCursor([{ t: 17.7, x: 1380, y: 1000 }, { t: 19.2, ...ult }, { t: 20, ...ult }], local, local >= 17.7 && local < 20, [19.35]);
+  }
+
+  function renderTourResult(local) {
+    tourEnsure('result-build', showResults);
+    const r = state.result;
+    r.t = local;
+    r.rankIndex = local < 2.3 ? Math.min(4, Math.floor(local / .46)) : 4;
+    r.exp = Math.round(24800 * easeOut((local - .8) / 2.2));
+    r.opened = [local >= 4.2, local >= 6.1, local >= 8.3];
+    const openTimes = [4.2, 6.1, 8.3];
+    $$('.chest-card').forEach((card, i) => {
+      card.classList.toggle('opened', r.opened[i]);
+      const age = local - openTimes[i];
+      const openReveal = age < 0 ? 0 : easeOut(age / .5);
+      const lid = card.querySelector('.chest-lid');
+      const visual = card.querySelector('.chest-visual');
+      const items = card.querySelector('.chest-items');
+      if (lid) lid.style.transform = `translateY(${-24 * openReveal}px) rotate(${-12 * openReveal}deg)`;
+      if (visual) visual.style.transform = `translateX(-50%) translateY(${8 * openReveal}px)`;
+      if (items) {
+        const itemReveal = easeOut((age - .15) / .35);
+        items.style.opacity = String(itemReveal);
+        items.style.transform = `translateY(${lerp(8, 0, itemReveal)}px)`;
+      }
+      if (i === 2) {
+        card.style.boxShadow = age >= 0 && age < 1.1 ? `0 0 ${70 * (1 - age / 1.1)}px rgba(242,202,119,.55), inset 0 0 ${50 * (1 - age / 1.1)}px rgba(242,202,119,.2)` : '';
+      }
+    });
+    const messages = ['铜宝箱：航行货币 ×32,000', '银宝箱：星辉恢复药 ×3', '金宝箱：火核晶 ×2、极难徽印 ×1'];
+    const lastOpen = r.opened.lastIndexOf(true);
+    $('#loot-summary').innerHTML = `<span>${lastOpen >= 0 ? messages[lastOpen] : '点击宝箱开启奖励'}</span>`;
+    updateResultsVisual();
+    const rankPhase = local < 2.3 ? local % .46 : 1;
+    const rankReveal = local < .3 ? easeOut(local / .3) : 1;
+    $('#rank-letter').style.opacity = String(rankReveal);
+    $('#rank-letter').style.transform = `scale(${1 + (1 - rankPhase / .46) * .08})`;
+    const bronze = tourPoint('[data-chest="0"]', { x: 1130, y: 600 });
+    const silver = tourPoint('[data-chest="1"]', { x: 1370, y: 600 });
+    const gold = tourPoint('[data-chest="2"]', { x: 1610, y: 600 });
+    setTourCursor([{ t: 3.6, x: 1050, y: 900 }, { t: 4.15, ...bronze }, { t: 4.7, ...bronze }, { t: 5.8, ...silver }, { t: 6.4, ...silver }, { t: 7.9, ...gold }, { t: 9.2, ...gold }, { t: 12, x: 1740, y: 1000 }], local, local > 3.5, [4.2, 6.1, 8.3]);
+  }
+
+  function renderTour(t) {
+    t = clamp(t, 0, TOUR_DURATION - .0001);
+    if (t < tour.time - .001) tour.cache.clear();
+    tour.time = t;
+    const scene = tourSceneAt(t);
+    if (scene !== tour.lastScreen) {
+      tour.lastScreen = scene;
+      closeModal();
+      tour.cache.clear();
+      showScreen(scene, true);
+    }
+    if (scene === 'title') renderTourTitle(t);
+    else if (scene === 'story') renderTourStory(t - 8);
+    else if (scene === 'mission') renderTourMission(t - 20);
+    else if (scene === 'formation') renderTourFormation(t - 31);
+    else if (scene === 'battle') renderTourBattle(t - 48);
+    else renderTourResult(t - 84);
+    updateTourCurtain(t);
+  }
+
+  function clearTourInlineStyles() {
+    ['#dialogue-panel', '#chapter-card', '#term-tooltip', '#mission-detail', '#modal-root', '#ultimate-portrait', '#ultimate-copy', '#ultimate-damage', '#ultimate-finisher', '#battle-event', '#rank-letter'].forEach(selector => {
+      const el = $(selector);
+      if (!el) return;
+      el.style.removeProperty('opacity');
+      el.style.removeProperty('transform');
+    });
+    $$('.chest-card').forEach(card => {
+      card.style.removeProperty('box-shadow');
+      const lid = card.querySelector('.chest-lid');
+      const visual = card.querySelector('.chest-visual');
+      const items = card.querySelector('.chest-items');
+      if (lid) lid.style.removeProperty('transform');
+      if (visual) visual.style.removeProperty('transform');
+      if (items) { items.style.removeProperty('opacity'); items.style.removeProperty('transform'); }
+    });
+  }
+
+  function prepareTour(mode = 'export') {
+    clearTourInlineStyles();
+    state.exportMode = mode === 'export';
+    state.demoPlaying = mode === 'demo';
+    if (state.demoPlaying) state.demoTime = 0;
+    tour.sound = state.sound;
+    state.sound = false;
+    tour.time = 0;
+    tour.cache.clear();
+    tour.lastScreen = '';
+    closeModal();
+    state.chars = D.CHARACTERS.map(c => JSON.parse(JSON.stringify(c)));
+    state.party = ['elin', 'roc', 'shia', 'baldo'];
+    state.selectedChar = 'elin';
+    state.battle = null;
+    state.ultimate = null;
+    state.result = null;
+    state.difficulty = 'extreme';
+    state.selectedMission = 'e1';
+    $('#directory').classList.remove('open');
+    $('#directory-toggle').classList.remove('active');
+    $('#term-tooltip').classList.remove('show');
+    $('#damage-layer').innerHTML = '';
+    stage.classList.toggle('export-mode', state.exportMode);
+    stage.classList.toggle('demo-playing', state.demoPlaying);
+    if (document.getAnimations) document.getAnimations().forEach(animation => animation.cancel());
+    stage.classList.remove('title-started');
+    $('#title-menu').classList.remove('open');
+    showScreen('title', true);
+  }
+
+  function startDemo() {
+    if (state.exportMode || state.demoPlaying || state.transitioning) return;
+    prepareTour('demo');
+    renderTour(0);
+    toast('内置演示录像 · Esc 退出');
+  }
+
+  function stopDemo() {
+    if (!state.demoPlaying) return;
+    state.demoPlaying = false;
+    stage.classList.remove('demo-playing');
+    state.sound = tour.sound;
+    clearTourInlineStyles();
+    clearTimeout(toast._timer);
+    $('#toast').classList.remove('show');
+    state.battle = null;
+    state.ultimate = null;
+    state.result = null;
+    closeModal();
+    resetTitle();
+    showScreen('title', true);
+  }
+
+  async function paintFrame() {
+    await new Promise(resolve => requestAnimationFrame(() => resolve()));
+  }
+
+  window.videoExport = {
+    runs: ['tour'],
+    async begin(run, options = {}) {
+      if (run !== 'tour') throw new Error(`Unknown export run: ${run}`);
+      const fps = Number(options.fps || 60);
+      if (![3, 60].includes(fps)) throw new Error('fps must be 3 or 60');
+      tour.fps = fps;
+      prepareTour();
+      if (document.fonts && document.fonts.ready) await document.fonts.ready;
+      renderTour(0);
+      await paintFrame();
+      return { frames: Math.round(TOUR_DURATION * fps) };
+    },
+    async frame(index) {
+      const i = Math.max(0, Math.min(Math.round(TOUR_DURATION * tour.fps) - 1, Math.round(index)));
+      renderTour(i / tour.fps);
+      await paintFrame();
+    },
+    end() {
+      clearTourInlineStyles();
+      state.exportMode = false;
+      state.demoPlaying = false;
+      stage.classList.remove('demo-playing');
+      state.sound = tour.sound;
+      stage.classList.remove('export-mode');
+      $('#tour-cursor').classList.remove('show');
+      $('#transition-curtain').classList.remove('show');
+      $('#transition-curtain').style.opacity = '';
+      state.battle = null;
+      state.ultimate = null;
+      state.result = null;
+      closeModal();
+      resetTitle();
+      showScreen('title', true);
+    }
+  };
+
+  resetTitle();
+  showScreen('title', true);
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
