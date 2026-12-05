@@ -2067,7 +2067,7 @@ def delivery_problem(job, *, sheet_filter=None):
     problem,out,dpi,reuse=job
     out=drawing_common.sandbox_directory(out)
     stage=out/'工作'/problem
-    handoff=HERE.parents[4]/'调研/机械图纸重画/沙箱/C/交付'/problem
+    handoff=HERE/'尺寸交付'/problem
     if not reuse or not all((stage/name).is_file() for name in ('views.json','dimensions.json','missing.json')):
         prepare_delivery(problem,stage,handoff)
     missing=json.loads((stage/'missing.json').read_bytes())
@@ -2264,7 +2264,7 @@ def audit_delivery(root):
     from concurrent.futures import ProcessPoolExecutor
     root=drawing_common.sandbox_directory(root)
     approved={}
-    notes=HERE.parents[4]/'调研/机械图纸重画/沙箱/C/交付/加工深度21项.md'
+    notes=HERE/'尺寸交付/加工深度21项.md'
     for line in notes.read_text(encoding='utf8').splitlines():
         cells=line.strip('|').split('|')
         if len(cells)==6 and cells[0].isdigit():

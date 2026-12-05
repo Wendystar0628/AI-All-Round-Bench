@@ -1,4 +1,4 @@
-"""机械图纸评分及回放回归测试；实验文件仅在调研目录临时创建。"""
+"""机械图纸评分及回放回归测试；实验文件在系统临时目录中创建。"""
 import copy
 import json
 import struct
@@ -14,7 +14,6 @@ import grade
 import replay_data as replay
 
 HERE = Path(__file__).resolve().parent
-EXPERIMENT = HERE.parents[4] / "调研" / "机械结构重建" / "实验"
 
 
 def extrusion(box, depth, **kw):
@@ -39,8 +38,7 @@ def glb(path):
 class GradingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        EXPERIMENT.mkdir(parents=True, exist_ok=True)
-        cls.tmp = tempfile.TemporaryDirectory(prefix="后端回归-", dir=EXPERIMENT)
+        cls.tmp = tempfile.TemporaryDirectory(prefix="后端回归-")
         cls.root = Path(cls.tmp.name)
         cls.cfg = grade.load_config()
         cls.part = {"parts": [{"name": "1", "title": "测试台阶", "features": [
@@ -266,7 +264,7 @@ class GradingTests(unittest.TestCase):
             self.assertEqual(i["score"], i["max"], i["name"])
         self.assertEqual(result["results"][0]["total"], 100)
         elapsed = time.perf_counter() - start
-        save(EXPERIMENT / "按面-正式25题参考自评.json", dict(result, elapsed_seconds=elapsed))
+        save(self.root / "按面-正式25题参考自评.json", dict(result, elapsed_seconds=elapsed))
         print(f"  正式25题参考自评用时 {elapsed:.2f} 秒", flush=True)
 
     def test_dual_tolerance_uses_strict_alignment_and_weighted_fs(self):

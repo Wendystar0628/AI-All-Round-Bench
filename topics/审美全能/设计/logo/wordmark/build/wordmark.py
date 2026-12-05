@@ -2,7 +2,7 @@
 """
 AI审美全能 · 字标「AI审美全能」生成器
 
-字标是整个专题的总牌子，按艺术字的方法画（概念单见下面的 CONCEPT，依据《艺术字设计思路调研》第一到三节）：
+字标是整个专题的总牌子，按艺术字的方法画（概念单见下面的 CONCEPT，见设计目录下的《质感与题名》）：
   方言「铜版宋」：思源宋体 Heavy 的骨架；横收成发丝（和 AI 的发丝、衬线同粗）；横末三角改成刺形，刀尖利；
                   撇收成针尖，捺脚和钩尖都是利的；所有的点换成菱形（雕刻刀的菱形刀点）。
   高潮：「审」就是天文台——宀 是屋顶，横在子午线上断开一道观测缝，锈橙星落进缝里、星尖碰到申的长竖；
@@ -15,7 +15,7 @@ AI审美全能 · 字标「AI审美全能」生成器
                   页面用 AE.wordmarkSVG() / AE.wordmark()（ae.js）画；片头主题页、落版直接读它。
   *.svg           矢量标志：wordmark(-ink)、wordmark-full(-ink)（带底线带英文）、wordmark-small(-ink)
   layers/*.png    分层透明图（2 倍，200px 字号的舞台坐标），每张旁边一张同名 .webp（网页用）
-检查图写到 调研/审美全能/模板设计/字标/检查/。
+检查图写到 topics/审美全能/设计/检查图/字标/。
 
 用法（项目根目录）：python topics/审美全能/设计/logo/wordmark/build/wordmark.py
 依赖：numpy、opencv-python、fonttools、skia-pathops、Pillow；几何借用题名锁定生成器的 lockupkit.geom（只读，不改它）。
@@ -33,9 +33,8 @@ from PIL import Image, ImageDraw, ImageFont
 HERE = os.path.dirname(os.path.abspath(__file__))
 WM = os.path.dirname(HERE)                                   # logo/wordmark/
 DESIGN = os.path.normpath(os.path.join(WM, '..', '..'))      # topics/审美全能/设计/
-ROOT = os.path.normpath(os.path.join(DESIGN, '..', '..', '..'))
 FONTS = os.path.join(DESIGN, 'fonts')
-CHECKS = os.path.join(ROOT, '调研', '审美全能', '模板设计', '字标', '检查')
+CHECKS = os.path.join(DESIGN, '检查图', '字标')
 sys.path.insert(0, os.path.join(DESIGN, 'logo', 'lockups', 'build'))
 from lockupkit import geom                                    # noqa: E402
 from lockupkit.geom import Path, diff, poly, rect, union      # noqa: E402

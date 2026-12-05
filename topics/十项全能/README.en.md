@@ -52,7 +52,7 @@ The 7 tasks in Math Reasoning, Performance Optimization, Algorithm Battle, Spati
 | <img src="assets/readme/icon-system.svg" height="18" alt=""> System Architecture & Implementation | [Nested Operating Systems](题面/系统架构与实现/操作系统嵌套.md) | 90 min | Windows desktop project, single launch entry | 10% |
 | **Total** | **13 tasks** | | | **100%** |
 
-All five web tasks must run fully in Chrome by double-clicking `index.html`, without a web server; Nested Operating Systems uses Electron 45.2.1 or another host environment that can embed Chromium, and starts from a single entry. Each of the ten categories is worth 10 points, split equally among its tasks (the two tasks in Math Reasoning, Performance Optimization and Visual Design & Rendering are worth 5 points each; every other category has one task worth 10 points):
+All five web tasks must run fully in Chrome with `index.html` served by a local web server; Nested Operating Systems uses Electron 45.2.1 or another host environment that can embed Chromium, and starts from a single entry. Each of the ten categories is worth 10 points, split equally among its tasks (the two tasks in Math Reasoning, Performance Optimization and Visual Design & Rendering are worth 5 points each; every other category has one task worth 10 points):
 
 <p align="center"><img src="assets/readme/weights.png" width="100%" alt="Weight allocation: each of the 10 categories is worth 10 points, split equally among its tasks; standard-judged and open design tasks each account for 50%"></p>
 
@@ -264,7 +264,7 @@ Tests building a large professional tool: dozens of features must give correct r
 
 | Time limit | Deliverable | Weight | Scoring |
 |:---:|---|:---:|---|
-| 60 min | Web project, runs by double-clicking `index.html` | 10% | 8 directions, 26 items |
+| 60 min | Web project, serve `index.html` from a local web server | 10% | 8 directions, 26 items |
 
 **What it tests**
 
@@ -305,7 +305,7 @@ Tests the art and design thinking of a 3D game: the statement sets a cybersecuri
 
 | Time limit | Deliverable | Weight | Scoring |
 |:---:|---|:---:|---|
-| 90 min | Web project, runs by double-clicking `index.html` | 10% | 5 directions, 19 items |
+| 90 min | Web project, serve `index.html` from a local web server | 10% | 5 directions, 19 items |
 
 **What it tests**
 - **Map and scene**: a real-time 3D battlefield with terrain height, shadows, materials and environmental motion; routes, build spots, nodes, obstacles and entrances and exits can be told apart at a glance, and the three maps differ clearly in scene composition and atmosphere.
@@ -339,7 +339,7 @@ Tests a 3D physics simulation piece: ready-made physics libraries may be used, a
 
 | Time limit | Deliverable | Weight | Scoring |
 |:---:|---|:---:|---|
-| 60 min | Web project, runs by double-clicking `index.html` | 10% | 4 directions, 24 items |
+| 60 min | Web project, serve `index.html` from a local web server | 10% | 4 directions, 24 items |
 
 **What it tests**
 - **Base technical approach**: the water is solved with a 3D particle–grid hybrid method (PIC/FLIP, APIC or the material point method family) in WebGPU compute shaders, with the free surface, splashes and whitewater derived from particle state, not replaced by height fields, shallow-water equations or analytic waveforms; the jelly is a volumetric soft body discretized internally into tetrahedra or voxels and solved with FEM, XPBD or the material point method, and its cracks come from the material's fracture criterion, not from swapping in pre-cut pieces. This is only the base approach; grading does not check it as a separate item.
@@ -371,7 +371,7 @@ Tests the technique and aesthetics of real-time graphics: a toon-shaded 3D minia
 
 | Time limit | Deliverable | Weight | Scoring |
 |:---:|---|:---:|---|
-| 100 min | Web project, runs by double-clicking `index.html` | 5% | 6 directions, 19 items |
+| 100 min | Web project, serve `index.html` from a local web server | 5% | 6 directions, 19 items |
 
 **What it tests**
 - **Modeling workload**: dozens of objects that stay recognizable and detailed up close; boat cabins and interiors are clearly visible through doors and windows.
@@ -398,7 +398,7 @@ Tests the technique and aesthetics of real-time graphics: a toon-shaded 3D minia
 
 | Time limit | Deliverable | Weight | Items |
 |---|---|---|---|
-| 90 min | Web project, runs by double-clicking `index.html` | 5% | 5 directions, 23 items |
+| 90 min | Web project, serve `index.html` from a local web server | 5% | 5 directions, 23 items |
 
 - **Fleet and scale**: twenty or thirty to over forty ships form columns with front, middle and rear and staggered high and low tiers; the flagship is about 1000–1200 voxels long, escorts about 1/5–1/7 of it and small craft about 1/30–1/50 of it; every entity keeps the same voxel size, and hull interiors that cannot be seen need not be filled.
 - **Form and color**: a shared form motif runs through the ships, turrets and the four interiors; main colors, deep structural parts and a small amount of glow color are layered, and metal edges keep sharp highlights; the flagship has expanses of armor plating, deep grooves, ventral rib frames and deep-cavity exhausts, close guards are compact and solid, vanguards stretched and extended, and the specific forms and colors are free to develop.
@@ -518,8 +518,7 @@ Requirements the works themselves must also meet, as set out in each statement:
 | Sessions | Under the administrator account, each grading job opens a new session; graders know which model is being tested |
 | Order | The 16 main sessions grade at the same time; after they have all finished, the 3 performance sessions (ray tracing, circuit, Siege & Conquest) run one at a time in task-table order, with the machine to themselves |
 | Version graded | Always the contents of the work folder when answering ended, not git commits |
-| Web works | Using the local headless Chrome, operated and screenshotted through the DevTools protocol, with `index.html` opened via `file:///` |
-| If it will not open | A work that cannot run fully as local files is served from a local web server and graded as usual |
+| Web works | Using the local headless Chrome, operated and screenshotted through the DevTools protocol, with `index.html` served by a local web server |
 | Desktop works | Nested OS is launched following its launch instructions and `automation.json`, with its data directory placed in the grader's own work folder, and operated and screenshotted through the DevTools protocol; only the work's own windows are opened, and the desktop is never controlled or captured |
 | Luban lock | First read the tested session's record to confirm that only the two tools provided with the task were run, then verify the disassembly tree and count steps with the grading-side checker |
 | Structure reconstruction | First read the tested session's record to confirm that only the preview tool provided with the task was run, then use the grading-side program to build solids from the descriptions and compare their surface match against the original design parts |
@@ -660,6 +659,7 @@ Each task's guide has 4–8 directions and 19–30 items, giving only the points
 
 - Statements are kept under `题面/` in folders by category, one `.md` per task; the official schedule has 10 categories. When a test starts, only that one task's statement is copied into its work folder. Original Math Olympiad Problems also brings a folder of the 24 problems (named `题目` in the work folder); Luban Lock Disassembly also brings the eight locks' data and two tools (the folder keeps its original name `鲁班锁拆解`); Mechanical Structure Reconstruction also brings the 25 sets of drawings, 《建模描述》 (the model description spec) and the preview tool (the folder keeps its original name `机械结构重建`); ray tracing also brings the evaluation program, headers, baseline source and build script (in the root of the work folder) plus a `数据` folder (checking tool, compiled baseline, inputs and reference answers); the circuit task also brings a `数据` folder (evaluation program, checking tool, inputs and reference answers); and Siege & Conquest also brings a `数据` folder (resolution engine, main program, map generator, local match tool, sample program and two sparring programs).
 - `评分/` holds the grading materials: grading guides, blank grading sheets, reference answers, hidden test data and evaluation scripts.
+- `备选题/` holds backup tasks that are not in use, with its own `题面/` and `评分/` split by category; they are not part of the schedule and are not registered in `专题.json`.
 
 ```text
 topics/十项全能/
@@ -715,7 +715,7 @@ What each task's folder under `评分/` contains (see [`评分/README.md`](评�
 | The six open design tasks | Also `评分表_Opus5.5.md` |
 | Formal Proofs | `参考答案.md`, plus eight complete Lean proofs under `参考证明/` |
 | Original Math Olympiad Problems | `参考答案.md`: model solutions and each problem's 7-point scoring points |
-| Siege & Conquest | The five baseline tiers, 96 hidden map seeds, `baselines.json` with the official ratings, and `evaluate.py`; one game per map with alternating seats, converted with anchors at 0/20/40/60/80 and 100 at the strongest tier +200 |
+| Siege & Conquest | The five baseline tiers, 96 hidden map seeds, `baselines.json` with the official ratings, and `evaluate.py`; one game per map with alternating seats, converted with anchors at 10/20/40/60/80 and 100 at the strongest tier +200 |
 | The two performance engineering tasks | Baselines, input generators, evaluation programs, performance inputs and reference answers; the circuit task also has 7 correctness inputs, scored by `evaluate.py` in the parent directory; ray tracing also has 12 hidden correctness inputs, scored by `evaluate.py` in its own directory |
 | Luban Lock Disassembly | `参考答案.md`: basis for the tiers and the reference routes' step counts; `标准解答/`: reference routes for the eight puzzles; `check.py`, `grade.py`: check disassembly trees, count steps and score; `references.json`: each puzzle's source, tier, points, reference step count, baseline step count B (taken as the reference step count) and the reference solution's step count per stage; `test_grading.py`: tests for the grading scripts |
 | Mechanical Structure Reconstruction | `参考答案.md`: notes on each problem's parts; `参考答案/`: model descriptions of the reference parts for all twenty-five problems; `grade.py`: builds solids from the descriptions, compares surface match and scores; `references.json`: each problem's tier, points and scoring parameters; the drawing generator, drawing spec and replay data export are described in that directory's `README.md` |

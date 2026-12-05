@@ -15,6 +15,6 @@
 - 模型内核支持任意平面、斜孔、revolve、fillet/chamfer；preview.py只输出两张轴测图，不读题图，不出正投影/剖视/对照。
 - grade.py：两档分别按作答面积P、参考面等权R求F。0.2mm求一次整体平移，2mm沿用。F综合 = 0.8 × F(0.2mm) + 0.2 × F(2mm)，得分w×min(1,F综合/0.99)。宽档不是50%。参考应100。
 - test_grading.py、test_public_contract.py验证几何、缺件/错位、两档共用平移和80/20合成、参考100及公开边界。
-- 回放各档按题号等距取四题（索引round(k×(n−1)/3)，k=0,1,2,3），同档同一组，三页2×2；只选12题，每页≤10秒。显示综合F，差异着色按0.2mm。详见videos/docs/project-asset-export.md。
+- 回放各档按题号等距取四题（索引round(k×(n−1)/3)，k=0,1,2,3），同档同一组，三页2×2；只选12题，每页≤10秒。显示综合F，差异着色按0.2mm。详见videos/topics/decathlon/export/project-asset-export.md。
 
-验收及十一型号只读副本重评位于调研/机械结构重建/验收-v4及实验。重评只计算形状，不改正式记录或重新裁决违规。出题/验收解释器为C:/Users/AIAgent/AppData/Local/Programs/Python/Python312/python.exe（已安装OCP）。未改视频模板，维护清单在调研目录。
+出题与验收使用安装了 OCP 的 Python 3.12。

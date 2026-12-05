@@ -1,7 +1,7 @@
 """D：按结构分页，用完整纸面范围试排。坐标、尺寸和投影均由上游提供。
 
 不调用 legacy 分页，不截取图形，不按尺寸条数分包，也不降低字高。
-冻结样例的诊断入口见 test_drawing_layout.py --samples。
+排版回归测试见 test_drawing_layout.py。
 """
 
 import copy

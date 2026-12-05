@@ -1,6 +1,6 @@
 """笔画标注（思源宋体 Heavy，字体单位，y 朝上）。格式见 lockupkit/strokes.py，样板见 tasks/harbor_mecha/strokes.py。
 
-  1. python lockup.py --glyphs <这一题的字>        出坐标底图（调研/审美全能/模板设计/题名锁定/_坐标底图/），对着量中线和宽
+  1. python lockup.py --glyphs <这一题的字>        出坐标底图（topics/审美全能/设计/检查图/题名锁定/_坐标底图/），对着量中线和宽
   2. 每个字一张表，按笔顺写 S(类型, 部件, 起笔点, …转折点…, 收笔点, w=宽)
   3. python lockup.py <题key> --strokes            出标注图（这一题检查目录里的 笔画.png）核对：每一笔一种颜色，红色是没盖到的碎块
 """
