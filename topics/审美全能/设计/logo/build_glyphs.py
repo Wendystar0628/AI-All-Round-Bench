@@ -43,7 +43,6 @@ WORD_SPACE = 260    # 拉丁词之间的空格
 TITLES = [
     {'key': 'ten-volumes', 'text': '十卷星图'},
     {'key': 'autumn-observatory', 'text': '秋庭观星画室'},
-    {'key': 'agent-pv', 'text': '现代Agent概念PV'},
     {'key': 'greenhouse-render', 'text': '玻璃温室与花艺工作室'},
     {'key': 'nvidia-b200-web', 'text': 'NVIDIA B200 网页艺术'},
     {'key': 'sky-citadel', 'text': '天穹圣城'},

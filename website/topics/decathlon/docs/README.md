@@ -120,7 +120,7 @@ models.json   [{ id, key, name, short, aliases, vendor, region, logo, agent, eff
 tasks.json    [{ key, name, en, weight, tasks: [{ key, name, short, weight, minutes, kind, brief, deliverable }] }]
               short：放不下全名处用的短名（如「光线追踪加速」）；brief：一句定位；deliverable：交付物
               brief、deliverable 取自十项全能 README（`topics/十项全能/README.md`）的题目总览和题目卡片
-              kind：standard（标准评判题，程序校验生成分数）或 design（主动设计题，两位评分员取平均）
+              kind：standard（标准评判题，程序校验生成分数）或 design（主动设计题，Sol 与 Opus 实评或估算逐项平均）
 scores.json   { updated, order, notice, cost_source, scores: { <模型id>: { total, rank, status, done, kinds: { standard, design },
                                        categories: { <类别>: 分 | null }, tasks: { <题目>: 分 | null } } } }
               kinds：标准评判题（50%）和主动设计题（50%）各自折成 0–100 的分；类别里的题没出齐时类别分为 null

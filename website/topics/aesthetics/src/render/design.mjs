@@ -45,8 +45,8 @@ const luminance = (hex) => {
 };
 
 /**
- * 一个方向的皮（特质与配色增补第五节）：颜色一律取 tokens.json 的 directions[]（甲登记，字段见
- * 调研/审美全能/模板设计/质感贯穿/配色字段.md），网站不另写色值。directions 按题 key 登记（题面待定的两个方向登记的是暂写的 key）：
+ * 每个方向的配色与材质：颜色一律取 tokens.json 的 directions[]（字段见
+ * topics/审美全能/设计/质感与题名.md），网站不另写色值。directions 按题 key 登记：
  * 先按这个方向页面上那道题的 key 找；对不上时（题面定稿后 key 变了）按方向的中文名找；都对不上（以后新加的方向）用母版的夜色。
  *   world / worldDeep / worldPale  世界色三档：书脊的布、题目页页首；最深一档给票根和书脊暗面
  *   lit                            点亮色：全屏唯一饱和的那一处（书签带、当前星、选中页签的短线、评语记号）
@@ -87,7 +87,7 @@ export const glyphKeyOf = (text) => Object.keys(GLYPHS.titles).find((k) => GLYPH
 export const hasConstellation = (key) => Boolean(key && AEOrn.CONST[key]);
 
 /**
- * 题名锁定的主角件（质感贯穿方案 2.5）：锁定交出以前，迷你形态和纯文字的退路用它把这一个字或词点上箔色。
+ * 题名锁定的主角件：锁定交出以前，迷你形态和纯文字的退路用它把这一个字或词点上箔色。
  * 锁定同步进来以后（lockupItem 找得到这一题），一律用锁定本身。
  */
 export const HERO = {

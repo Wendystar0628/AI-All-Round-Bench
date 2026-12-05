@@ -32,8 +32,7 @@ class SpeedTests(unittest.TestCase):
 
     def test_cache_hit_invalidation_and_corruption(self):
         cfg = grade.load_config()
-        experiment = grade.HERE.parents[4] / '调研/机械结构重建/实验'
-        with tempfile.TemporaryDirectory(dir=experiment) as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             # Keep cache and reference entirely inside the experimental sandbox.
             (root / 'grade.py').write_bytes(Path(grade.__file__).read_bytes())

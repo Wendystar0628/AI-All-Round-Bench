@@ -7,7 +7,7 @@
 ```sh
 cd website/topics/decathlon
 npm install            # 只需一次（vite@8、d3@7）
-npm run dev            # 开发服务器 http://localhost:5180/ ，改页面模板、i18n、数据会整页刷新
+npm run dev            # 开发服务器 http://localhost:5188/ ，改页面模板、i18n、数据会整页刷新
 npm run sync           # 只同步素材（dev 和构建前会自动跑）
 ```
 

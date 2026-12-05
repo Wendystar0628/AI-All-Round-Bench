@@ -3,7 +3,7 @@
   BUILD      topics/审美全能/设计/logo/lockups/build/
   LOCKUPS    topics/审美全能/设计/logo/lockups/        各题图层目录 <题key>/ 和清单 lockups.js
   FONTS      topics/审美全能/设计/fonts/
-  CHECKS     调研/审美全能/模板设计/题名锁定/        每题一个 <编号>-<题名>/，检查图放在里面的 检查/
+  CHECKS     topics/审美全能/设计/检查图/题名锁定/        每题一个 <编号>-<题名>/，检查图放在里面的 检查/
 """
 import os
 import json
@@ -14,7 +14,7 @@ DESIGN = os.path.normpath(os.path.join(LOCKUPS, '..', '..'))
 ROOT = os.path.normpath(os.path.join(DESIGN, '..', '..', '..'))
 FONTS = os.path.join(DESIGN, 'fonts')
 TOKENS = os.path.join(DESIGN, 'tokens.json')
-CHECKS = os.path.join(ROOT, '调研', '审美全能', '模板设计', '题名锁定')
+CHECKS = os.path.join(DESIGN, '检查图', '题名锁定')
 SHOW = os.path.join(ROOT, 'topics', '审美全能', '展示文案.json')
 
 # 常用字体
@@ -56,7 +56,7 @@ def title_of(key):
 
 
 def check_dir(key):
-    """这一题的检查图目录：调研/审美全能/模板设计/题名锁定/<编号>-<题名>/检查/"""
+    """这一题的检查图目录：topics/审美全能/设计/检查图/题名锁定/<编号>-<题名>/检查/"""
     name = f"{direction(key)['no']}-{title_of(key)}"
     out = os.path.join(CHECKS, name, '检查')
     os.makedirs(out, exist_ok=True)
