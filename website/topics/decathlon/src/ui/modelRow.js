@@ -33,6 +33,7 @@
 // （○ 按订阅折算、◆ 按 API 标价折算，形状区分；金额为 null 写「暂无数据」），.mrow-tok 13 题 Token 消耗，.mrow-tps 输出速度；
 // 记号的意思由页面写一次图例（ui/cost.js costLegend）；
 // 取 scores.<id>.cost（ui/cost.js），读屏句末尾接一句开销。表头 createRowHead({ cost: '测试开销', tokens: 'Token' }) 同列。
+// 这三格写别的量时（排行总榜的不限时成绩写用时）传 resources(li, entry, ctx) 自己填，默认是 fillCostCells。
 import { h } from '../core/dom.js';
 import { t } from '../core/i18n.js';
 import { modelName, vendorIcon, modelLabel } from '../core/names.js';
@@ -167,14 +168,16 @@ function fillRow(li, entry, opts, { first, animate, delay = 0 }) {
   const plot = opts.plot === undefined ? barPlot : opts.plot;
   if (plot) plot(li.querySelector('.mrow-plot'), entry, ctx);
   // test cost: the cell, and one more clause for screen readers (after the rank hook, which may rewrite the sentence)
-  const costCell = li.querySelector(':scope > .mrow-cost');
-  if (costCell && opts.data) {
-    const cost = costOf(opts.data, entry.id);
-    fillCost(costCell, cost);
-    fillTokens(li.querySelector(':scope > .mrow-tok'), cost);
-    fillTps(li.querySelector(':scope > .mrow-tps'), cost);
-    sr.textContent = t('common.cost.srAppend', { text: sr.textContent, cost: costSr(cost) });
-  }
+  if (li.querySelector(':scope > .mrow-cost') && opts.data) (opts.resources ?? fillCostCells)(li, entry, ctx);
+}
+
+/** The default of the three resource cells: test cost, tokens, TPS (ui/cost.js), and the cost for screen readers. */
+export function fillCostCells(li, entry, ctx) {
+  const cost = costOf(ctx.data, entry.id);
+  fillCost(li.querySelector(':scope > .mrow-cost'), cost);
+  fillTokens(li.querySelector(':scope > .mrow-tok'), cost);
+  fillTps(li.querySelector(':scope > .mrow-tps'), cost);
+  ctx.sr.textContent = t('common.cost.srAppend', { text: ctx.sr.textContent, cost: costSr(cost) });
 }
 
 // the ticks follow the compare selection; a ticked row is marked only while the compare mode is on

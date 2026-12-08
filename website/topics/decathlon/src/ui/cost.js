@@ -23,7 +23,8 @@ import { fmtDate, fmtInt, DASH } from '../core/format.js';
 import { modelLabel } from '../core/names.js';
 import { REPO } from '../core/route.js';
 
-// 两种口径：'plan' 按订阅折算（没有订阅的按 API 标价）；'api' 一律按官方 API 标价（cost.api_cny）。页面启动时按地址参数设定。
+// 两种口径：'plan' 按订阅折算（cost.cny；没有订阅或订阅额度缺数据的模型为空，写暂无数据，不拿 API 标价顶替）；
+// 'api' 一律按官方 API 标价（cost.api_cny）。页面启动时按地址参数设定。
 export const COST_MODES = ['plan', 'api'];
 let costMode = 'plan';
 export const getCostMode = () => costMode;
@@ -144,7 +145,8 @@ export function costFacts(data, id) {
   const out = [];
   const key = costKey(cost);
   const plan = planText(cost?.plan);
-  if (plan) out.push(t(`common.cost.plan.${key === 'api' ? 'api' : 'subscription'}`, { plan }));
+  // 按订阅折算时，按 API 计费的模型写「没有订阅套餐」；纯 API 口径下 costOf 已去掉套餐，这里不写套餐行
+  if (plan) out.push(t(`common.cost.plan.${cost.basis === 'api' ? 'none' : 'subscription'}`, { plan }));
   out.push(cost?.tokens == null ? t('common.cost.tokensNone') : t('common.cost.tokens', { n: cost.tasks ?? data.tasks.length, v: fmtTokens(cost.tokens) }));
   if (cost?.tps != null) out.push(t('common.cost.tps', { v: Math.round(cost.tps) }));
   return out;
@@ -155,8 +157,7 @@ export function costNotes(data, id) {
   const cost = costOf(data, id);
   const out = [];
   if (!cost || cost.cny == null) return out;
-  if (cost.method === 'free') out.push(t('common.cost.noteFree'));
-  else if (cost.method === 'api_price' && cost.basis === 'api') out.push(t('common.cost.noteApiDirect'));
+  if (cost.method === 'api_price' && cost.basis === 'api') out.push(t('common.cost.noteApiDirect'));
   else if (cost.method === 'api_price') out.push(cost.api_usd == null ? t('common.cost.noteApiPrice') : t('common.cost.noteApiPriceUsd', { usd: fmtUSD(cost.api_usd) }));
   else if (cost.method === 'credits') out.push(t('common.cost.noteCredits'));
   else if (cost.method === 'quota') out.push(t('common.cost.noteQuota'));

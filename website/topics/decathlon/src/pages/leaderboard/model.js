@@ -1,21 +1,29 @@
 // Numbers behind the leaderboard: custom weights, the entries for the model
 // rows (sorted and filtered), and the best values each view highlights.
 // Everything is computed from the data; nothing about the models is fixed.
-import { rankBy, valueOf, modelStatus, round1 } from '../../core/index.js';
+import { rankBy, valueOf, modelStatus, round1, toHours, fmtHours } from '../../core/index.js';
 import { hasCosts, costOf, fmtCNY, fmtTokenValue } from '../../ui/cost.js';
 
 /**
- * The resource columns right of the score, each a sort of its own: test cost (¥), tokens used, output speed.
- *   of(cost) its value from scores.<id>.cost (ui/cost.js costOf, so the cost follows the chosen basis)
+ * The resource columns right of the score, each a sort of its own. On the main line: test cost (¥), tokens used,
+ * output speed; on the unlimited line (data.unlimited): the timed answering time and the whole time (hours), and
+ * their ratio.
+ *   value(data, id) its value (the cost from scores.<id>.cost through ui/cost.js costOf, so it follows the basis;
+ *                   the times from unlimited.json)
  *   fmt(v)   the value as written in a tooltip or a screen reader sentence
  *   tick(v)  an axis label when the bars draw it
  *   dir      the direction the sort starts in
  */
 export const RESOURCES = {
-  cost: { of: (c) => c?.cny ?? null, fmt: fmtCNY, tick: (v) => `¥${+v.toFixed(2)}`, dir: 'asc' },
-  tokens: { of: (c) => c?.tokens ?? null, fmt: fmtTokenValue, tick: fmtTokenValue, dir: 'desc' },
-  tps: { of: (c) => c?.tps ?? null, fmt: (v) => String(Math.round(v)), tick: (v) => String(+v.toFixed(1)), dir: 'desc' },
+  cost: { value: (data, id) => costOf(data, id)?.cny ?? null, fmt: fmtCNY, tick: (v) => `¥${+v.toFixed(2)}`, dir: 'asc' },
+  tokens: { value: (data, id) => costOf(data, id)?.tokens ?? null, fmt: fmtTokenValue, tick: fmtTokenValue, dir: 'desc' },
+  tps: { value: (data, id) => costOf(data, id)?.tps ?? null, fmt: (v) => String(Math.round(v)), tick: (v) => String(+v.toFixed(1)), dir: 'desc' },
+  orig: { value: (data, id) => toHours(data.unlimited?.time(id)?.original), fmt: fmtHours, tick: (v) => `${+v.toFixed(1)}h`, dir: 'desc' },
+  time: { value: (data, id) => toHours(data.unlimited?.time(id)?.total), fmt: fmtHours, tick: (v) => `${+v.toFixed(1)}h`, dir: 'desc' },
+  ratio: { value: (data, id) => data.unlimited?.time(id)?.ratio ?? null, fmt: (v) => `${(+v).toFixed(2)}×`, tick: (v) => `${+v.toFixed(2)}×`, dir: 'desc' },
 };
+/** The resource columns of this data: the costs on the main line (when it has them), the times on the unlimited line. */
+export const resourceKeys = (data) => (data.unlimited ? ['orig', 'time', 'ratio'] : hasCosts(data) ? ['cost', 'tokens', 'tps'] : []);
 export const isResourceSort = (k) => Object.hasOwn(RESOURCES, k);
 /** Sorting by one part of the total (a kind of tasks or a category): the bar and the big number show that part. */
 export const isPartSort = (k) => k !== 'total' && !isResourceSort(k);
@@ -81,7 +89,7 @@ export function presets(data) {
 
 /** Sort options: total, the two kinds, each category (data order), then the resource columns when the data has costs. */
 export function sortKeys(data) {
-  return ['total', 'standard', 'design', ...data.categories.map((c) => c.key), ...(hasCosts(data) ? Object.keys(RESOURCES) : [])];
+  return ['total', 'standard', 'design', ...data.categories.map((c) => c.key), ...resourceKeys(data)];
 }
 
 /**
@@ -94,7 +102,7 @@ export function sortKeys(data) {
 function orderBy(data, key, dir, totalOf) {
   const ranked = (id) => modelStatus(data, id) === 'ranked';
   const resource = isResourceSort(key);
-  const value = key === 'total' ? totalOf : resource ? (id) => (ranked(id) ? RESOURCES[key].of(costOf(data, id)) : null) : (id) => valueOf(data, id, key);
+  const value = key === 'total' ? totalOf : resource ? (id) => (ranked(id) ? RESOURCES[key].value(data, id) : null) : (id) => valueOf(data, id, key);
   const shown = (id) => (resource ? +value(id) : round1(value(id)));
   const sign = dir === 'asc' ? 1 : -1;
   const byTotal = (a, b) => (totalOf(b) ?? -1) - (totalOf(a) ?? -1) || data.model(a).name.localeCompare(data.model(b).name);

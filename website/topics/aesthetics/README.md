@@ -1,6 +1,6 @@
 # AI审美全能 网站
 
-「AI审美全能」专题的展示网站：每个模型按同一份题面做十个方向的作品，这里只放从作品里截下的静帧和作品下载，不打分、不排名、不计时计费。线上挂在 `/aesthetics/`（英文 `/aesthetics/en/`），现在是草稿（专题清单 `website_status: draft`），只在本地预览。
+「AI审美全能」专题的展示网站：每个模型按同一份题面做十个方向的作品，这里只放从作品里截下的静帧和作品下载，不打分、不排名、不计时计费。线上挂在 `/aesthetics/`（英文 `/aesthetics/en/`），专题清单 `website_status: online`。
 
 Vite 多页静态站：页面在构建时由 `src/render/` 画成静态 HTML，浏览器脚本只管交互（看图器、页签、卷目的主角卷、随版面画的线、语言）。设计方案和代码怎么写见 [docs/design.md](docs/design.md)，数据字段见 [docs/data.md](docs/data.md)，下载包见 [docs/downloads.md](docs/downloads.md)，站点项目的七条约定见 [网站说明](../../README.md)。
 
@@ -21,11 +21,11 @@ npm run dev        # http://localhost:5195/ ，挂在 /，英文在 /en/
 ## 构建与预览成品
 
 ```powershell
-$env:ONESHOT_SITE_BASE="/aesthetics/"; $env:ONESHOT_SITE_DATA_DIR="data-local"; npm run build   # 成品在 dist/
+$env:ONESHOT_SITE_BASE="/aesthetics/"; $env:ONESHOT_SITE_DATA_DIR="data"; npm run build         # 成品在 dist/
 $env:ONESHOT_SITE_BASE="/aesthetics/"; npm run preview                                         # http://localhost:5196/aesthetics/
 ```
 
-- 构建两个变量都要给（站点项目约定 1）：不给 `ONESHOT_SITE_BASE` 直接报错、不清掉 `dist/`；本专题是草稿，导出只写 `data-local/`，所以 `ONESHOT_SITE_DATA_DIR` 指到它。正式发布由 `website/tools/publish.py` 构建，两个变量它都会给。
+- 构建两个变量都要给（站点项目约定 1）：不给 `ONESHOT_SITE_BASE` 直接报错、不清掉 `dist/`；`ONESHOT_SITE_DATA_DIR` 指向要用的数据目录（公开型号的 `data/`，或含本机私有型号的 `data-local/`）。正式发布由 `website/tools/publish.py` 构建，两个变量它都会给。
 - 构建时按站内实际用字把字体子集化（`scripts/fonts.mjs`），数据目录原样拷进 `dist/data/`（图片和下载包都从这里取）。
 - 预览成品要和构建时给同一个 `ONESHOT_SITE_BASE`，地址带 `/aesthetics/`。
 
@@ -38,9 +38,9 @@ $env:ONESHOT_SITE_BASE="/aesthetics/"; npm run preview                          
 | 作品素材导出或更新后，完整刷新（先自动打下载包，再挑图、导出） | `python website/tools/export.py --topic aesthetics` |
 | 作答关闭后刷新实时数据（不打包，平台自动跑） | `python website/tools/export.py --topic aesthetics --live` |
 
-- 草稿阶段只导出到 `data-local/`（不进 git）；上线后 `data/` 进 git，其中的 `media/`、`downloads/` 不进，随时可以从 `website/.build-cache/aesthetics/` 重新拷出。
+- 公开型号的实时数据在 `data/`（进 git，其中的 `media/`、`downloads/` 不进，随时可以从 `website/.build-cache/aesthetics/` 重新拷出）；`data-local/` 另含本机私有型号，不进 git。
 - 题目、方向的顺序和展示文案来自 `topics/审美全能/展示文案.json`，评委来自 `videos/topics/aesthetics/judges/judges.json`，型号来自参测登记；作品图由 `tools/shots.py` 挑，下载包由 `tools/package.py` 打。细节见 `docs/data.md`、`docs/downloads.md`。
-- 评语和字体与Logo设计的题面现在都还没有；数据里有了，页面自己会显示，不用改代码（空状态见 `docs/design.md` 4.2）。
+- 评语数据里有了，页面自己会显示，不用改代码；没有时的空状态见 `docs/design.md` 4.2。
 
 ## 设计素材怎么同步
 
@@ -61,8 +61,3 @@ $env:ONESHOT_SITE_BASE="/aesthetics/"; npm run preview                          
 - 字体映射只在 `scripts/fonts.mjs` 里改（`FACES`），出处里的字体名跟着 `FAMILIES` 列。
 - 页面上的光和纸是预渲的贴图（`src/assets/light/`，进 git）：要换画法就改 `tools/textures.py`，在仓库根目录运行 `python website/topics/aesthetics/tools/textures.py`。
 - 只用设计系统里原创的图形和开源字体；不取别的专题的素材。
-
-## 上线之前
-
-- `topics/审美全能/` 整个目录现在还被 `.git/info/exclude` 排除在仓库外，而同步的设计素材、导出读的专题清单和展示文案都在里面：上线前要先把它放进仓库，否则在别处 clone 下来构建会在同步这一步失败。
-- 用户说上线后，把专题清单的 `website_status` 改成 `online`，再按 `website/tools/README.md` 发布。

@@ -56,14 +56,14 @@
 | 文件 | 内容 |
 |---|---|
 | `meta/tasks_meta.json` | 类别、题目与说明页的双语文案和搜索别名 |
-| `meta/graders.json` | 本专题评分员的公开显示名和显示顺序 |
+| `meta/graders.json` | 计入网站的评分员（有名字的才算）和先后：取他们的分数异常说明和成绩更新时间；网站不显示评分员名 |
 | `publish/confirmed.json` | 用户逐个确认的成绩和当时的测试日期 |
 | `publish/notice.json` | 写入 `{"notice":{"zh":"…","en":"…"}}` 暂停正式成绩公示，恢复时将 `notice` 改为 `null`。本地预览继续显示实时成绩 |
 | `publish/zero-reasons.json` | 以题名、型号为键登记 0 分原因。导出只选取本次数据里实际得 0 分的项 |
 | `publish/zero-reasons-prompt.md` | 补写 0 分原因时使用的派工说明 |
 | `publish/legacy-routes.json` | 冻结的旧网址清单、跳转页文案和 404 兜底声明 |
 
-该插件按清单顺序输出类别和题目。评分读取专题评法的题分、类别分与总分，按一位小数排同分名次。`scores.json` 保留逐题缺分原因、设计题评分员分数和匿名异常说明。`stems/` 依据题面标题摘录正文和材料中的分题，`search.json` 含型号、题目、类别、说明页的名称、别名、拼音全拼和首字母。详见 [题干规则](../topics/decathlon/docs/tasks.md) 和 [0 分原因](../topics/decathlon/docs/zeros.md)。
+该插件按清单顺序输出类别和题目。评分读取专题评法的题分、类别分与总分，按一位小数排同分名次。`scores.json` 保留逐题缺分原因和匿名异常说明，只给题分、不给各评分员的分。`stems/` 依据题面标题摘录正文和材料中的分题，`search.json` 含型号、题目、类别、说明页的名称、别名、拼音全拼和首字母。详见 [题干规则](../topics/decathlon/docs/tasks.md) 和 [0 分原因](../topics/decathlon/docs/zeros.md)。
 
 审美全能的插件不打分，数据约定见 [审美全能数据](../topics/aesthetics/docs/data.md)，下载包见 [作品下载包](../topics/aesthetics/docs/downloads.md)，站点怎么开发、预览见 [审美全能网站](../topics/aesthetics/README.md)。作品图在导出时按素材自动挑（有缓存）；下载包在完整导出时先自动打好（有缓存，`--live` 不打包）。
 

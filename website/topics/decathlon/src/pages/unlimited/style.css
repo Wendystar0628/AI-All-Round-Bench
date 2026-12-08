@@ -1,0 +1,347 @@
+/* 不限时榜 (docs/unlimited.md). The boards are the leaderboard's (its style.css comes with mount.js); here the head
+   lede, the three rules and the 用时 board. Colours: site and skill variables only. The time bars speak as the
+   不限时 videos do: the timed baseline a dashed cyan box (cyan = reference), what the run added in lime. */
+
+/* ---------- head ---------- */
+.un-banner {
+  -webkit-mask-image: url('/decor/dial/dial-ruler.svg');
+  mask-image: url('/decor/dial/dial-ruler.svg');
+}
+.un-lede {
+  max-width: 44rem;
+  margin: 0 0 0.75rem;
+  color: var(--st-ink-2);
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+/* ---------- the three rules: one row of three, numbered; hairline above, no frames ---------- */
+.un-rules {
+  margin: 0 0 1.5rem;
+}
+.un-rules[hidden] {
+  display: none;
+}
+.un-rules-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 2rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.un-rule {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-content: start;
+  gap: 0.1rem 0.7rem;
+  padding: 0.85rem 0 0;
+  border-top: 1px solid var(--st-ink);
+}
+.un-rule-no {
+  grid-row: span 3;
+  color: var(--text-violet);
+  font-size: 1.35rem;
+  font-weight: 800;
+  font-stretch: 112%;
+  line-height: 1.1;
+}
+.un-rule-k {
+  margin: 0;
+}
+.un-rule-t {
+  font-size: 1.05rem;
+  line-height: 1.35;
+}
+.un-rule-d {
+  margin: 0.15rem 0 0;
+  color: var(--st-ink-2);
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+
+/* ---------- 用时 board ---------- */
+.un-time,
+.un-time-body,
+.un-task {
+  min-width: 0;
+  max-width: 100%;
+}
+.un-time {
+  margin-top: 1.25rem;
+  padding: 1rem var(--lb-pad) 0.9rem;
+}
+.un-time-legend {
+  padding: 0.75rem 0 0.1rem;
+}
+
+/* the two-part bar: --b the timed part, --e the continuation, both as a share of the track */
+.un-bar {
+  position: relative;
+  display: block;
+  height: 1.05rem;
+}
+.un-bar > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+.un-bar-base {
+  left: 0;
+  width: var(--b);
+  box-sizing: border-box;
+  border: 1px dashed var(--ref-line);
+  background: var(--ref-band);
+}
+.un-bar-ext {
+  left: var(--b);
+  width: var(--e);
+  background: var(--g-500);
+  box-shadow: inset 0 0 0 1px var(--lime-edge);
+}
+.un-key {
+  display: inline-block;
+  width: 0.95rem;
+  height: 0.6rem;
+  flex: none;
+  box-sizing: border-box;
+}
+.un-key.is-base {
+  border: 1px dashed var(--ref-line);
+  background: var(--ref-band);
+}
+.un-key.is-ext {
+  background: var(--g-500);
+  box-shadow: inset 0 0 0 1px var(--lime-edge);
+}
+
+/* 整套: name │ bar on the whole set's hours │ timed │ total │ ratio */
+.un-set {
+  --un-cols: minmax(9rem, 15rem) minmax(8rem, 1fr) 5.75rem 5.75rem 4.25rem;
+}
+.un-row {
+  display: grid;
+  grid-template-columns: var(--un-cols);
+  align-items: center;
+  gap: 0 1rem;
+  min-height: var(--row-h);
+  padding: 0 0.5rem;
+  border-bottom: 1px solid var(--st-rule);
+}
+.un-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.un-rows > .un-row {
+  cursor: pointer;
+  transition: background-color 0.16s var(--st-ease), box-shadow 0.16s var(--st-ease);
+}
+.un-rows > .un-row:is(:hover, :focus-within) {
+  background: var(--st-paper);
+  box-shadow: inset var(--st-bar-w) 0 0 var(--st-orbit);
+}
+.un-rows > .un-row:is(:hover, :focus-within) .un-bar-ext {
+  background: var(--g-600);
+}
+.un-row-head {
+  min-height: 2.6rem;
+  align-items: end;
+  padding-bottom: 0.35rem;
+  border-bottom-color: var(--st-ink);
+  color: var(--st-ink-2);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.un-name {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.un-name .mname {
+  min-width: 0;
+  font-weight: 600;
+}
+.un-plot {
+  position: relative;
+  min-width: 0;
+}
+.un-v {
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.un-rows span.un-v {
+  color: var(--st-ink-2);
+}
+.un-rows b.un-v {
+  font-weight: 800;
+  font-stretch: 112%;
+}
+.un-ratio {
+  font-size: 1.02rem;
+}
+.un-row-head .un-v {
+  font-size: 0.78rem;
+}
+/* the axis over the tracks: hours every 10 */
+.un-axis {
+  position: relative;
+  display: block;
+  height: 1.2rem;
+}
+.un-tick {
+  position: absolute;
+  bottom: 0;
+  left: var(--x);
+  translate: -50% 0;
+  font-family: var(--st-font-ui);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.un-tick:first-child {
+  translate: 0 0;
+}
+
+/* 按题: a model column, then one cell per task (ratio over a small time bar); scrolls sideways when narrow */
+.un-tm-note {
+  margin: 0 0 0.6rem;
+  color: var(--st-ink-2);
+}
+.un-tm-scroll {
+  position: relative; /* holds the visually hidden cell labels, so they scroll with the table */
+  overflow-x: auto;
+}
+.un-tm {
+  width: 100%;
+  min-width: 56rem;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.un-tm th,
+.un-tm td {
+  padding: 0;
+}
+.un-tm-model {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 15rem;
+  padding: 0 0.75rem 0 0.5rem !important;
+  background: var(--st-panel);
+  text-align: left;
+}
+.un-tm thead th {
+  padding-bottom: 0.4rem !important;
+  border-bottom: 1px solid var(--st-ink);
+  color: var(--st-ink-2);
+  font-size: 0.75rem;
+  font-weight: 700;
+  vertical-align: bottom;
+}
+.un-tm-head {
+  padding: 0 0.3rem 0.4rem !important;
+  text-align: left;
+}
+.un-tm-head > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.un-tm-no {
+  color: var(--st-ink);
+  font-weight: 800;
+}
+.un-tm-head.is-standard .un-tm-no {
+  box-shadow: inset 0 -3px 0 var(--group-standard);
+}
+.un-tm-head.is-design .un-tm-no {
+  box-shadow: inset 0 -3px 0 var(--group-design);
+}
+.un-tm :is(.un-tm-head, .un-tm-cell).is-gstart {
+  border-left: 1px solid var(--st-rule);
+}
+.un-tm-row {
+  cursor: pointer;
+}
+.un-tm-row > * {
+  height: calc(var(--row-h) + 0.35rem);
+  border-bottom: 1px solid var(--st-rule);
+}
+.un-tm-row:is(:hover, :focus-within) > * {
+  background: var(--st-paper);
+}
+.un-tm-row:is(:hover, :focus-within) > .un-tm-model {
+  box-shadow: inset var(--st-bar-w) 0 0 var(--st-orbit);
+}
+.un-tm-cell {
+  padding: 0.3rem 0.45rem !important;
+  vertical-align: middle;
+}
+.un-tm-v {
+  display: block;
+  margin-bottom: 0.2rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.un-bar.is-mini {
+  height: 0.5rem;
+  box-shadow: inset 0 0 0 1px var(--st-rule);
+}
+/* not continued (full marks within the limit): a quiet = */
+.un-tm-cell.is-kept .un-tm-v,
+.un-kept-mark {
+  color: var(--st-ink-2);
+  font-style: normal;
+  font-weight: 800;
+}
+
+/* ---------- narrow windows ---------- */
+@media (max-width: 899px) {
+  .un-rules-list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+  .un-set {
+    --un-cols: minmax(7.5rem, 11rem) minmax(5rem, 1fr) 4.75rem 4.75rem 3.5rem;
+  }
+}
+@media (max-width: 599px) {
+  .un-lede {
+    font-size: 0.9375rem;
+  }
+  /* phone: the name over the bar, the three figures under it */
+  .un-set {
+    --un-cols: 1fr 1fr 1fr;
+  }
+  .un-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.3rem 0.75rem;
+    padding: 0.55rem 0.25rem;
+  }
+  .un-row > .un-name,
+  .un-row > .un-plot {
+    grid-column: 1 / -1;
+  }
+  .un-row > .un-v {
+    justify-self: start;
+  }
+  .un-row-head > .un-v,
+  .un-row-head > .un-name {
+    display: none;
+  }
+  .un-tick:not(:first-child, :nth-child(4)) {
+    display: none;
+  }
+  .un-tm-model {
+    width: 8.5rem;
+  }
+  .un-tm-model .mname-effort {
+    display: none;
+  }
+}

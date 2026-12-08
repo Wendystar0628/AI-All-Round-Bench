@@ -4,6 +4,8 @@
 //
 //   rankingArt({ rows, cols, heads, kind, pass })   → Promise<{ svg, width, height }>
 //     rows: [{ model, rank, value, best, note, cells: { <col key>: { text, mark?, best? } } }]   (rank null = 评测中)
+//           base (optional): a value the bar is split at — the 不限时 boards give the timed score: the bar is the
+//           bar colour up to it and lime (ink edge) from it to value; below it, a dashed outline from value up to it
 //     cols: [{ key, label, width, sorted: 'asc' | 'desc' }]   extra columns after the score, right-aligned
 //     heads: { rank, name, score, scoreSorted }               kind: 'series' | 'standard' | 'design' (bar colour)
 //   matrixArt({ rows, groups, cols })                → Promise<{ svg, width, height }>
@@ -105,8 +107,14 @@ export async function rankingArt({ rows, cols = [], heads = {}, kind = 'series',
     waits.push(vendorMark(svg, r.model, x.icon, cy - 9, 18, P));
     nameArt(svg, r.model, x.name, base, NAME_W, P);
     if (r.value != null) {
-      const end = bx(r.value);
-      svg.append(svgEl('rect', { x: x.bar, y: cy - 6, width: Math.max(2, end - x.bar), height: 12, fill: barFill }));
+      let end = bx(r.value);
+      const split = r.base != null ? bx(r.base) : null;
+      svg.append(svgEl('rect', { x: x.bar, y: cy - 6, width: Math.max(2, Math.min(end, split ?? end) - x.bar), height: 12, fill: barFill }));
+      if (split != null && split < end) svg.append(svgEl('rect', { x: split, y: cy - 6, width: end - split, height: 12, fill: P.flare, stroke: P.limeEdge, 'stroke-width': 1 }));
+      if (split != null && split > end) {
+        svg.append(svgEl('rect', { x: end + 0.5, y: cy - 5.5, width: split - end - 1, height: 11, fill: 'none', stroke: P.ink2, 'stroke-width': 1, 'stroke-dasharray': '3 2' }));
+        end = split;
+      }
       if (r.best) svg.append(svgEl('path', { d: starPath(end + 9, cy, 8, 0.36), fill: P.flare, stroke: P.limeEdge, 'stroke-width': 1 }));
       if (r.best) bestFigure(svg, x.score, cy, r.scoreText, 15, P);
       else label(svg, x.score, base, r.scoreText, { size: 15, weight: 700, fill: P.ink, anchor: 'end', numeric: true });

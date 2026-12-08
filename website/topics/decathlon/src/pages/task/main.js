@@ -78,7 +78,7 @@ boot(
     const scores = scoresBlock(data, task, B.scores);
 
     // 4. 评分要点: the figure from the about page, then the hand-filled list
-    const fig = makeFigure(task.kind === 'design' ? cat.key : cat.key, { data, c, vars }, task.kind === 'design' ? { tasks: [task.key] } : {});
+    const fig = makeFigure(cat.key, { data, c, vars }, task.kind === 'design' ? { tasks: [task.key] } : {});
     const scoringList = own.scoring?.length ? h('ul.rd-list.st-read.tk-scoring', own.scoring.map((s) => inline('li', s, vars))) : emptyState(B.scoring.empty);
     const more = h('p.tk-more', h('a.st-kv', { href: links.about(cat.key) }, h('span', B.scoring.more), h('span', pick(cat, 'name'))));
 

@@ -112,7 +112,7 @@ def public_fields(data, fields):
 
 
 def public_cost(cost):
-    out = public_fields(cost, ('cny', 'basis', 'tokens', 'tasks', 'method', 'api_usd', 'api_cny', 'hours', 'tps', 'tps_replies'))
+    out = public_fields(cost, ('cny', 'basis', 'tokens', 'tasks', 'method', 'api_usd', 'api_cny', 'tps'))
     if 'plan' in cost:
         out['plan'] = (public_fields(cost['plan'], ('name', 'name_en', 'price', 'currency', 'period', 'credits'))
                        if isinstance(cost['plan'], dict) else None)
@@ -132,13 +132,13 @@ def spell(texts):
     return full, initials
 
 
-def item(kind, id_, name, en, short, terms, href, **extra):
+def item(kind, id_, name, en, short, terms, **extra):
     """One search entry; terms already contained in the name, English name or short name are left out."""
     shown = [x.lower() for x in (name, en, short) if x]
     terms = list(dict.fromkeys(x for x in terms if x and not any(x.lower() in s for s in shown)))
     py, pyi = spell([name, short, *terms])
     return {'type': kind, 'id': id_, 'name': name, 'en': en, 'short': short, 'terms': terms,
-            'py': py, 'pyi': pyi, **extra, 'href': href}
+            'py': py, 'pyi': pyi, **extra}
 
 
 NOT_STEM = ('作答', '提交', '交付',                       # how to answer and hand in

@@ -99,12 +99,6 @@ export function rankOf(data, id, by, opts) {
   return { rank: list.find((e) => e.id === id)?.rank ?? null, of };
 }
 
-/** The best (highest) value of a measure among ranked models, or null. */
-export function bestValue(data, by, opts) {
-  const top = rankBy(data, by, opts)[0];
-  return top?.ranked ? top.value : null;
-}
-
 /** Is this model first (ties included) on this measure? */
 export function isBest(data, id, by, opts) {
   return rankOf(data, id, by, opts).rank === 1;

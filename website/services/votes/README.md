@@ -22,6 +22,7 @@
 | `test/votes.test.js` | 单元测试（`npm test`） |
 | `tools/deploy.mjs`、`tools/admin.mjs` | 部署；对账、流水起点补记、清票等维护操作 |
 | `tools/domain.mjs` | 接口域名：CNAME、免费证书的申请与续期、自定义域名 |
+| `tools/set_credentials.py` | 记下部署账号 `octathlon-deploy` 的 AccessKey：写进 Aliyun CLI 的 profile 和 Serverless Devs 的别名（都叫 `octathlon`），换密钥时由账号主人在终端里自己运行 |
 | `s.yaml` | 部署配置（Serverless Devs fc3） |
 | `.secret` | 签名密钥，本地生成，不进 git，不随代码上传（`.gitignore`、`.fcignore`） |
 

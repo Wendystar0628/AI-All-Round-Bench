@@ -57,7 +57,7 @@ MV设计、卡通渲染、白模渲染、创意网页设计、大型场景建模
 | `tagline` | 点题短语 `{zh, en}`，放在题名旁 |
 | `summary` | 主要内容 `{zh, en}`，两三句 |
 | `highlights` | 看点 `[{zh, en}]`，3–4 条 |
-| `statement` | 题面在仓库里的路径。网站现在不链题面：整个 `topics/审美全能/` 还没进 git（`.git/info/exclude`），见文末「上线之前」 |
+| `statement` | 题面在仓库里的路径（网站不链题面） |
 
 `tagline`、`summary` 缺文案时为 `null`，`highlights` 为空数组。
 
@@ -131,7 +131,7 @@ MV设计、卡通渲染、白模渲染、创意网页设计、大型场景建模
 - `tasks[题key]` 是这一题作答已结束（`works.json` 里 `state` 为 `done`）的作品的型号 id，按登记顺序；每道已登记的题都有一项，没有能投的作品时是空数组。`updated` 同 `topic.json` 的 `updated`。
 - 名单只列这次导出的型号：正式发布时就是确认快照里公开的那些；本地预览（`data-local/`）照同样的规则列。暂停公示时各题都是空的。
 - 新交卷的作品发布上线后自动可投，回到作答中或撤下的作品自动不可投；它的旧票留在票箱里，但不计入任何显示。
-- 网站读不到这个文件时（旧数据），照同一条规则从 `works.json` 推出来；开发服务器的本地票箱（`scripts/site.mjs`）也按它收票。
+- 网站和开发服务器的本地票箱（`scripts/site.mjs`）都按它收票；导出每次都写这个文件。
 
 **`votes.json`：发布时的计票快照**（`website/tools/publish.py` 正式发布时从 `votes_api` 下的 `/api/votes/v1/<专题>/tally`，即 `https://api.wendystars.com/api/votes/v1/aesthetics/tally` 取，写进这次发布的数据目录；本地预览和 `data/` 里没有）：格式和票箱接口的计票一样：
 
@@ -170,7 +170,7 @@ MV设计、卡通渲染、白模渲染、创意网页设计、大型场景建模
 
 - 重的产物放在 `website/.build-cache/aesthetics/`（不进 git）：`media/` 是图片，和数据目录里的 `media/` 同样的布局，每组图的目录里有一份 `shots.json`，记着来源文件的大小和修改时间、挑图参数和挑中的图；`packages/` 是下载包和清单 `manifest.json`。导出时按本次的型号和作品把用到的文件拷进数据目录，大小和修改时间没变的不重拷，数据目录里多出来的删掉。
 - 作答目录和素材目录只读，图片和下载包都不写回去。
-- 本地预览（`data-local/`）列出全部参测型号，包括本机私有型号。正式发布只列 `publish/confirmed.json` 里确认过、且已在公开参测登记里的型号。上线后 `data/` 进 git，但其中的 `media/` 和 `downloads/` 不进（`.gitignore`），随时可以从缓存重新拷出。
+- 本地预览（`data-local/`）列出全部参测型号，包括本机私有型号。正式发布只列 `publish/confirmed.json` 里确认过、且已在公开参测登记里的型号。`data/` 进 git，但其中的 `media/` 和 `downloads/` 不进（`.gitignore`），随时可以从缓存重新拷出。
 
 ## 重新生成
 

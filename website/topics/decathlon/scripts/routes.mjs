@@ -5,6 +5,7 @@
 //   /leaderboard/ means /decathlon/leaderboard/). zh at the base, en under <base>en/:
 //     /                      home          /en/
 //     /leaderboard/          leaderboard   /en/leaderboard/
+//     /unlimited/            unlimited     /en/unlimited/  不限时榜（data/unlimited.json 有型号时才有）
 //     /categories/           categories    /en/categories/
 //     /about/                about         /en/about/
 //     /faq/                  faq           /en/faq/      猜你想问（内容 content/<lang>/faq.json）
@@ -29,7 +30,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const PAGE_TYPES = ['home', 'leaderboard', 'categories', 'about', 'faq', 'tasks', 'task', 'model', 'zeros'];
+export const PAGE_TYPES = ['home', 'leaderboard', 'unlimited', 'categories', 'about', 'faq', 'tasks', 'task', 'model', 'zeros'];
 const LANGS = ['zh', 'en'];
 
 const readJSON = (file, fallback) => {
@@ -58,6 +59,12 @@ export function colorLogos(root) {
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
+/** Does the data carry unlimited-time scores of a published model (data/unlimited.json, export.py build_unlimited)? */
+export function hasUnlimited(dataDir) {
+  const models = new Set(readJSON(join(dataDir, 'models.json'), []).map((m) => m.id));
+  return (readJSON(join(dataDir, 'unlimited.json'), {}).order ?? []).some((id) => models.has(id));
+}
+
 /** All routes from the data files: [{ path: 'en/tasks/reason/formal-proof/', page, lang, id }] */
 export function listRoutes(dataDir) {
   const models = readJSON(join(dataDir, 'models.json'), []);
@@ -65,11 +72,13 @@ export function listRoutes(dataDir) {
   const order = readJSON(join(dataDir, 'scores.json'), {}).order ?? [];
   // 「模型得分」入口页 /models/ 静态生成为总分第 1 名的模型得分页（不跳转）
   const top = order.find((id) => models.some((m) => m.id === id)) ?? models[0]?.id;
+  // 不限时榜 /unlimited/：data/unlimited.json 里有型号时才有这一页（命令栏的按钮同样，见 hasUnlimited）
+  const pages = ['leaderboard', ...(hasUnlimited(dataDir) ? ['unlimited'] : []), 'categories', 'about', 'faq', 'tasks', 'zeros'];
   const out = [];
   for (const lang of LANGS) {
     const pre = lang === 'en' ? 'en/' : '';
     out.push({ path: pre, page: 'home', lang, id: '' });
-    for (const p of ['leaderboard', 'categories', 'about', 'faq', 'tasks', 'zeros']) out.push({ path: `${pre}${p}/`, page: p, lang, id: '' });
+    for (const p of pages) out.push({ path: `${pre}${p}/`, page: p, lang, id: '' });
     for (const c of cats) for (const t of c.tasks ?? []) out.push({ path: `${pre}tasks/${c.key}/${t.key}/`, page: 'task', lang, id: `${c.key}/${t.key}` });
     out.push({ path: `${pre}models/`, page: 'model', lang, id: top ?? '' });   // 没有模型时（暂停公示）入口页照样生成，显示提示
     for (const m of models) out.push({ path: `${pre}models/${m.id}/`, page: 'model', lang, id: m.id });
@@ -180,6 +189,7 @@ export function routePlugin({ root, dataDir: customDataDir }) {
       updated: scores.updated ?? '',
       modelCount: models.length,
       taskCount,
+      unlimited: hasUnlimited(dataDir),
     };
     const tokens = {
       lang: route.lang,

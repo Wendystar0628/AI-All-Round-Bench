@@ -4,7 +4,7 @@
 // reasoning effort in half-width brackets: "Claude Opus 5.5 (xhigh)". The
 // bracket is in Saira, one step smaller, in secondary ink, and stays visible
 // when the name itself has to be cut short. Grader names never get it.
-import { h, esc } from './dom.js';
+import { h } from './dom.js';
 import { BASE } from './route.js';
 
 /** "Claude Opus 5.5 (xhigh)" — plain text for aria labels, CSV, titles. */
@@ -26,13 +26,6 @@ export function modelName(model, { tag = 'span', short = false, className = '' }
   el.append(h('span.mname-text', short ? model?.short || model?.name : model?.name));
   if (model?.effort) el.append(h('span.mname-effort', `(${model.effort})`));
   return el;
-}
-
-/** Same as modelName, as an HTML string. */
-export function modelNameHTML(model, { short = false } = {}) {
-  const name = short ? model?.short || model?.name : model?.name;
-  const effort = model?.effort ? `<span class="mname-effort">(${esc(model.effort)})</span>` : '';
-  return `<span class="mname" title="${esc(modelLabel(model))}"><span class="mname-text">${esc(name)}</span>${effort}</span>`;
 }
 
 // 厂商标识：有彩色版（assets/厂商图标/mark/<名>-color.svg）就用彩色版，没有的用单色版。

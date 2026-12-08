@@ -26,6 +26,7 @@
 | `dots` | 小红书 Dots Studio，dots 系列（图标库无此品牌，自制：三个圆点） | 小红书红 #FF2442 圆角方块上三个白点 | dots |
 | `doubao` | 豆包（字节跳动） | 蓝绿紫 | 豆包大模型 |
 | `minimax` | MiniMax | 粉橙 | MINIMAX |
+| `mistral` | Mistral AI，Mistral Large 系列 | 黄橙红渐变方块 | Mistral |
 | `wenxin` | 文心（百度），ERNIE 系列 | 蓝紫渐变 | 文心 |
 
 ## 用法

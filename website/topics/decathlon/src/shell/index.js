@@ -19,7 +19,7 @@ import { wireTitleTips } from '../ui/tip.js';
 
 export { openSearch, closeSearch } from './search.js';
 export { registerShortcut, openKeys } from './shortcuts.js';
-export { openModelPanel, closeModelPanel, setPanelOrder, getPanelModel } from './panel.js';
+export { openModelPanel, closeModelPanel, setPanelOrder, getPanelModel, setPanelData } from './panel.js';
 export { switchLang, toggleTheme } from './bar.js';
 
 let wired = false;
@@ -41,7 +41,7 @@ function wireShell() {
 
 // 暂停公示（publish/notice.json 的 notice）：这些页面只画成绩和模型，打开时换成一条提示，页面自己的脚本不运行；
 // 题目页、说明页和猜你想问照常。
-const HOLD_PAGES = new Set(['home', 'leaderboard', 'categories', 'model', 'zeros']);
+const HOLD_PAGES = new Set(['home', 'leaderboard', 'unlimited', 'categories', 'model', 'zeros']);
 
 function showHold(notice) {
   const main = document.querySelector('main') ?? document.body;

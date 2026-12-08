@@ -11,6 +11,8 @@
 //   ticks inside such an element keep their own click (a model row: the name is a
 //   link to the model page, the rest of the row opens the panel)
 //   document event 'octa:panel' { detail: { id } }  (id null when closed)
+//   setPanelData(view)                          the panel reads this data object instead of loadData()'s (排行总榜的
+//                                               「不限时」: core/unlimited.js unlimitedView); null goes back
 import { loadData } from '../core/data.js';
 import { t, pick } from '../core/i18n.js';
 import { links } from '../core/route.js';
@@ -18,7 +20,8 @@ import { setParams, getParam } from '../core/state.js';
 import { h } from '../core/dom.js';
 import { modelName, vendorIcon, modelLabel } from '../core/names.js';
 import { rankOf, modelStatus, progress } from '../core/rank.js';
-import { fmtScore, fmtPct, fmtRank, fmtDate, fmtRankOf } from '../core/format.js';
+import { fmtScore, fmtPct, fmtRank, fmtDate, fmtRankOf, fmtDiff } from '../core/format.js';
+import { toHours } from '../core/unlimited.js';
 import { closeDialog, scramble, flashDone } from '../vendor/stellar/fx.js';
 import { toggleCompare, isCompared, isCompareFull, onCompareChange } from '../ui/compare.js';
 import { hasCosts, costOf, costKey, costTag, fmtCNY, costFacts, costNotes } from '../ui/cost.js';
@@ -26,6 +29,8 @@ import { dur, relayName } from '../motion.js';
 
 let dlg = null;
 let data = null;
+let base = null; // loadData()'s object
+let override = null; // a page's own data object (setPanelData)
 let current = null;
 let order = null;
 
@@ -34,6 +39,14 @@ const emit = (id) => document.dispatchEvent(new CustomEvent('octa:panel', { deta
 export function setPanelOrder(ids) {
   order = ids ? [...ids] : null;
   if (dlg?.open && current) renderActions();
+}
+
+export function setPanelData(view) {
+  override = view ?? null;
+  data = override ?? base;
+  if (!dlg?.open || !current || !data) return;
+  if (data.model(current)) render(current, { fresh: false });
+  else closeModelPanel();
 }
 
 export function getPanelModel() {
@@ -98,13 +111,24 @@ function render(id, { fresh }) {
     h('button.st-btn.small', { type: 'button', 'data-close': '' }, t('common.panel.close')),
   );
 
+  // the unlimited line: say so, with the main-line total and the time of the whole set
+  const U = data.unlimited;
+  const tm = U?.time(id);
   const facts = h(
     'ul.st-facts.st-field.site-panel-facts',
+    U ? h('li.site-panel-unl', t('common.unl.panelTag')) : null,
     h('li', m.agent),
     h('li', m.effort),
     h('li', t('common.panel.tested', { date: fmtDate(m.tested) })),
     status === 'ranked' ? null : h('li', t('common.score.progress', pr)),
   );
+  const unlFacts = U
+    ? h(
+        'ul.st-facts.st-field.site-panel-facts.site-panel-unl-facts',
+        h('li', t('common.unl.panelMain', { main: fmtScore(U.mainOf(id, 'total')), gain: fmtDiff(U.gainOf(id, 'total')) })),
+        tm ? h('li', t('common.unl.panelTime', { n: data.tasks.length, total: toHours(tm.total).toFixed(1), orig: toHours(tm.original).toFixed(1), ratio: tm.ratio.toFixed(2) })) : null,
+      )
+    : null;
 
   const figs = h(
     'div.st-figs',
@@ -149,13 +173,16 @@ function render(id, { fresh }) {
   ]);
 
   body.replaceChildren(
+    ...[
     head,
     facts,
     figs,
+    unlFacts,
     costSec,
     h('section.site-panel-sec', h('h3.st-pair', h('span.st-eyebrow.slash', t('common.panel.categoriesEyebrow')), h('span', t('common.panel.categories'))), h('ul.site-panel-rows', catRows)),
     h('section.site-panel-sec', h('h3.st-pair', h('span.st-eyebrow.slash', t('common.panel.tasksEyebrow')), h('span', t('common.panel.tasks', { n: data.tasks.length }))), h('ul.site-panel-rows.tasks', taskRows)),
     h('p.st-actions.site-panel-actions'),
+    ].filter(Boolean),
   );
   dlg.setAttribute('aria-label', `${t('common.panel.label')}：${modelLabel(m)}`);
   renderActions();
@@ -208,7 +235,8 @@ function renderActions() {
 
 /** Open the panel on a model (or switch it to another model when already open). */
 export async function openModelPanel(id, { order: ord } = {}) {
-  data = data ?? (await loadData());
+  base = base ?? (await loadData());
+  data = override ?? base;
   if (!data.model(id)) return;
   if (ord) order = [...ord];
   if (!dlg) build();

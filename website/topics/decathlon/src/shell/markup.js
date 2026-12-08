@@ -2,11 +2,12 @@
 // route plugin (Node, at build time) and the browser (fallback) render the
 // same command bar and footer.
 //
-// ctx = { page, lang, base, t(key, vars), path, altHref, updated, modelCount, taskCount }
+// ctx = { page, lang, base, t(key, vars), path, altHref, updated, modelCount, taskCount, unlimited }
 
 export const NAV = [
   { key: 'home', path: '' },
   { key: 'leaderboard', path: 'leaderboard/' },
+  { key: 'unlimited', path: 'unlimited/', when: 'unlimited' }, // 不限时榜：只在数据里有不限时成绩时出现（ctx.unlimited）
   { key: 'categories', path: 'categories/' },
   { key: 'models', path: 'models/' },
   { key: 'zeros', path: 'zeros/' },
@@ -16,7 +17,7 @@ export const NAV = [
 ];
 
 // which nav entry a page belongs to（模型得分：入口页 /models/ 和每个 /models/<id>/）
-const SECTION = { home: 'home', leaderboard: 'leaderboard', categories: 'categories', tasks: 'tasks', task: 'tasks', about: 'about', faq: 'faq', model: 'models', zeros: 'zeros' };
+const SECTION = { home: 'home', leaderboard: 'leaderboard', unlimited: 'unlimited', categories: 'categories', tasks: 'tasks', task: 'tasks', about: 'about', faq: 'faq', model: 'models', zeros: 'zeros' };
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 // Chinese 「·」 (间隔号) in the Chinese font (Saira draws it as a short bar, base.css .cjk)
@@ -72,7 +73,7 @@ export function topHTML(ctx) {
   const enHref = lang === 'en' ? pageHref(base, 'zh', '') + ctx.path : altHref;
   // 本页就是栏目入口（如 /models/）时 aria-current="page"，栏目下的子页（/models/<id>/、题目页）是 "true"
   const bare = lang === 'en' ? String(ctx.path ?? '').replace(/^en\//, '') : String(ctx.path ?? '');
-  const nav = NAV.map((n) => {
+  const nav = NAV.filter((n) => !n.when || ctx[n.when]).map((n) => {
     const href = pageHref(base, lang, n.path);
     const isCur = n.key === cur;
     const aria = isCur ? (page === n.key || bare === n.path ? ' aria-current="page"' : ' aria-current="true"') : '';

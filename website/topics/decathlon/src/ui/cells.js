@@ -10,8 +10,9 @@
 import { h } from '../core/dom.js';
 import { t, pick } from '../core/i18n.js';
 import { modelLabel } from '../core/names.js';
-import { fmtScore, fmtPct, fmtRank, fmtRankOf } from '../core/format.js';
+import { fmtScore, fmtPct, fmtRank, fmtRankOf, fmtDiff, round1 } from '../core/format.js';
 import { rankBy, progress } from '../core/rank.js';
+import { fmtMins } from '../core/unlimited.js';
 
 export const colValue = (data, id, col) => {
   const s = data.score(id);
@@ -68,8 +69,16 @@ export function cellTip(data, id, col) {
   if (w != null) lines.push(h('span', t('common.cell.weight', { w: fmtPct(w) })));
   if (col.type === 'task') {
     const it = info(data, id, col.key);
-    if (it.graders?.length) lines.push(h('span', t('common.cell.graders', { list: it.graders.map((g) => `${g.name} ${fmtScore(g.score)}`).join(' │ ') })));
     for (const a of it.anomaly ?? []) lines.push(h('span.site-tip-note', t('common.cell.anomaly', { text: a.text })));
+  }
+  // the unlimited line (core/unlimited.js): the main-line value and the gain; for a task also its time
+  const U = data.unlimited;
+  if (U && !state) {
+    const by = col.type === 'total' ? 'total' : col.key;
+    const main = U.mainOf(id, by);
+    if (main != null) lines.push(h('span', t('common.unl.cellMain', { main: fmtScore(main), gain: fmtDiff(round1(v) - round1(main)) })));
+    const tm = col.type === 'task' ? U.taskTime(id, col.key) : null;
+    if (tm) lines.push(h('span', t(tm.kept ? 'common.unl.cellKept' : 'common.unl.cellTime', { orig: fmtMins(tm.original), total: fmtMins(tm.total), ratio: (tm.ratio ?? 1).toFixed(2) })));
   }
   return h('span.site-tip-lines', lines);
 }

@@ -4,13 +4,16 @@
 // project root, the folder above website/):
 //
 //   topics/十项全能/设计/stellar-ui-skill/assets/fonts         -> public/fonts
-//   topics/十项全能/设计/decor/<type>/*.svg                    -> public/decor/<type>/
+//   topics/十项全能/设计/decor/<type>/*.svg                    -> public/decor/<type>/  (only the ones the site uses)
 //   assets/厂商图标/mark/*.svg                                 -> public/logos/mark/
 //   topics/十项全能/设计/icons/categories/*.svg                -> public/icons/categories/
 //   topics/十项全能/设计/stellar-ui-skill/assets/{stellar.css,fx.js,tokens.json,stars/*.svg}
 //                                                         -> src/vendor/stellar/  (code: bundled by Vite)
 //
 // Nothing from the README figures (topics/十项全能/assets/readme) is used.
+//
+// The decor set is shared with the films; the site takes only the files its own code names ("orbit/orbit-nested" in
+// src/ or pages/, as iconURL.decor('…'), url('/decor/…') or any other string), read when the sync runs.
 import { readdirSync, statSync, mkdirSync, copyFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,11 +24,28 @@ const design = join(bench, 'topics/十项全能/设计');
 const skill = join(bench, 'topics/十项全能/设计/stellar-ui-skill/assets');
 const vendorMarks = join(bench, 'assets/厂商图标/mark');
 
+// the decor files the site names: <type>/<type>-<name> in src/ (not the vendored skill) and pages/
+const decorDir = join(design, 'decor');
+const decorTypes = existsSync(decorDir) ? readdirSync(decorDir).filter((n) => n !== 'tools' && statSync(join(decorDir, n)).isDirectory()) : [];
+const usedDecor = new Set();
+const scan = (dir) => {
+  for (const name of readdirSync(dir)) {
+    const file = join(dir, name);
+    if (statSync(file).isDirectory()) {
+      if (name !== 'vendor') scan(file);
+    } else if (/\.(js|css|html)$/.test(name)) {
+      for (const m of readFileSync(file, 'utf8').matchAll(/\b([a-z]+)\/(\1-[a-z0-9-]+)/g)) if (decorTypes.includes(m[1])) usedDecor.add(`${m[2]}.svg`);
+    }
+  }
+};
+scan(join(site, 'src'));
+scan(join(site, 'pages'));
+
 // [source dir, target dir, filter(name, isDir) ]
 const svgOnly = (name, dir) => dir || name.endsWith('.svg');
 const jobs = [
   [join(skill, 'fonts'), join(site, 'public', 'fonts'), (n, d) => d || /\.(ttf|txt|woff2?)$/.test(n)],
-  [join(design, 'decor'), join(site, 'public', 'decor'), (n, d) => (d ? n !== 'tools' : n.endsWith('.svg'))],
+  [join(design, 'decor'), join(site, 'public', 'decor'), (n, d) => (d ? decorTypes.includes(n) : usedDecor.has(n))],
   [vendorMarks, join(site, 'public', 'logos', 'mark'), svgOnly],
   [join(design, 'icons', 'categories'), join(site, 'public', 'icons', 'categories'), svgOnly],
   [skill, join(site, 'src', 'vendor', 'stellar'), (n, d) => (d ? n === 'stars' : ['stellar.css', 'fx.js', 'tokens.json'].includes(n) || n.endsWith('.svg'))],

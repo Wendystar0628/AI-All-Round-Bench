@@ -154,7 +154,7 @@ function logoSprite(names) {
 }
 
 /**
- * 拼一整页。page = { title, description, body, styles: ['/src/styles/pages/home.css'], script: '/src/client/home.js', gallery, bare }
+ * 拼一整页。page = { title, description, body, styles: ['/src/styles/pages/home.css'], script: '/src/client/votes.js', gallery, bare }
  * title 只写本页的名字（首页不写），这里补上站名。
  */
 export function documentHTML(ctx, page) {

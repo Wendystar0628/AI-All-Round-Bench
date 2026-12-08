@@ -304,12 +304,12 @@ website/topics/aesthetics/
 | `votesConfig(ctx)` | 给 `votes.js` 的一份设定（票箱接口、名单、快照、名字、文案）和读屏播报的 `aria-live` |
 | `rankOrder(values)` | 名次：票多的在前，票数相同的名次相同、按登记顺序 |
 
-### 9.5 还在做的设计素材
+### 9.5 可选的设计素材
 
-这三样由别人做，交出来以后 `npm run sync` 拷进 `src/vendor/design/`，页面自己换上，不用改代码；没有时各有退路：
+这三样随设计系统更新，`npm run sync` 拷进 `src/vendor/design/`，页面自己换上，不用改代码；某一题还没有时各有退路：
 
 | 素材 | 来源 | 没有时 |
 |---|---|---|
 | 题名锁定 | `topics/审美全能/设计/logo/lockups/`（`lockups.js` 清单和网页用的 WebP 图层，不拷 PNG 和 `build/`） | 设计系统的题名字形 |
 | 进光立绘 | `topics/审美全能/设计/portraits/`（`portraits.json` 清单，`players/` 选手、`judges/` 评委，清单里选手按型号 id、评委按评委 id 记，来源写成「身份/格/图」，如 `设计师/gpt-6-2-sol/GPT-6.2Sol-Harp.png`；默认立绘变了重跑 `node topics/审美全能/设计/portraits/build.mjs`；不拷 `build.mjs`、`render.html`） | 数据里的原图，CSS 先压暗、染灯色、加边缘光、脚下化进雾 |
-| 代表画面静图 | `topics/审美全能/设计/stills/<题key>.webp`（视频模板渲出的画面层，1920×1080，不带字）；几何线的落点 `stills/links.json`（`{ 题key: [x, y] }`，舞台坐标） | 缺省画面：星座、吊星、一片灯光；没有 `links.json` 时用 `design.mjs` 里丁交回的落点表 |
+| 代表画面静图 | `topics/审美全能/设计/stills/<题key>.webp`（视频模板渲出的画面层，1920×1080，不带字）；几何线的落点 `stills/links.json`（`{ 题key: [x, y] }`，舞台坐标） | 缺省画面：星座、吊星、一片灯光；`links.json` 里没有这一题的落点时，几何线不伸进画面 |

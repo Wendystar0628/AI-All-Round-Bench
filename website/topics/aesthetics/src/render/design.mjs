@@ -3,8 +3,8 @@
 // 再从 tokens.json 取颜色和十个方向的皮（题材色、票根实底、票根动作、英文类别、明暗基调）。
 // 这些文件都是 scripts/sync.mjs 从 topics/审美全能/设计/ 拷来的副本，这里只读、不改。
 //
-// 还在做的三样东西（锁定、进光立绘、代表画面静图）同步进来以后，这里的 lockupItem / litPortrait / stillOf 找得到就用，
-// 找不到时页面用各自的退路（docs/design.md 8.5）。
+// 锁定、进光立绘、代表画面静图是可选的同步项：lockupItem / litPortrait / stillOf 找得到就用，
+// 某一题没有时页面用各自的退路（docs/design.md 9.5）。
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +17,7 @@ const sandbox = { URLSearchParams };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
 for (const file of ['logo/glyphs.js', 'logo/wordmark/wordmark.js', 'ornaments/ornaments.js', 'logo/lockups/lockups.js', 'ae.js']) {
-  if (!existsSync(join(vendor, file))) continue;          // 锁定的清单交出以前没有
+  if (!existsSync(join(vendor, file))) continue;          // 锁定清单是可选的同步项
   vm.runInContext(readFileSync(join(vendor, file), 'utf8'), sandbox, { filename: file });
 }
 
@@ -60,17 +60,15 @@ export function skinOf(taskKey, categoryName) {
   return {
     key: d ? d.key : null,                                 // 星座徽记用的 key
     world: d?.world ?? '#232733',
-    worldDeep: d?.worldDeep ?? d?.deep ?? '#14161C',
+    worldDeep: d?.worldDeep ?? '#14161C',
     worldPale: d?.worldPale ?? '#3A3E4A',
-    lit: d?.lit ?? d?.accent ?? COLOR.brass,
+    lit: d?.lit ?? COLOR.brass,
     ink,
     light: d?.light ?? COLOR['lamp-light'] ?? '#F3D6B0',
     material: d?.material ?? null,
     traits: d?.traits ?? [],
     tone: luminance(ink) > 0.4 ? 'dark' : 'light',        // dark：暗底、字是纸白；light：亮底、字是墨
     hero: d?.hero ?? null,                                 // 题名锁定的主角件
-    accent: d?.lit ?? d?.accent ?? COLOR.brass,            // 旧名：等于 lit
-    deep: d?.worldDeep ?? d?.deep ?? '#14161C',            // 旧名：等于 worldDeep（票根实底）
     verb: d ? d.verb : null,                               // 票根上的动作（入画、点火……），只在中文页用
     catEn: d ? d.catEn : null,                             // 英文类别（TOON RENDERING）
     ground: d ? d.ground : 'dark',                         // 介绍页的明暗：dark / mid / light
@@ -82,18 +80,7 @@ export function skinOf(taskKey, categoryName) {
  * 还要和要画的题名一字不差——题名改了而字形没重新生成时，退回纯文字，不画旧名字。
  */
 export const hasGlyph = (key, text) => Boolean(key && GLYPHS.titles[key] && GLYPHS.titles[key].text === text);
-/** 按字找字形（「十卷星图」这类不按题 key 登记的标题）：返回登记的 key 或 null */
-export const glyphKeyOf = (text) => Object.keys(GLYPHS.titles).find((k) => GLYPHS.titles[k].text === text) ?? null;
 export const hasConstellation = (key) => Boolean(key && AEOrn.CONST[key]);
-
-/**
- * 题名锁定的主角件：锁定交出以前，迷你形态和纯文字的退路用它把这一个字或词点上箔色。
- * 锁定同步进来以后（lockupItem 找得到这一题），一律用锁定本身。
- */
-export const HERO = {
-  'hibana-reloaded-mv': 'ナ', 'autumn-observatory': '星', 'greenhouse-render': '室', 'nvidia-b200-web': 'B200', 'sky-citadel': '穹',
-  'pelican-22-styles': '二十二', 'water-park': '晴', 'harbor-mecha': '甲', 'floating-isles-game-ui': '岛', 'anime-game-logo': 'Logo',
-};
 
 /**
  * 题名锁定（logo/lockups/：清单 lockups.js 的 AE_LOCKUPS 和图层 PNG，视频和网站共用同一份）：
@@ -119,16 +106,11 @@ export function litPortrait(kind, key) {
 }
 
 /**
- * 题名几何线伸进画面接到哪一点（舞台坐标 1920×1080）：丁导出静图时一并写 stills/links.json（{ 题key: [x, y] }）；
- * 没有这个文件时用丁交回的落点表（质感返工/丁-落点.md）。代表画面按配色重导以后，以 links.json 为准。
+ * 题名几何线伸进画面接到哪一点（舞台坐标 1920×1080）：代表画面导出时一并写的 stills/links.json（{ 题key: [x, y] }）。
+ * 没有这一题的落点时不画伸进画面的那一段。
  */
-const LINKS_FALLBACK = {
-  'autumn-observatory': [1452, 462], 'greenhouse-render': [1099, 416], 'nvidia-b200-web': [1206, 525],
-  'sky-citadel': [1266, 544], 'pelican-22-styles': [854, 980], 'water-park': [1848, 366], 'harbor-mecha': [1060, 800],
-  'floating-isles-game-ui': [1290, 590], 'anime-game-logo': [1438, 416],
-};
 const LINKS = existsSync(join(vendor, 'stills', 'links.json')) ? JSON.parse(readFileSync(join(vendor, 'stills', 'links.json'), 'utf8')) : {};
-export const linkOf = (taskKey) => LINKS[taskKey] ?? LINKS_FALLBACK[taskKey] ?? null;
+export const linkOf = (taskKey) => LINKS[taskKey] ?? null;
 
 /**
  * 题名锁定在介绍页上摆在哪里（和视频的 VX.ae.lockupPlace 同一种算法，静图里的落点才接得上）：
@@ -149,10 +131,6 @@ export function stillOf(taskKey) {
   }
   return null;
 }
-
-/** 三位评委各站在一扇形状不同的窗前（评委登场）：GPT 一道笔直的观测缝，Claude 一扇拱窗，Gemini 一只圆天窗 */
-const JUDGE_WINDOWS = { gpt: 'slit', claude: 'arch', gemini: 'round' };
-export const judgeWindow = (id) => JUDGE_WINDOWS[id] ?? 'arch';
 
 /** 选手身后的系列大词：型号简称去掉数字（6.2Astra → ASTRA、Opus5.5 → OPUS、4Neon → NEON）；取不出来时不画 */
 export const seriesWord = (m) => (m.short ?? '').replace(/[\d.\s]+/g, ' ').trim().split(' ').filter(Boolean).pop()?.toUpperCase() ?? '';

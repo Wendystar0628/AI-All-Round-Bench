@@ -1,4 +1,4 @@
-// 读数据目录（topic.json、models.json、works.json，字段见 docs/data.md），派生出页面直接用的对象。
+// 读数据目录（topic.json、models.json、works.json、votable.json，字段见 docs/data.md），派生出页面直接用的对象。
 // 页面只通过这里拿数据；对象之间互相引用（题 → 方向 → 评委，作品 → 题 / 型号），顺序一律照数据：
 // 方向按展示顺序，型号按参测登记顺序（不是名次），作品先按题、再按型号。
 //
@@ -35,7 +35,7 @@ function readJSON(dir, name) {
   }
 }
 
-/** 可以没有的文件（votable.json、votes.json）：没有时 null，读不出来时打印提示后当作没有 */
+/** 可以没有的文件（votes.json，正式发布时才有）：没有时 null，读不出来时打印提示后当作没有 */
 function readOptional(dir, name) {
   if (!existsSync(join(dir, name))) return null;
   try {
@@ -46,17 +46,9 @@ function readOptional(dir, name) {
   }
 }
 
-/** 能投的名单：votable.json；旧数据没有这个文件时，照导出的同一条规则推出来（作答已结束、state 为 done，且挂出了图的作品） */
-function votableFrom(topic, workRows, file) {
-  if (file && file.tasks && typeof file.tasks === 'object') return file;
-  const tasks = {};
-  for (const [key, row] of Object.entries(workRows)) tasks[key] = Object.keys(row).filter((id) => row[id].state === 'done' && row[id].images?.length);
-  return { updated: topic.updated ?? null, tasks };
-}
-
-/** 能投的名单，开发服务器的本地票箱（scripts/site.mjs）按它收票：{ updated, tasks: { 题key: [型号id] } } */
+/** 能投的名单 votable.json，开发服务器的本地票箱（scripts/site.mjs）按它收票：{ updated, tasks: { 题key: [型号id] } } */
 export function votableOf(dir) {
-  return votableFrom(readJSON(dir, 'topic.json'), readJSON(dir, 'works.json'), readOptional(dir, 'votable.json'));
+  return readJSON(dir, 'votable.json');
 }
 
 const count = (v) => (Number.isFinite(+v) && +v > 0 ? Math.floor(+v) : 0);
@@ -65,7 +57,7 @@ export function loadData(dir) {
   const topic = readJSON(dir, 'topic.json');
   const modelRows = readJSON(dir, 'models.json');
   const workRows = readJSON(dir, 'works.json');
-  const votable = votableFrom(topic, workRows, readOptional(dir, 'votable.json'));
+  const votable = readJSON(dir, 'votable.json');
 
   const models = modelRows.map((m) => ({ ...m, path: `models/${m.id}/`, works: [], judge: null }));
   const modelById = new Map(models.map((m) => [m.id, m]));

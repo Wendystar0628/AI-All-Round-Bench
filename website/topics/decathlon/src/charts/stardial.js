@@ -37,7 +37,7 @@ import { links } from '../core/route.js';
 import { modelLabel, iconURL, inlineSVG } from '../core/names.js';
 import { rankOf, modelStatus } from '../core/rank.js';
 import { fmtScore, fmtPct, fmtRank } from '../core/format.js';
-import { dur, durIn, ease, DIM, stagger, relayGhost } from '../motion.js';
+import { dur, durIn, ease, stagger, relayGhost } from '../motion.js';
 import { scramble } from '../vendor/stellar/fx.js';
 import { starD, tipForArea } from './star.js';
 
@@ -624,6 +624,3 @@ export function createStarDial(target, opts) {
     },
   };
 }
-
-export const DIAL_SIZE = S;
-export { DIM };

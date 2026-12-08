@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/readme/hero.png" width="100%" alt="AI Decathlon · Timed Challenge (AI十项全能·定时挑战赛): 10 categories, 13 tasks and each task's time limit"></p>
+<p align="center"><img src="assets/readme/hero.png" width="100%" alt="AI Decathlon (AI十项全能): timed and unlimited-time tests, 10 categories, 13 tasks and each task's time limit"></p>
 
 <p align="center"><b>Online leaderboard: <a href="https://octathlon.wendystars.com/decathlon/en/">octathlon.wendystars.com/decathlon</a></b></p>
 

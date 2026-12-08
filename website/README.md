@@ -10,6 +10,7 @@ website/
   hub/                   总站项目：只认通用卡片格式（hub/README.md），字体等素材自带
   tools/                 共用流水线：导出驱动 export.py 与共用件 export_core.py、发布 publish.py、预览 preview.py（tools/README.md）
   topics/<id>/           每个专题一个站点项目（下文契约）
+  services/votes/        观测者票选的云函数（审美全能用；接口地址是 tools/publish.json 的 votes_api，说明见其 README.md）
   dist/  .build-cache/   拼好的整站与各专题成品缓存（不进 git）
 ```
 

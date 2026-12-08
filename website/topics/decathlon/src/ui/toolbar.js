@@ -10,6 +10,7 @@
 //   tb.on('compare', () => …)          查看对比 / 返回榜单 pressed; without a listener: /leaderboard/?view=compare&cmp=…
 //   tb.toggleFilter(), tb.toggleCompare()   the F and C keys
 //   tb.setCompareView(on)              the leaderboard's compare view is showing: the tray's button reads 返回榜单
+//   tb.slots.lead                      before the modes: a switch of the whole page (排行总榜的「不限时」)
 //   tb.slots.start / tb.slots.end      the page's controls after the modes, and its tools at the right end
 //                                      (the leaderboard: views and sort; weights before 下载数据)
 //   tb.slots.bottom                    a row under the toolbar that sticks with it (题目类别榜的跳转条)
@@ -38,9 +39,11 @@ function glyph(k) {
 /**
  * Options:
  *   data        loadData() result (required)
- *   download    null | { csv: () => ({ columns, rows, preface }), json: true | () => object }
+ *   download    null | { csv: () => ({ columns, rows, preface, filename? }), json: true | () => object (or a promise of one),
+ *                 jsonName?: () => file name or undefined (the default: ai-decathlon-scores-<date>.json) }
  *   wrap        false (default): every row stays on one line; true: rows may wrap
- * Returns { el, slots: { start, end, bottom }, on(type, fn), toggleFilter(), toggleCompare(), openCompare(), setCompareView(on) }
+ * Returns { el, slots: { lead, start, end, bottom }, on(type, fn), toggleFilter(), toggleCompare(), openCompare(), setCompareView(on),
+ *           refreshData() }
  * Events: 'compare' (查看对比 or 返回榜单 pressed)
  */
 export function createToolbar({ data, download = null, wrap = false } = {}) {
@@ -50,6 +53,7 @@ export function createToolbar({ data, download = null, wrap = false } = {}) {
   let filterOpen = false;
   let compareView = false;
 
+  const lead = h('div.tb-lead');
   const start = h('div.tb-start');
   const end = h('div.tb-end');
   const bottom = h('div.tb-bottom');
@@ -67,7 +71,7 @@ export function createToolbar({ data, download = null, wrap = false } = {}) {
   const status = h('span.tb-status.st-field', statusText, h('button.tb-clear', { type: 'button', onclick: () => setShown(null, data) }, t('common.toolbar.filterClear')));
 
   // ---------- the panels ----------
-  const filterPanel = createFilterPanel({ data, onDone: () => setMode(null) });
+  let filterPanel = createFilterPanel({ data, onDone: () => setMode(null) });
   const trayList = h('div.tb-tray', { 'aria-live': 'polite' });
   const trayGo = h('button.st-btn.small.go.tb-cmp-go', { type: 'button' });
   trayGo.addEventListener('click', () => {
@@ -89,9 +93,9 @@ export function createToolbar({ data, download = null, wrap = false } = {}) {
   const panel = h('div.tb-panel', { id: panelId, hidden: true });
 
   const modes = h('div.tb-modes', filterBtn, compareBtn, status);
-  const el = h('div.site-toolbar', { role: 'toolbar', 'aria-label': t('common.toolbar.label'), class: wrap ? 'is-wrap' : null }, h('div.tb-main', modes, start, end), panel, bottom);
+  const el = h('div.site-toolbar', { role: 'toolbar', 'aria-label': t('common.toolbar.label'), class: wrap ? 'is-wrap' : null }, h('div.tb-main', lead, modes, start, end), panel, bottom);
   // the start and bottom slots show only when something is put in them
-  for (const slot of [start, bottom]) {
+  for (const slot of [lead, start, bottom]) {
     slot.hidden = true;
     new MutationObserver(() => (slot.hidden = !slot.childElementCount)).observe(slot, { childList: true });
   }
@@ -165,7 +169,7 @@ export function createToolbar({ data, download = null, wrap = false } = {}) {
       'div.tb-dl-menu',
       { id: menuId, popover: 'auto', role: 'menu' },
       download.csv ? item(t('common.toolbar.csv'), () => downloadCSV({ ...download.csv(), updated: data.updated })) : null,
-      download.json ? item(t('common.toolbar.json'), () => (typeof download.json === 'function' ? downloadJSON(download.json()) : downloadBundle())) : null,
+      download.json ? item(t('common.toolbar.json'), async () => (typeof download.json === 'function' ? downloadJSON(await download.json(), download.jsonName?.()) : downloadBundle())) : null,
     );
     menu.addEventListener('toggle', (e) => {
       if (e.newState !== 'open') return;
@@ -180,7 +184,13 @@ export function createToolbar({ data, download = null, wrap = false } = {}) {
 
   return {
     el,
-    slots: { start, end, bottom },
+    slots: { lead, start, end, bottom },
+    /** The models of the data changed (the leaderboard's 不限时 switch): rebuild the filter list, repaint the counts. */
+    refreshData() {
+      filterPanel = createFilterPanel({ data, onDone: () => setMode(null) });
+      if (filterOpen) panel.replaceChildren(filterPanel.el);
+      paint();
+    },
     on(type, fn) {
       if (type === 'compare') listening = true;
       const w = (e) => fn(e.detail);

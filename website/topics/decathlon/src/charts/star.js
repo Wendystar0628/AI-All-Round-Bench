@@ -4,7 +4,6 @@
 //   starPath(cx, cy, tip, waist)   SVG path data; tip = centre-to-tip distance
 //   starD(tip, waist)              centred on 0,0 (for <path transform="translate(x,y)">)
 //   tipForArea(weight, k)          tip length so the star's area grows with weight
-//   bestStar(parent, x, y, size)   append the flare "best" star (with ink edge on light)
 
 const n = (v) => +v.toFixed(2);
 
@@ -24,13 +23,3 @@ export const starD = (tip, waist = 0.4) => starPath(0, 0, tip, waist);
 
 /** Area grows linearly with weight: tip = k * sqrt(weight). */
 export const tipForArea = (weight, k = 3.4) => k * Math.sqrt(Math.max(0, weight));
-
-/** A flare four-point star marking a best value (class "best-star", styled in charts.css). */
-export function bestStar(parent, x, y, tip = 6) {
-  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  p.setAttribute('class', 'best-star');
-  p.setAttribute('d', starPath(x, y, tip, 0.36));
-  p.setAttribute('aria-hidden', 'true');
-  parent.append(p);
-  return p;
-}

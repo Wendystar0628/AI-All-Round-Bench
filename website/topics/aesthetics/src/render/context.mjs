@@ -1,7 +1,7 @@
 // 每画一页新建一个 ctx：语言、文案、链接和媒体地址、本页用到的厂商图标。页面和部件只经过它拿这些东西。
 //
 //   ctx.lang                 'zh' | 'en'
-//   ctx.t('home.hero.cta', {n})   界面文案，src/i18n/<lang>/<命名空间>.json；英文缺的退回中文。
+//   ctx.t('home.cta', {n})   界面文案，src/i18n/<lang>/<命名空间>.json；英文缺的退回中文。
 //                            值可以写成 {one, other}，按 vars.n（或 vars.count）选单复数
 //   ctx.raw('votes')         原样的文案子树（英文缺的退回中文），写进页面给浏览器脚本用
 //   ctx.L({zh, en})          数据里的双语字段；ctx.nameOf(x) 取 name / name_en；ctx.shortOf(cat) 取方向的简称

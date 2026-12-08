@@ -2,7 +2,7 @@
 // Values come from the skill's tokens.json; what the skill has no token for
 // (dial stars settling, the constellation, timing bars) is set here by tier.
 //
-//   import { dur, ease, css, STAGGER, DIM, reduced, flip, onEnterView } from '../../motion.js';
+//   import { dur, ease, css, STAGGER, reduced, flip, onEnterView } from '../../motion.js';
 //   d3.select(el).transition().duration(dur('come')).ease(ease.snap)
 //   el.animate(frames, { duration: dur('wipe'), easing: css.mech })
 import tokens from './vendor/stellar/tokens.json';
@@ -103,7 +103,6 @@ export const ease = {
 
 /** Stagger steps in ms: row 38, segment 45, block 100. */
 export const STAGGER = { row: M.stagger.row, segment: M.stagger.segment, block: M.stagger.block };
-export const SEQUENCE_MAX = M.sequenceMax;
 
 /**
  * The gap between items of a group: the token step, shrunk so that `count`
@@ -114,16 +113,6 @@ export function stagger(kind, count, maxSpread = M.stagger.readoutsMaxSpread) {
   const step = STAGGER[kind] ?? kind;
   return count > 1 ? Math.min(step, maxSpread / (count - 1)) : 0;
 }
-
-/** Opacity of everything that is not the focus of a linked highlight (联动高亮 退淡). */
-export const DIM = 0.28;
-
-/** Tiers (motion.md 第二节). */
-export const TIER = {
-  short: ['press', 'row', 'figFill', 'tip', 'highlight'],
-  mid: ['wipe', 'edge', 'lock', 'come', 'scramble', 'shutter', 'assemble', 'tab', 'drawerIn', 'starSettle', 'morph', 'reorder', 'expand'],
-  long: ['stroke', 'fill', 'power', 'sweep', 'scrambleLoad', 'drive', 'constellationOpen', 'timerMax'],
-};
 
 /** element.animate() that respects reduced motion (resolves at once then). */
 export function play(el, frames, { duration = 'come', easing = 'snap', delay = 0, fill = 'both' } = {}) {

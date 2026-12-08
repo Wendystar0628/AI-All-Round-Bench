@@ -4,7 +4,7 @@
 //           { updated, since, voters: [毫秒…], tasks: { 题key: { 型号id: [[毫秒, 增减], …] } } }
 //         tasks 是投票流水：每投一票 +1、每撤一票 −1，改投是旧作品 −1、新作品 +1（对账修正可能是别的整数），按时间排好；
 //         流水开始记以前的票在开始记的那一刻按投出时间补记成 +1，since 是开始记的那一刻（没有时为 null），那以前撤回的票没有记录。
-//         voters 是每位观测者第一次来的时间。旧的形状（每件作品只有一串投出时间）也认，当作每一项 +1。
+//         voters 是每位观测者第一次来的时间。
 //         进页面取一次，页面停在前台时每分钟取一次。取不到时写一句「票箱暂时关着」，不画。
 //   图    一张 SVG，上下两块共用一根时间轴：上面每位设计师一条阶梯线（流水累加：投票上一格，撤票落一格），下面一条观测者人数的累计线。
 //         横轴从第一票画到现在（北京时间），刻度按时间跨度挑（不到一小时按分钟，几小时按小时，几天按天），标签按宽度留够间距；
@@ -120,8 +120,8 @@ function start(root, cfg) {
 
   /** 一串时间 → 升序的毫秒 */
   const times = (a) => (Array.isArray(a) ? a.map(Number).filter(Number.isFinite).sort((x, y) => x - y) : []);
-  /** 一件作品的流水 → [[毫秒, 增减], …] 升序；旧形状的一个毫秒数当作 +1，增减为 0 的丢掉 */
-  const ledger = (a) => (Array.isArray(a) ? a.map((e) => (Array.isArray(e) ? [Number(e[0]), Math.trunc(Number(e[1]))] : [Number(e), 1]))
+  /** 一件作品的流水 → [[毫秒, 增减], …] 升序；增减为 0 的丢掉 */
+  const ledger = (a) => (Array.isArray(a) ? a.map((e) => [Number(e[0]), Math.trunc(Number(e[1]))])
     .filter(([t, d]) => Number.isFinite(t) && Number.isFinite(d) && d !== 0)
     .sort((x, y) => x[0] - y[0]) : []);
 

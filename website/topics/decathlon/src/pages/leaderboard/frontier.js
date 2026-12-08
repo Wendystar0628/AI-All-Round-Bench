@@ -12,6 +12,8 @@
 // the filter, the custom weights (the total) and the cost basis. Pointing at a point (or focusing it) brings its
 // vendor's line forward, draws guide lines to both axes with their values and shows the details; a click (Enter)
 // opens the model's side panel. Under the chart the frontier models are listed in cost order.
+// On the unlimited line (data.unlimited) x is the time instead: the hours the model spent on the measure's tasks
+// (the whole set for the total), timed answer and continuation together — the line has no test cost of its own.
 //
 //   const fr = createFrontier({ data, weights });   // weights() -> the custom category weights, or undefined
 //   fr.el                 the legend, the chart and the frontier list, for the panel
@@ -20,7 +22,7 @@
 //   fr.update({ animate })   after a filter, weights or basis change
 //   fr.front() / fr.measureName()   the frontier points in cost order and the measure's name (the poster)
 import * as d3 from '../../charts/d3.js';
-import { h, t, pick, getParam, setParams, iconURL, inlineSVG, modelLabel, modelName, modelStatus, rankBy, vendorIcon, fmtScore, fmtPct } from '../../core/index.js';
+import { h, t, pick, getParam, setParams, iconURL, inlineSVG, modelLabel, modelName, modelStatus, rankBy, vendorIcon, fmtScore, fmtPct, toHours, fmtHours } from '../../core/index.js';
 import { isShown, showTip, hideTip, createChoice, costOf, costKey, costMark, costTag, fmtCNY, fmtTokens, getCostMode } from '../../ui/index.js';
 import { openModelPanel } from '../../shell/index.js';
 import { dur, reduced, onEnterView, ease } from '../../motion.js';
@@ -160,7 +162,8 @@ export function createFrontier({ data, weights }) {
     h('span.fr-key', h('i.fr-wash'), t('leaderboard.frontier.legend.zone')),
     h('span.fr-key.fr-key-hint', t('leaderboard.frontier.legend.hint')),
   );
-  const el = h('div.fr', legend, box, h('div.fr-front', h('p.fr-front-h', h('b', t('leaderboard.frontier.front')), h('span', t('leaderboard.frontier.frontQ'))), chips), note);
+  const frontQ = h('span', t('leaderboard.frontier.frontQ'));
+  const el = h('div.fr', legend, box, h('div.fr-front', h('p.fr-front-h', h('b', t('leaderboard.frontier.front')), frontQ), chips), note);
 
   let W = 0;
   let H = 0;
@@ -177,9 +180,19 @@ export function createFrontier({ data, weights }) {
   const tr = (sel, T) => (T ? sel.transition(T) : sel); // animated, or applied at once (also in a background tab)
   const line = d3.line().x((p) => x(p.x)).y((p) => y(p.y));
 
+  // ---- x: the test cost (main line) or the time in hours (unlimited line) ----
+  const timeOf = (id, k) => {
+    const U = data.unlimited;
+    if (k === 'total') return toHours(U.time(id)?.total);
+    const list = tasksOf(k).map((task) => U.taskTime(id, task.key)?.total);
+    return list.some((v) => v == null) ? null : toHours(d3.sum(list));
+  };
+  const xText = (v) => (data.unlimited ? fmtHours(v) : fmtCNY(v));
+
   // ---- the points: fully scored models in the filter with a cost; x shared out by time for a kind or a category ----
   function collect() {
     const share = shareOf(by);
+    const U = data.unlimited;
     const ranks = new Map(rankBy(data, by, { weights: by === 'total' ? weights() : undefined }).map((e) => [e.id, e]));
     const shownIds = data.order.filter(isShown);
     const ranked = shownIds.filter((id) => modelStatus(data, id) === 'ranked');
@@ -187,6 +200,17 @@ export function createFrontier({ data, weights }) {
     let noCost = 0;
     for (const id of ranked) {
       const e = ranks.get(id);
+      if (U) {
+        const xt = timeOf(id, by);
+        if (xt == null) {
+          noCost++;
+          continue;
+        }
+        if (e?.value == null) continue;
+        const model = data.model(id);
+        pts.push({ id, model, vendor: model.vendor, y: e.value, rank: e.rank, time: U.time(id), x: xt });
+        continue;
+      }
       const cost = costOf(data, id);
       if (cost?.cny == null) {
         noCost++;
@@ -201,7 +225,7 @@ export function createFrontier({ data, weights }) {
     for (const p of pts) p.front = ids.has(p.id);
     const testing = shownIds.length - ranked.length;
     note.textContent = [
-      by === 'total' ? '' : t('leaderboard.frontier.shareNote', { name: nameOf(by), share: fmtPct(Math.round(share * 1000) / 10) }),
+      by === 'total' ? '' : U ? t('leaderboard.unl.frontierShare', { name: nameOf(by) }) : t('leaderboard.frontier.shareNote', { name: nameOf(by), share: fmtPct(Math.round(share * 1000) / 10) }),
       testing ? t('leaderboard.frontier.testing', { n: testing }) : '',
       noCost ? t('leaderboard.frontier.noCost', { n: noCost }) : '',
     ]
@@ -229,7 +253,7 @@ export function createFrontier({ data, weights }) {
     y.domain([0, Math.max(10, ymax)]).range([H - M.b, M.t]).nice(5);
   }
 
-  const money = (v) => fmtCNY(v).replace(/\.0$/, '');
+  const money = (v) => (data.unlimited ? `${+(+v).toFixed(1)}h` : fmtCNY(v).replace(/\.0$/, ''));
 
   function drawAxes(T) {
     const xt = x.ticks(Math.max(3, Math.floor((W - M.l - M.r) / 90)));
@@ -265,7 +289,10 @@ export function createFrontier({ data, weights }) {
     gX.selectAll('line').data([0]).join('line').attr('class', 'fr-base').attr('x1', M.l).attr('x2', W - M.r).attr('y1', H - M.b).attr('y2', H - M.b);
     gY.selectAll('line').data([0]).join('line').attr('class', 'fr-base').attr('x1', M.l).attr('x2', M.l).attr('y1', M.t).attr('y2', H - M.b);
     const basis = t(`leaderboard.costMode.${getCostMode()}`);
-    titleX.attr('x', W - M.r).attr('y', H - 6).text(t(by === 'total' ? 'leaderboard.frontier.axisX' : 'leaderboard.frontier.axisXShare', { basis }));
+    const xTitle = data.unlimited
+      ? t(by === 'total' ? 'leaderboard.unl.axisX' : 'leaderboard.unl.axisXShare', { name: nameOf(by) })
+      : t(by === 'total' ? 'leaderboard.frontier.axisX' : 'leaderboard.frontier.axisXShare', { basis });
+    titleX.attr('x', W - M.r).attr('y', H - 6).text(xTitle);
     titleY.attr('x', M.l + 10).attr('y', M.t - 10).text(nameOf(by));
   }
 
@@ -291,6 +318,7 @@ export function createFrontier({ data, weights }) {
   }
 
   function draw({ animate = false } = {}) {
+    frontQ.textContent = t(data.unlimited ? 'leaderboard.unl.frontQ' : 'leaderboard.frontier.frontQ');
     collect();
     layout();
     const T = animate && shown && !reduced() ? svg.transition().duration(dur('morph')).ease(ease.mech) : null;
@@ -362,7 +390,7 @@ export function createFrontier({ data, weights }) {
 
   function ariaOf(p) {
     const status = p.front ? t('leaderboard.frontier.onFront') : t('leaderboard.frontier.beaten', { name: modelLabel(beatenBy(p)?.model ?? p.model) });
-    return t('leaderboard.frontier.aria', { name: modelLabel(p.model), measure: nameOf(by), score: fmtScore(p.y), cost: fmtCNY(p.x), status });
+    return t(data.unlimited ? 'leaderboard.unl.frontierAria' : 'leaderboard.frontier.aria', { name: modelLabel(p.model), measure: nameOf(by), score: fmtScore(p.y), cost: xText(p.x), status });
   }
 
   function paintChips() {
@@ -375,7 +403,7 @@ export function createFrontier({ data, weights }) {
             { type: 'button', dataset: { id: p.id, modelPanel: p.id }, 'aria-label': ariaOf(p) },
             vendorIcon(p.model),
             modelName(p.model, { className: 'fr-chip-name' }),
-            h('span.fr-chip-v.num', h('b', fmtScore(p.y)), h('span', money(p.x))),
+            h('span.fr-chip-v.num', h('b', fmtScore(p.y)), h('span', data.unlimited ? fmtHours(p.x) : money(p.x))),
           ),
         ),
       ),
@@ -413,7 +441,7 @@ export function createFrontier({ data, weights }) {
     const b = gBadges
       .selectAll('g')
       .data([
-        { text: fmtCNY(p.x), bx: cx, by: base + 24, anchor: 'middle' },
+        { text: xText(p.x), bx: cx, by: base + 24, anchor: 'middle' },
         { text: fmtScore(p.y), bx: M.l - 12, by: cy + 5, anchor: 'end' },
       ])
       .join((en) => {
@@ -434,6 +462,7 @@ export function createFrontier({ data, weights }) {
   }
 
   function tipOf(p) {
+    if (data.unlimited) return timeTip(p);
     const cost = p.cost;
     const key = costKey(cost);
     const beater = p.front ? null : beatenBy(p);
@@ -447,6 +476,23 @@ export function createFrontier({ data, weights }) {
       h(
         'span.site-tip-note',
         p.front ? t('leaderboard.frontier.tipFront') : beater ? t('leaderboard.frontier.tipBeaten', { name: modelLabel(beater.model), cost: fmtCNY(beater.x), score: fmtScore(beater.y) }) : '',
+      ),
+    );
+  }
+
+  // the unlimited line: the time instead of the cost (the whole set: timed answer, total, ratio)
+  function timeTip(p) {
+    const beater = p.front ? null : beatenBy(p);
+    const tm = p.time;
+    return h(
+      'span.site-tip-lines.fr-tip',
+      h('b', modelLabel(p.model)),
+      h('span', t('leaderboard.frontier.tipScore', { measure: nameOf(by), score: fmtScore(p.y), rank: p.rank ?? '—' })),
+      h('span', t(by === 'total' ? 'leaderboard.unl.tipTime' : 'leaderboard.unl.tipTimeShare', { time: fmtHours(p.x) })),
+      tm ? h('span', t('leaderboard.unl.tipTimeSet', { orig: fmtHours(toHours(tm.original)), total: fmtHours(toHours(tm.total)), ratio: tm.ratio.toFixed(2) })) : null,
+      h(
+        'span.site-tip-note',
+        p.front ? t('leaderboard.unl.tipFront') : beater ? t('leaderboard.unl.tipBeaten', { name: modelLabel(beater.model), time: fmtHours(beater.x), score: fmtScore(beater.y) }) : '',
       ),
     );
   }

@@ -56,6 +56,3 @@ export function fromHTML(html) {
   t.innerHTML = html.trim();
   return t.content.firstElementChild;
 }
-
-/** Visually hidden text for screen readers. */
-export const srOnly = (text) => h('span.sr-only', text);

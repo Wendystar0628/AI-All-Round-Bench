@@ -9,6 +9,9 @@
 // The total and pass views draw the measure sorted by (data-metric): the total;
 // a kind or a category (one bar of that part, in its legend colour, 0–100);
 // or a resource — test cost, tokens, speed (one grey bar on its own scale, no pass line).
+// On the unlimited line (data.unlimited) the total view draws the measure as the 不限时 videos do: the main-line
+// value in violet, what the unlimited run added in lime right after it, and the gain written past the end; a value
+// that went down ends the violet bar at the unlimited value and outlines the rest up to the main-line value.
 import * as d3 from '../../charts/d3.js';
 import { svg as svgEl, t, pick, fmtScore, fmtDiff, fmtPct, fmtRankOf, round1, modelLabel, rankOf, progress } from '../../core/index.js';
 import { fill, needsEdge, starPath, CATEGORY_VAR, resolve, stepFill, stepInk } from '../../charts/index.js';
@@ -16,9 +19,9 @@ import { DASH } from '../../core/format.js';
 import { dur, durIn, ease, stagger, isInView, reduced } from '../../motion.js';
 import { scramble } from '../../vendor/stellar/fx.js';
 import { scaleX, scaleTo, columns, BAR_H } from './layout.js';
-import { PASS, RESOURCES, isTop, isResourceSort, isPartSort } from './model.js';
+import { PASS, RESOURCES, VIEWS, isTop, isResourceSort, isPartSort } from './model.js';
 
-const ROW_VIEWS = new Set(['total', 'pass', 'parts', 'kinds', 'matrix']);
+const ROW_VIEWS = new Set(VIEWS);
 const TICKS_OF = { total: 'pct', kinds: 'pct', compare: 'pct', pass: 'pass', parts: 'legend', matrix: 'matrix' };
 
 /** Does a switch between these two views change the axis bar? */
@@ -122,6 +125,8 @@ export function createRows({ data, state, computed, list, sortLabel = (k) => k }
     label(kinds, 'lb-kd');
     g(layer, 'lb-cells');
     layer.append(svgEl('path', { class: 'lb-best best-star', d: starPath(0, 0, 7.5, 0.36), opacity: 0 }));
+    // the unlimited line: the gain over the main line (lime), or the part it fell short of (an outline)
+    layer.append(svgEl('rect', { class: 'lb-gain', x: 0, y: 0, width: 0, height: 0 }), svgEl('rect', { class: 'lb-loss', x: 0, y: 0, width: 0, height: 0, opacity: 0 }));
     label(layer, 'lb-dl');
     label(layer, 'lb-sv');
     layer.append(svgEl('path', { class: 'lb-cstar best-star', d: starPath(0, 0, 5.5, 0.36), opacity: 0 }));
@@ -133,6 +138,20 @@ export function createRows({ data, state, computed, list, sortLabel = (k) => k }
   // the measure the total and pass views draw: the total, the part sorted by, or the resource sorted by
   const metricValue = (info) => (state.sort === 'total' ? info.total : info.sortValue);
   const metricBest = () => (isPartSort(state.sort) ? C().best.sort : C().best.total);
+
+  // the main-line value of the measure drawn (the total, or the part sorted by) on the unlimited line, else null;
+  // with custom weights the main-line total is weighed the same way
+  function mainOf(info) {
+    const U = data.unlimited;
+    if (!U) return null;
+    if (state.sort !== 'total') return isPartSort(state.sort) ? U.mainOf(info.id, state.sort) : null;
+    if (!state.custom) return U.mainOf(info.id, 'total');
+    const cats = U.main(info.id)?.categories;
+    const w = C().weights;
+    if (!cats || data.categories.some((c) => cats[c.key] == null)) return null;
+    const sum = data.categories.reduce((a, c) => a + w[c.key], 0) || 1;
+    return data.categories.reduce((a, c) => a + cats[c.key] * w[c.key], 0) / sum;
+  }
 
   function target(info, view, li) {
     const v = info.total;
@@ -154,7 +173,7 @@ export function createRows({ data, state, computed, list, sortLabel = (k) => k }
     // contiguous same-colour segments overlap a little so no hairline seam shows between them
     const lastOn = base.reduce((acc, [a, b], i) => (b - a > 0 ? i : acc), -1);
     const joined = (i, w) => (i < lastOn && w > 0 ? w + 0.75 : w);
-    const T = { segs: [], best: null, pend: false, kinds: null, dl: null, gedge: null };
+    const T = { segs: [], best: null, pend: false, kinds: null, dl: null, gedge: null, gain: null, loss: null };
     const zero = (at, h = BAR_H, y = by) => cats.map(() => ({ x: at, w: 0, y, h, o: 0 }));
     if ((view === 'total' || view === 'pass') && sortKind === 'resource') {
       // by a resource: a model still being tested keeps its hatch; a ranked one without the value gets no bar, only a dash
@@ -172,8 +191,10 @@ export function createRows({ data, state, computed, list, sortLabel = (k) => k }
         T.segs = zero(0);
         T.pend = true;
       } else {
-        T.segs = single(x(mv));
-        if (isTop(mv, metricBest()) && info.status === 'ranked') T.best = { x: x(mv) + 9, y: mid };
+        const main = mainOf(info);
+        T.segs = single(x(main == null ? mv : Math.min(mv, main)));
+        if (isTop(mv, metricBest()) && info.status === 'ranked') T.best = { x: x(main == null ? mv : Math.max(mv, main)) + 9, y: mid };
+        gainTo(T, mv, main, mid, by);
       }
       return T;
     }
@@ -242,17 +263,36 @@ export function createRows({ data, state, computed, list, sortLabel = (k) => k }
       case 'matrix':
         T.segs = base.map(([a, b], i) => ({ x: x(a), w: joined(i, x(b) - x(a)), y: by, h: BAR_H, o: 0 }));
         break;
-      default:
+      default: {
         // total
         if (v == null) {
           T.segs = zero(0);
           T.pend = true;
           break;
         }
-        T.segs = base.map(([a, b], i) => ({ x: x(a), w: joined(i, x(b) - x(a)), y: by, h: BAR_H, o: 1 }));
-        if (isTop(v, C().best.total) && info.status === 'ranked') T.best = { x: x(v) + 9, y: mid };
+        // on the unlimited line the violet bar stops at the main-line total (or at the total when it went down)
+        const main = mainOf(info);
+        const f = main != null && v > 0 ? Math.min(1, main / v) : 1;
+        T.segs = base.map(([a, b], i) => ({ x: x(a * f), w: joined(i, x(b * f) - x(a * f)), y: by, h: BAR_H, o: 1 }));
+        if (isTop(v, C().best.total) && info.status === 'ranked') T.best = { x: x(main == null ? v : Math.max(v, main)) + 9, y: mid };
+        gainTo(T, v, main, mid, by);
+      }
     }
     return T;
+  }
+
+  // the lime gain (or the outlined shortfall) between the main-line value and the unlimited value, the gain written
+  // past the end of the bar (past the best star)
+  function gainTo(T, v, main, mid, by) {
+    if (main == null || v == null) return;
+    const d = round1(v) - round1(main);
+    const lo = x(Math.min(v, main));
+    const hi = x(Math.max(v, main));
+    if (d > 0) T.gain = { x: lo, w: hi - lo, y: by, h: BAR_H };
+    else if (d < 0) T.loss = { x: lo, w: hi - lo, y: by + 0.5, h: BAR_H - 1 };
+    // written past the end when it fits in the plot (a phone-width plot keeps the lime alone; the tip says the gain)
+    const at = hi + (T.best ? 19 : 5);
+    if (at + 34 <= W) T.dl = { x: at, anchor: 'start', text: fmtDiff(d), gain: true };
   }
 
   // ---- small helpers ----
@@ -413,6 +453,37 @@ export function createRows({ data, state, computed, list, sortLabel = (k) => k }
       .attr('height', (d) => d.h)
       .attr('opacity', (d) => d.o);
 
+    // the unlimited line: the lime gain grows out of the end of the violet bar (after it when the row comes in);
+    // going back to the main line it folds into that end; a shortfall is an outline that fades in
+    svg.classList.toggle('is-unl', !!data.unlimited && view === 'total');
+    const gr = svg.querySelector('.lb-gain');
+    if (T.gain) {
+      const was = +gr.getAttribute('width') > 0.5 && mode !== 'enter';
+      if (!was) {
+        gr.setAttribute('x', T.gain.x);
+        gr.setAttribute('y', T.gain.y);
+        gr.setAttribute('height', T.gain.h);
+        gr.setAttribute('width', 0);
+      }
+      const at = mode === 'enter' ? s2 + dShape * 0.8 : was ? s2 : s3;
+      run(d3.select(gr), anim ? at : 0, anim ? (was ? dShape : Math.max(half, Math.round(dur('power') * 0.45))) : 0, was ? ease.mech : ease.snap)
+        .attr('x', T.gain.x)
+        .attr('width', Math.max(0, T.gain.w))
+        .attr('y', T.gain.y)
+        .attr('height', T.gain.h);
+    } else {
+      // folds into the start of the gain (where the violet bar ends)
+      run(d3.select(gr), 0, anim ? out : 0).attr('width', 0);
+    }
+    const lr = svg.querySelector('.lb-loss');
+    if (T.loss) {
+      lr.setAttribute('x', T.loss.x);
+      lr.setAttribute('y', T.loss.y);
+      lr.setAttribute('width', Math.max(0, T.loss.w));
+      lr.setAttribute('height', T.loss.h);
+    }
+    show(lr, !!T.loss, T.loss ? (mode === 'enter' ? s2 + dShape * 0.8 : s3) : 0, T.loss ? half || 0 : out);
+
     // a total of 0 still shows: a short ink stroke on the 0 line (total and breakdown views)
     const zero = svg.querySelector('.bar-zero');
     const zv = barView ? mv : v;
@@ -460,6 +531,8 @@ export function createRows({ data, state, computed, list, sortLabel = (k) => k }
 
     // pass difference label
     const dl = svg.querySelector('.lb-dl');
+    // the gain on the unlimited line is written in the lime ink (a shortfall in the secondary ink)
+    dl.dataset.tone = T.dl?.gain ? (T.dl.text.startsWith('+') ? 'gain' : T.dl.text.startsWith('−') ? 'loss' : 'zero') : '';
     if (T.dl) {
       const shown = +dl.getAttribute('opacity') > 0.5 && mode !== 'switch';
       const apply = () => {
@@ -680,16 +753,19 @@ export function createRows({ data, state, computed, list, sortLabel = (k) => k }
       }
       if (view === 'kinds') return `${name} │ ${t('common.kind.standard')} ${fmtScore(info.std)} │ ${t('common.kind.design')} ${fmtScore(info.des)}`;
       if ((view === 'total' || view === 'pass') && isResourceSort(state.sort)) return `${name} │ ${sortLabel(state.sort)} ${info.sortValue == null ? DASH : RESOURCES[state.sort].fmt(info.sortValue)} │ ${totalLabel} ${fmtScore(info.total)}`;
+      // on the unlimited line the total view also says the main-line value and the gain
+      const main = view === 'total' ? mainOf(info) : null;
+      const vs = (val) => (main == null || val == null ? '' : ` │ ${t('leaderboard.unl.tipVs', { main: fmtScore(main), gain: fmtDiff(round1(val) - round1(main)) })}`);
       if ((view === 'total' || view === 'pass') && isPartSort(state.sort)) {
         const mv = info.sortValue;
         const what = sortLabel(state.sort);
         if (mv == null) return `${name} │ ${what} ${t('common.score.none')} │ ${totalLabel} ${fmtScore(info.total)}`;
         if (view === 'pass') return `${name} │ ${what} ${fmtScore(mv)} − ${PASS} = ${fmtDiff(round1(mv) - PASS)} │ ${totalLabel} ${fmtScore(info.total)}`;
-        return `${name} │ ${what} ${fmtScore(mv)}${info.sortRank != null ? ` │ ${fmtRankOf(info.sortRank, C().order.filter((id) => C().info.get(id)?.sortRank != null).length)}` : ''} │ ${totalLabel} ${fmtScore(info.total)}`;
+        return `${name} │ ${what} ${fmtScore(mv)}${vs(mv)}${info.sortRank != null ? ` │ ${fmtRankOf(info.sortRank, C().order.filter((id) => C().info.get(id)?.sortRank != null).length)}` : ''} │ ${totalLabel} ${fmtScore(info.total)}`;
       }
       if (view === 'pass') return `${name} │ ${fmtScore(info.total)} − ${PASS} = ${fmtDiff(round1(info.total) - PASS)}`;
       if (view === 'matrix') return `${name} │ ${totalLabel} ${fmtScore(info.total)}`;
-      return `${name} │ ${totalLabel} ${fmtScore(info.total)}${info.totalRank != null ? ` │ ${fmtRankOf(info.totalRank, C().order.filter((id) => C().info.get(id)?.totalRank != null).length)}` : ''}`;
+      return `${name} │ ${totalLabel} ${fmtScore(info.total)}${vs(info.total)}${info.totalRank != null ? ` │ ${fmtRankOf(info.totalRank, C().order.filter((id) => C().info.get(id)?.totalRank != null).length)}` : ''}`;
     },
   };
 }

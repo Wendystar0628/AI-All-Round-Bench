@@ -15,6 +15,7 @@
 //   const mx = createMatrix({ data, cats: data.categories, last: 'total', label: '成绩矩阵' });
 //   panel.append(mx.el); mx.refresh();
 //   mx.art() / mx.index()                   存为图片: the matrix drawn from the data, every shown model (charts/art.js), and the task key
+//   mx.reset()                              the data object now holds other models or scores (排行总榜的「不限时」): redraw every row
 import { h } from '../core/dom.js';
 import { t, pick } from '../core/i18n.js';
 import { modelName, vendorIcon, modelLabel, categoryIcon } from '../core/names.js';
@@ -41,7 +42,8 @@ export function createMatrix({ data, cats, last = 'total', label = '' }) {
   const state = { sort: null };
 
   // the best of each column (ties all marked), among the scored cells
-  const best = new Map(all.map((c) => [c, Math.max(...rankBy(data, by(c)).filter((e) => e.ranked).map((e) => e.value))]));
+  const bests = () => new Map(all.map((c) => [c, Math.max(...rankBy(data, by(c)).filter((e) => e.ranked).map((e) => e.value))]));
+  let best = bests();
 
   // ---------- head ----------
   const heads = new Map();
@@ -233,6 +235,12 @@ export function createMatrix({ data, cats, last = 'total', label = '' }) {
     refresh,
     art,
     index,
+    reset() {
+      best = bests();
+      for (const tr of rows.values()) tr.remove();
+      rows.clear();
+      refresh();
+    },
     get sort() {
       return state.sort;
     },

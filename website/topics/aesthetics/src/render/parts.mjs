@@ -5,7 +5,7 @@
 // 二等是排过的名字（型号名、评委名、小节标题，只借两三样手法）；三等是正文、说明、标签，一律干净。
 // 纸物件（票、纸签、图版白边）用同一张纸纹和短而实的接触阴影，不用 UI 卡片投影。
 import { esc, fmtBytes, pad2 } from './context.mjs';
-import { AE, AEOrn, COLOR, HERO, LOCKUP_URL, hasConstellation, hasGlyph, linkOf, litPortrait, lockupItem, lockupPlace } from './design.mjs';
+import { AE, AEOrn, COLOR, LOCKUP_URL, hasConstellation, hasGlyph, linkOf, litPortrait, lockupItem, lockupPlace } from './design.mjs';
 
 const f2 = (n) => (+n).toFixed(2);
 const ratioOf = (image) => image.width / image.height;
@@ -101,15 +101,14 @@ export function lockup(ctx, entry) {
  *   mini-ink    纸上：主角字一点箔 + 题名墨色（星座的悬停纸签）
  *   stamp       书脊上的烫印（主角卷：箔压进布里）
  *   stamp-blind 书脊上的素压（其余几卷：只比布亮一点）
- * 这一题的锁定还没有时，把主角件（令牌里的 hero，不在题名里时用 design.mjs HERO）点上箔色，其余是宋体 700 的题名。
+ * 这一题的锁定还没有时，把主角件（令牌里这一题的 hero，在题名里时）点上箔色，其余是宋体 700 的题名。
  */
 export function miniLockup(ctx, entry, { cls = '', form = 'mini' } = {}) {
   const c = `ae-mini${cls ? ` ${cls}` : ''}`;
   const fm = ctx.lang === 'zh' ? lockupItem(entry.key)?.forms?.[form] : null;
   if (fm) return `<img class="${c} ae-mini-img is-${form}" src="${lkFile(fm.file)}" width="${fm.w}" height="${fm.h}" alt="${esc(entry.name)}" decoding="async">`;
   if (ctx.lang === 'en') return `<span class="${c} is-en">${esc(ctx.nameOf(entry))}</span>`;
-  const sk = entry.category?.skin?.hero;
-  const [a, h, b] = splitHero(entry.name, sk && entry.name.includes(sk) ? sk : HERO[entry.key]);
+  const [a, h, b] = splitHero(entry.name, entry.category?.skin?.hero);
   return `<span class="${c} is-text is-${form}">${esc(a)}${h ? `<b class="ae-foil">${esc(h)}</b>` : ''}${esc(b)}</span>`;
 }
 
@@ -358,7 +357,7 @@ export function obsCard(ctx, { href, cat = null, title, sub, stub, stubEn = '', 
  */
 export function ticket(ctx, w) {
   const cat = w.task.category;
-  const style = `--stub:${cat.skin.deep}`;
+  const style = `--stub:${cat.skin.worldDeep}`;
   const top = `<span class="ae-card-top" aria-hidden="true"><span>No. ${pad2(cat.no)} · ${esc(w.model.short ?? w.model.name)}</span><span>${esc(ctx.t('common.card.admit'))}</span></span>`;
   if (!cat.download) {
     return `<div class="ae-ticket is-off" style="${style}">

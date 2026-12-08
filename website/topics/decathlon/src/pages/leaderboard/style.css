@@ -393,11 +393,6 @@
   fill: var(--text-cyan);
   font-weight: 700;
 }
-.ax-pass-label {
-  fill: var(--text-cyan);
-  font-size: 10.5px;
-  font-weight: 700;
-}
 .ax-right-t {
   fill: var(--st-ink-2);
   font-size: 11px;
@@ -1415,5 +1410,173 @@
   }
   .fr-title {
     font-size: 14px;
+  }
+}
+
+/* ---------- 不限时 (the unlimited line, core/unlimited.js) ----------
+   The switch heads the toolbar: a control button (ui.css「controls」) with a small track whose knob slides right
+   and whose groove turns lime when on — lime is what the unlimited run added, on the bars too. On, the button
+   wears the current mark like any open mode. */
+.lb-run {
+  gap: 0.6rem;
+  padding-inline: 0.75rem 0.65rem;
+}
+.lb-run-k {
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+.lb-run-track {
+  position: relative;
+  flex: none;
+  width: 2.1rem;
+  height: 1.05rem;
+  box-shadow: inset 0 0 0 1px var(--st-ink);
+  background: var(--st-paper);
+  transition: background-color var(--dur-row, 0.16s) var(--st-ease);
+}
+.lb-run-knob {
+  position: absolute;
+  top: 0.2rem;
+  left: 0.2rem;
+  width: 0.65rem;
+  height: 0.65rem;
+  background: var(--st-ink-2);
+  transition:
+    transform 0.22s var(--st-mech),
+    background-color 0.16s var(--st-ease);
+}
+.lb-run[aria-checked='true'] {
+  --fill: var(--st-wash);
+  box-shadow:
+    inset var(--st-bar-w) 0 0 var(--st-orbit),
+    inset 0 0 0 1px var(--st-ink);
+}
+.lb-run[aria-checked='true'] .lb-run-track {
+  background: var(--g-500);
+}
+.lb-run[aria-checked='true'] .lb-run-knob {
+  transform: translateX(1.05rem);
+  background: var(--st-on-flare);
+}
+@media (prefers-reduced-motion: reduce) {
+  .lb-run-knob {
+    transition: none;
+  }
+}
+/* the switch stands apart from the modes: a hairline after it */
+.page-leaderboard .tb-lead,
+.page-unlimited .tb-lead {
+  display: flex;
+  align-items: center;
+  padding-right: 1rem;
+  border-right: 1px solid var(--st-rule);
+}
+.tb-lead[hidden] {
+  display: none;
+}
+
+/* the bars on the unlimited line: the timed score in violet (the standard-kind lime is kept for the gain),
+   the gain in lime with an ink edge right after it, a shortfall as a dashed outline */
+.lb-list .lb-svg.is-unl[data-look='total'] .lb-seg {
+  fill: var(--series);
+  stroke: none;
+}
+.lb-list .mrow:is(:hover, :focus-within, .is-checked) .lb-svg.is-unl[data-look='total'] .lb-seg {
+  fill: var(--series-deep);
+  stroke: none;
+}
+.lb-gain {
+  fill: var(--g-500);
+  stroke: var(--lime-edge);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+  transition: fill 0.16s var(--st-ease);
+}
+.mrow:is(:hover, :focus-within, .is-checked) .lb-gain {
+  fill: var(--g-600);
+}
+.lb-loss {
+  fill: none;
+  stroke: var(--st-ink-2);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+  shape-rendering: crispEdges;
+}
+.lb-svg:not([data-look='total']) :is(.lb-gain, .lb-loss) {
+  display: none;
+}
+.lb-dl[data-tone='gain'] .lb-lab-t {
+  fill: var(--text-lime);
+  font-weight: 800;
+}
+.lb-dl[data-tone='loss'] .lb-lab-t,
+.lb-dl[data-tone='zero'] .lb-lab-t {
+  fill: var(--st-ink-2);
+}
+/* the times in the resource cells: the whole time as the main figure, the timed one and the ratio quieter */
+.lb-board.is-unl .mrow-cost .lb-time-v {
+  color: var(--st-ink-2);
+}
+.lb-board.is-unl .mrow-tok .lb-time-v {
+  font-size: 0.95rem;
+}
+.lb-ratio-v {
+  font-weight: 700;
+}
+/* the legend of the unlimited bars */
+.lb-unl-key {
+  display: inline-block;
+  width: 0.95rem;
+  height: 0.6rem;
+  flex: none;
+}
+.lb-unl-key.is-main {
+  background: var(--series);
+}
+.lb-unl-key.is-gain {
+  background: var(--g-500);
+  box-shadow: inset 0 0 0 1px var(--lime-edge);
+}
+.lb-unl-key.is-loss {
+  box-shadow: none;
+  border: 1px dashed var(--st-ink-2);
+}
+.lb-unl-legend .cost-legend-item:last-child:not(:has(.lb-unl-key)) {
+  color: var(--st-ink-2);
+}
+/* the notice while the unlimited line is on: the flag in lime like the bars' gain */
+.lb-notice-run {
+  max-width: 62rem;
+}
+.lb-notice-run > a.st-btn {
+  margin-left: auto;
+  flex: none;
+}
+.lb-run-notice:empty {
+  display: none;
+}
+.lb-run-notice {
+  margin: 0.9rem 0 0;
+}
+.lb-unl-foot .cost-note-line + .cost-note-line {
+  margin-top: 0.35rem;
+}
+/* phone width on the unlimited line: the one resource cell under the score is the total time, not the timed one */
+@media (max-width: 599px) {
+  .page-leaderboard .lb-board.is-unl .mrow > .mrow-cost {
+    display: none;
+  }
+  .page-leaderboard .lb-board.is-unl .mrow > .mrow-tok {
+    display: flex;
+    grid-column: 5;
+    grid-row: 2;
+    justify-content: flex-end;
+    align-self: center;
+    min-width: 0;
+    padding-left: 0;
+  }
+  .page-leaderboard .lb-board.is-unl .mrow > .mrow-tok .lb-time-v {
+    font-size: 0.78rem;
+    white-space: nowrap;
   }
 }

@@ -66,8 +66,3 @@ export function fmtInt(n) {
 export function fmtRankOf(rank, of) {
   return rank == null ? DASH : t('common.score.rankShort', { n: rank, of });
 }
-
-/** "第 1 名" / "Rank 1"; null -> "评测中" */
-export function fmtRankLabel(rank) {
-  return rank == null ? t('common.score.pending') : t('common.score.rank', { n: rank });
-}

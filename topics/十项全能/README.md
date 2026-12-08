@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/readme/hero.png" width="100%" alt="AI十项全能·定时挑战赛（AI Decathlon · Timed Challenge）：10 个类别、13 道题及各题限时"></p>
+<p align="center"><img src="assets/readme/hero.png" width="100%" alt="AI十项全能（AI Decathlon）：定时与不限时两种测法，10 个类别、13 道题及各题限时"></p>
 
 <p align="center"><b>在线排行榜：<a href="https://octathlon.wendystars.com/decathlon/">octathlon.wendystars.com/decathlon</a></b></p>
 

@@ -11,7 +11,7 @@ export function getRoute(body = document.body) {
   const id = d.id || '';
   const [category, task] = page === 'task' ? id.split('/') : [];
   return {
-    page, // home | leaderboard | categories | about | faq | tasks | task | model | zeros
+    page, // home | leaderboard | unlimited | categories | about | faq | tasks | task | model | zeros
     lang, // zh | en
     id, // model id on a model page, "<category>/<task>" on a task page, '' elsewhere
     category: category || null,
@@ -58,6 +58,8 @@ export const VIDEOS = 'https://space.bilibili.com/241360459/lists/9500819?type=s
 export const links = {
   home: (o) => href('', o),
   leaderboard: (query, o) => href('leaderboard/', { ...o, query }),
+  /** 不限时榜（data/unlimited.json 有型号时才有这一页） */
+  unlimited: (o) => href('unlimited/', o),
   categories: (category, o) => href('categories/', { ...o, hash: category || '' }),
   about: (anchor, o) => href('about/', { ...o, hash: anchor || '' }),
   faq: (anchor, o) => href('faq/', { ...o, hash: anchor || '' }),

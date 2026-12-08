@@ -44,29 +44,21 @@ export function loadData() {
   return dataPromise;
 }
 
-/** search.json items: [{ type, id, name, en, short, short_en, terms, py, pyi, category, page, parent, href }] */
+/** search.json items: [{ type, id, name, en, short, short_en, terms, py, pyi, category, parent }] */
 export function loadSearch() {
-  return fetchJSON('search').then((s) => (Array.isArray(s) ? s : s.items ?? []));
+  return fetchJSON('search').then((s) => s.items);
 }
 
 function derive(models, cats, sc) {
-  const scores = sc?.scores ?? {};
-  const categories = cats.map((c) => ({
-    ...c,
-    kind: c.kind ?? c.tasks?.[0]?.kind ?? 'standard',
-    tasks: (c.tasks ?? []).map((t) => ({ ...t, category: t.category ?? c.key, path: t.path ?? `${c.key}/${t.key}` })),
-  }));
-  let n = 0;
-  const tasks = categories.flatMap((c) => c.tasks).map((t) => ({ ...t, no: t.no ?? ++n }));
-  tasks.sort((a, b) => a.no - b.no);
-  // keep category.tasks pointing at the same objects as the flat list
+  const scores = sc.scores;
+  // copies, so the cached files stay as fetched; category.tasks and the flat list hold the same task objects
+  const categories = cats.map((c) => ({ ...c, tasks: c.tasks.map((t) => ({ ...t })) }));
+  const tasks = categories.flatMap((c) => c.tasks).sort((a, b) => a.no - b.no);
   const byTask = new Map(tasks.map((t) => [t.key, t]));
-  for (const c of categories) c.tasks = c.tasks.map((t) => byTask.get(t.key));
 
   const byModel = new Map(models.map((m) => [m.id, m]));
   const byCat = new Map(categories.map((c) => [c.key, c]));
-  const order = (sc?.order ?? models.map((m) => m.id)).filter((id) => byModel.has(id));
-  for (const m of models) if (!order.includes(m.id)) order.push(m.id);
+  const order = sc.order.filter((id) => byModel.has(id));
 
   const vendorMap = new Map();
   for (const m of models) {
@@ -83,7 +75,7 @@ function derive(models, cats, sc) {
   }
 
   return {
-    updated: sc?.updated ?? '',
+    updated: sc.updated ?? '',
     models,
     order,
     categories,
@@ -91,8 +83,8 @@ function derive(models, cats, sc) {
     scores,
     vendors,
     kinds,
-    costSource: sc?.cost_source ?? null,
-    notice: sc?.notice ?? null,
+    costSource: sc.cost_source,
+    notice: sc.notice,
     model: (id) => byModel.get(id),
     category: (key) => byCat.get(key),
     task: (key) => byTask.get(key),

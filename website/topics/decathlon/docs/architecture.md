@@ -9,11 +9,12 @@
 - 型号身份取自仓库根目录的 `models.json`，参测登记取自 `topics/十项全能/参测.json`；题序、权重、限时取自 `topics/十项全能/专题.json`，双语文案和搜索别名取自 `meta/tasks_meta.json`。
 - 正式成绩是 `publish/confirmed.json` 的确认快照，暂停公示是 `publish/notice.json`，0 分原因是 `publish/zero-reasons.json`。
 - 总站卡片的主色写在 `meta/card.json`（`accent`）。
+- 不限时成绩 `unlimited.json` 由 `export.py` 的 `build_unlimited` 从本机 `orchestrator/if-line/decathlon/unlimited/`（`registry.json`、`runs/<型号>/<题>/grading/state.json`、`report.md`）只读导出；放哪几期写在 `meta/unlimited.json` 的 `batches`（可加 `exclude`）。算法见 `docs/unlimited.md`。
 
 ## 二、页面与路由
 
 - 每种页面一个 HTML 模板，放在 `pages/<类型>.html`；对应一个脚本入口 `src/pages/<类型>/main.js`。
-  - 页面类型：`home`、`leaderboard`、`categories`、`about`、`faq`、`tasks`、`task`、`model`、`zeros`。
+  - 页面类型：`home`、`leaderboard`、`unlimited`、`categories`、`about`、`faq`、`tasks`、`task`、`model`、`zeros`。
 - 构建时由 `vite.config.js` 里的路由插件，按模板和 `data/*.json` 生成每个路由的 HTML：
   - 中文版在 `/decathlon/`，英文版在 `/decathlon/en/`；
   - 中文题目页位于 `/decathlon/tasks/<类别>/<题目>/`；
@@ -31,7 +32,7 @@ website/topics/decathlon/
   data/                  导出插件的产物（数据方）
   public/                字体、星图底纹、厂商图标、类别图标、装饰，由同步脚本从 topics/十项全能/设计 和 assets/厂商图标 拷入（骨架方）
   src/
-    core/                取数、i18n、路由信息、主题、网址参数和本地存储、格式化（模型名加推理强度）（骨架方）
+    core/                取数、i18n、路由信息、网址参数和本地存储、格式化（模型名加推理强度）、不限时成绩（骨架方）
     shell/               命令栏（含回总站入口）、全站搜索、快捷键表、模型侧面板、页脚、深浅和语言切换（骨架方）
     charts/              共用的星盘、导出图片、配色取值、坐标轴工具（骨架方）
     ui/                  共用的模型行、工具条（厂商筛选、搜模型、勾选对比）、数据下载（骨架方）

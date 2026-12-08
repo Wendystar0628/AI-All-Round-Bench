@@ -242,7 +242,8 @@ function render() {
         'section.site-sd-group',
         { role: 'group', 'aria-label': t('common.search.pages') },
         h('p.site-sd-group-head', h('span.st-eyebrow.slash', t('common.search.pages'))),
-        NAV.map((n) =>
+        // a page shown only with its data (不限时榜) is listed when the command bar has it
+        NAV.filter((n) => !n.when || document.querySelector(`[data-nav="${n.key}"]`)).map((n) =>
           h('div', { role: 'presentation', class: 'is-new', style: { '--i': i++ } }, option({
             href: links[n.key](),
             icon: h('span.icon', { style: { '--icon': `url("${iconURL.decor('star/star-solid')}")` }, 'aria-hidden': 'true' }),

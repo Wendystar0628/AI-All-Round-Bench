@@ -5,8 +5,8 @@
 //   const side = aside({ toc, ledger, extra });   // into [data-slot="aside"]
 //   wireToc(side.nav);                             // after the page is rendered
 //   wireAnchors(paper);                            // in-page links scroll and land
-import { h, t, lang, categoryIcon, iconURL } from '../core/index.js';
-import { dur, reduced, calm } from '../motion.js';
+import { h, t, categoryIcon, iconURL } from '../core/index.js';
+import { reduced, calm } from '../motion.js';
 
 const shellH = () => document.querySelector('[data-shell="bar"]')?.getBoundingClientRect().height ?? 54;
 
@@ -234,8 +234,3 @@ export function emptyState(text, { decor } = {}) {
     h('p', text),
   );
 }
-
-/** The site's language: zh pages show the English eyebrow; en pages a label. */
-export const isEn = () => lang === 'en';
-
-export { dur };

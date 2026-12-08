@@ -2,12 +2,12 @@
 from datetime import date
 import math
 from pathlib import Path
+import re
 
 from export_core import (
     date_of, item, load_confirmed, public_cost, public_fields, public_model, read_json,
     registry, save_confirmed, session, write_json, write_stems,
 )
-import contracts
 import layout
 
 
@@ -112,15 +112,14 @@ def build_zeros(ctx, models, scores, categories):
 
 def build_search(models, categories, sections):
     items = [item('model', m['id'], m['name'], m['name'], m['short'],
-                  [*m.get('aliases', []), m['vendor'], m['agent'], m['key']], f'/models/{m["id"]}/')
+                  [*m.get('aliases', []), m['vendor'], m['agent'], m['key']])
              for m in models]
     items += [item('task', t['key'], t['name'], t['name_en'], t['short'], [t['short_en'], *t['_terms']],
-                   f'/tasks/{c["key"]}/{t["key"]}/', category=c['key'], short_en=t['short_en'])
+                   category=c['key'], short_en=t['short_en'])
               for c in categories for t in c['tasks']]
-    items += [item('category', c['key'], c['name'], c['en'], c['short'], [c['short_en']], f'/categories/#{c["key"]}',
-                   short_en=c['short_en'])
+    items += [item('category', c['key'], c['name'], c['en'], c['short'], [c['short_en']], short_en=c['short_en'])
               for c in categories]
-    items += [item('section', s['id'], s['name'], s['en'], s['name'], [], f'/about/#{s["id"]}', page='about',
+    items += [item('section', s['id'], s['name'], s['en'], s['name'], [],
                    **({'parent': s['parent']} if s.get('parent') else {}))
               for s in sections]
     return {'items': items}
@@ -144,29 +143,14 @@ def complete_record(record, categories):
 
 
 def display_order(graders, labels):
-    # The published profile order applies to regular graders. A paired result
-    # inherits its public label and follows the direct graders on the page.
+    # The graders whose results count for the site: those with a label in
+    # meta/graders.json, direct graders first, then paired results under their
+    # label, in the file's order. The site shows task scores only; graders give
+    # the anomaly notes (anonymous) and the update times.
     order = {name: i for i, name in enumerate(labels)}
-    return sorted(graders.items(), key=lambda entry: (
+    shown = [entry for entry in graders.items() if entry[1]['public_name'] in order]
+    return sorted(shown, key=lambda entry: (
         entry[0] != entry[1]['public_name'], order[entry[1]['public_name']]))
-
-
-def grader_scores(topic, task, graders, labels):
-    """Keep one grader's main items and the performance receipts common to both views."""
-    if task.group != 'design':
-        return []
-    main = [(key, g) for key, g in graders if 'main' in g['phase'].split('+') and g['items']]
-    if len(main) < 2:
-        return []
-    composer = contracts.resolve(contracts.COMPOSERS, topic.manifest['evaluation']['composers'][task.group])
-    performance = {key + '/performance': dict(g, phase='performance') for key, g in graders
-                   if g['role'] == 'main' and 'performance' in g['phase'].split('+')}
-    result = []
-    for key, g in main:
-        scored = composer(task, {key: dict(g, phase='main'), **performance})
-        if scored['score'] is not None:
-            result.append({'name': labels[g['public_name']], 'score': one(scored['score'])})
-    return result
 
 
 def pending_state(ctx, model, name, row):
@@ -212,8 +196,6 @@ def model_record(ctx, model, categories, labels):
             if row['state'] == 'done' and row['score'] is not None:
                 tasks[task.key] = one(row['score'])
                 done.add(task.name)
-                if parts := grader_scores(ctx.topic, task, graders, labels):
-                    detail['graders'] = parts
                 stamp = latest_result_time(task, model['key'], graders)
                 if stamp is not None:
                     newest = stamp if newest is None else max(newest, stamp)
@@ -342,6 +324,152 @@ def topic_card(ctx, models, scores):
     }
 
 
+def report_times(path):
+    """{(型号, 题名): (原作答分钟, 合计分钟)} from the if-line report.md (run.py report): one `## 型号` section per model,
+    one table row per task; 「60.0（限时）」 reads as 60.0, a dash as None."""
+    def minutes(cell):
+        match = re.match(r'\d+(?:\.\d+)?', cell)
+        return float(match.group()) if match else None
+
+    times, variant = {}, None
+    if not path.is_file():
+        return times
+    for line in path.read_text(encoding='utf-8').splitlines():
+        if line.startswith('## '):
+            variant = line[3:].strip()
+        elif variant and line.startswith('| ') and not line.startswith('| 题目'):
+            cells = [c.strip() for c in line.strip().strip('|').split('|')]
+            if len(cells) >= 5:
+                times[(variant, cells[0])] = (minutes(cells[2]), minutes(cells[4]))
+    return times
+
+
+def build_unlimited(ctx, models, scores, categories):
+
+    """unlimited.json: the 不限时 line (orchestrator/if-line/<topic>/unlimited), for the batches listed in
+    meta/unlimited.json. A model continued its own timed answers, each task up to the registry's total_cap_minutes
+    (the timed part included), graded again by the same guide. Task scores come from runs/<型号>/<题名>/grading/
+    state.json; a task the line did not reopen keeps the model's site score only when that score is already full.
+    Totals, kinds and categories go through the topic's own aggregation, exactly as the main line; gains are the
+    one-decimal unlimited value minus the one-decimal main value shown on the site. Times come from report.md
+    (原作答, 合计); a task not reopened keeps its timed answering time from the main line's usage records.
+    A model under `compared` (meta/unlimited.json) continued answers of another effort than its site row: its scores,
+    the timed scores it is compared with and its times come from that file in the line's folder (a task past the cap
+    is graded on its snapshot at the cap), and its record carries that effort."""
+    import usage  # read only: the timed answering time of a task the line did not reopen
+    config = read_json(ctx.project / 'meta' / 'unlimited.json')
+    root = layout.BENCH / 'orchestrator' / 'if-line' / ctx.topic.id / config.get('condition', 'unlimited')
+    empty = {'updated': None, 'cap_minutes': None, 'order': [], 'scores': {}}
+    reg_path = root / 'registry.json'
+    if not reg_path.is_file():
+        return empty
+    reg = read_json(reg_path)
+    batches = set(config.get('batches', []))
+    skip = set(config.get('exclude', []))
+    wanted = [k for k, v in reg.get('variants', {}).items() if v.get('batch', 1) in batches and k not in skip]
+    by_key = {m['key']: m for m in models}
+    times = report_times(root / 'report.md')
+    evaluation = ctx.topic.evaluation
+    keys = [(c, t) for c in categories for t in c['tasks']]
+    records, stamps = {}, []
+
+    def record_of(per, shown, task_time):
+        """One model's record: its scores aggregated as on the main line, the timed values it is compared with
+        (main), the gains and the times."""
+        overall = evaluation._aggregate(per)
+        record = {
+            'total': one(overall['total']),
+            'kinds': {g['key']: one(overall['groups'][g['key']]) for g in ctx.topic.groups},
+            'categories': {c['key']: one(overall['categories'][c['key']]) for c in categories},
+            'tasks': {t['key']: one(per[t['_source']]['score']) for c, t in keys},
+            'status': 'ranked',
+            'done': len(keys),
+        }
+
+        def gain(a, b):
+            return None if a is None or b is None else one(a - b)
+        record['main'] = shown
+        record['gain'] = {
+            'total': gain(record['total'], shown['total']),
+            **{part: {k: gain(record[part][k], shown[part].get(k)) for k in record[part]}
+               for part in ('kinds', 'categories', 'tasks')},
+        }
+        original = sum(v['original'] for v in task_time.values())
+        total = sum(v['total'] for v in task_time.values())
+        record['time'] = {'original': round(original, 1), 'total': round(total, 1), 'ratio': round(total / original, 2)}
+        record['task_time'] = task_time
+        return record
+
+    for variant in wanted:
+        model = by_key.get(variant)
+        main = scores['scores'].get(model['id']) if model else None
+        if main is None or main.get('status') != 'ranked':
+            continue
+        per, task_time, ended, missing = {}, {}, [], []
+        for c, t in keys:
+            name = t['_source']
+            run = root / 'runs' / variant / name
+            state_file = run / 'grading' / 'state.json'
+            state = read_json(state_file) if state_file.is_file() else {}
+            original, total = times.get((variant, name), (None, None))
+            if state.get('state') == 'done' and isinstance(state.get('score'), (int, float)):
+                per[name] = {'score': float(state['score']), 'state': 'done'}
+                if state.get('ended'):
+                    ended.append(state['ended'])
+                kept = False
+            elif not run.exists() and main['tasks'].get(t['key']) == 100:
+                # full marks within the time limit: the line had nothing to continue
+                per[name] = {'score': 100.0, 'state': 'done'}
+                original = total = usage.task_runtime(ctx.topic.id, variant, name)['minutes']
+                kept = True
+            else:
+                missing.append(name)
+                continue
+            if original is None or total is None:
+                missing.append(name)
+                continue
+            task_time[t['key']] = {'original': round(original, 1), 'total': round(total, 1),
+                                   'ratio': round(total / original, 2) if original else None,
+                                   **({'kept': True} if kept else {})}
+        if missing:
+            print(f'不限时：{variant} 还缺 {"、".join(missing)}，暂不导出')
+            continue
+        shown = {'total': main['total'], 'kinds': main['kinds'], 'categories': main['categories'], 'tasks': main['tasks']}
+        records[model['id']] = record_of(per, shown, task_time)
+        stamps += ended
+    for variant, spec in config.get('compared', {}).items():
+        model = by_key.get(variant)
+        if not model or (scores['scores'].get(model['id']) or {}).get('status') != 'ranked':
+            continue
+        compared = read_json(root / spec['file'])
+        cap = reg.get('total_cap_minutes')
+        per, base, task_time = {}, {}, {}
+        for c, t in keys:
+            name = t['_source']
+            row = compared['tasks'][name]
+            score = row['unlimited']
+            if score == 'snapshot':
+                score = read_json(root / 'runs' / compared['snapshot_variant'] / name / 'grading' / 'state.json')['score']
+            per[name] = {'score': float(score), 'state': 'done'}
+            base[name] = {'score': float(row['max_timed']), 'state': 'done'}
+            original = min(row['original_minutes'], ctx.topic.tasks[name].minutes)
+            total = min(row['total_minutes'], cap) if cap else row['total_minutes']
+            task_time[t['key']] = {'original': round(original, 1), 'total': round(total, 1), 'ratio': round(total / original, 2)}
+        timed = evaluation._aggregate(base)
+        shown = {'total': one(timed['total']),
+                 'kinds': {g['key']: one(timed['groups'][g['key']]) for g in ctx.topic.groups},
+                 'categories': {c['key']: one(timed['categories'][c['key']]) for c in categories},
+                 'tasks': {t['key']: one(base[t['_source']]['score']) for c, t in keys}}
+        records[model['id']] = record_of(per, shown, task_time) | {'effort': spec['effort']}
+    order = rank_records(records, categories) if records else []
+    return {
+        'updated': max(stamps)[:10] if stamps else None,
+        'cap_minutes': reg.get('total_cap_minutes'),
+        'order': order,
+        'scores': {i: records[i] for i in order},
+    }
+
+
 def export(ctx, out: Path, formal: bool) -> dict:
     categories, sections = load_tasks(ctx)
     models, scores = confirmed_data(ctx, categories) if formal else live_data(ctx, categories)
@@ -352,6 +480,7 @@ def export(ctx, out: Path, formal: bool) -> dict:
     write_json(out / 'models.json', models)
     write_json(out / 'search.json', build_search(models, categories, sections))
     write_json(out / 'zeros.json', build_zeros(ctx, models, scores, categories))
+    write_json(out / 'unlimited.json', build_unlimited(ctx, models, scores, categories))
     if static:
         tasks = [c | {'tasks': [{k: v for k, v in t.items() if not k.startswith('_')} for t in c['tasks']]}
                  for c in categories]

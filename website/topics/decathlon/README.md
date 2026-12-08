@@ -1,13 +1,13 @@
 # 十项全能专题网站 `website/topics/decathlon`
 
-「AI十项全能·定时挑战赛」专题网站的源码：Vite 8 多页静态站，原生 JS 模块，图表用 D3 v7 画 SVG。它是一个独立的站点项目，遵守 `website/README.md` 的站点项目契约。设计以本项目的 `docs/` 为准，分工约定见 `docs/architecture.md`。本文是各页负责人的主要参考：怎么跑、路由怎么来、谁改哪里、共用部件的 API。
+「AI十项全能」专题网站的源码：Vite 8 多页静态站，原生 JS 模块，图表用 D3 v7 画 SVG。它是一个独立的站点项目，遵守 `website/README.md` 的站点项目契约。设计以本项目的 `docs/` 为准，分工约定见 `docs/architecture.md`。本文是各页负责人的主要参考：怎么跑、路由怎么来、谁改哪里、共用部件的 API。
 
 ## 一、运行与构建
 
 ```sh
 cd website/topics/decathlon
 npm install            # 只需一次（vite@8、d3@7）
-npm run dev            # 开发服务器 http://localhost:5188/ ，改页面模板、i18n、数据会整页刷新
+npm run dev            # 开发服务器 http://localhost:5180/ （.claude/launch.json 的 decathlon-dev 用 5188），改页面模板、i18n、数据会整页刷新
 npm run sync           # 只同步素材（dev 和构建前会自动跑）
 ```
 
@@ -24,6 +24,7 @@ npm run sync           # 只同步素材（dev 和构建前会自动跑）
 |---|---|---|
 | `/`、`/en/` | `home` | 空 |
 | `/leaderboard/` | `leaderboard` | 空 |
+| `/unlimited/` | `unlimited` | 空（不限时榜，`data/unlimited.json` 有型号时才生成；命令栏的「不限时榜」同样，见 `docs/unlimited.md`） |
 | `/categories/` | `categories` | 空 |
 | `/about/` | `about` | 空 |
 | `/faq/` | `faq` | 空（猜你想问，内容在 `content/<lang>/faq.json`） |
@@ -67,13 +68,12 @@ website/topics/decathlon/
     core/  shell/  charts/  ui/  styles/  motion.js     骨架方
     reading/                 阅读页工具：左栏与目录 reading.js/.css、长文 rich.js（块与行内标记、代码块）、公式 tex.js（TeX 转 MathML，不依赖 DOM）、content.js、图示 figs/（说明页、题目详情、题目页共用）
     i18n/zh/common.json  i18n/en/common.json            骨架方
-    i18n/<zh|en>/<页面类型>.json                         各页负责人（已建好空壳）
+    i18n/<zh|en>/<页面类型>.json                         各页负责人
     pages/<类型>/main.js 及本页的样式和部件               各页负责人
   content/                   说明页、猜你想问（faq.json，格式见 src/pages/faq/model.js）和题目页的长文（阅读页负责人）
 ```
 
 - 各页负责人只改：`pages/<自己的类型>.html` 的 `<main>`、`src/pages/<自己的类型>/`、`src/i18n/*/<自己的类型>.json`、`content/` 下自己的文件。
-- 现在 `src/pages/*/main.js` 里是骨架方的占位演示（首页星盘和前五名、总榜工具条和模型行、模型页星盘），整页替换即可。
 - 共用部件不够用时，先在自己的页面目录里扩展，在交付说明里写明，最后由整合方并入。
 - 本页样式写在 `src/pages/<类型>/` 下，从 `main.js` 里 `import './style.css'`。颜色只用 `--st-*` 和下文的站点变量，不写死色值；只做布局时不必重复部件样式。
 - D3 一律从 `src/charts/d3.js` 引入（`import * as d3 from '../../charts/d3.js'`），直接 `import 'd3'` 在构建后会丢掉 `selection.transition()`。
@@ -134,6 +134,7 @@ boot(async ({ route, data, t, lang }) => {
 
 - 权重是百分数（类别 15、题 7.5）；分数 0–100 一位小数，没出分是 `null`。
 - 测试开销在 `score(id).cost`：`{ cny, basis, plan, tokens, method, api_usd }`，页面经 `ui/cost.js` 读写。
+- 不限时成绩 `core/unlimited.js`：`loadUnlimited()` → unlimited.json（没有型号时 `null`）；`unlimitedView(data, unl)` → 与 `loadData()` 同形的数据对象（只含有不限时成绩的型号，分数和名次是不限时的），另带 `view.unlimited`：`cap`、`updated`、`ids`、`main(id)`、`gain(id)`、`time(id)`、`taskTime(id, 题)`、`mainOf(id, 量度)`、`gainOf(id, 量度)`；`switchable(data)` → 页面各部件共用的一个数据对象，`D.use(view)` / `D.use(data)` 原地换线；`toHours(分钟)` → 一位小数的小时，`fmtHours(小时)` → `37.9 小时` / `37.9 h`，`fmtMins(分钟)` → 一位小数、不写多余的 `.0`。
 - `loadSearch()` → search.json 的 `items`。`fetchJSON(name)` 取任一数据文件（带缓存），子文件夹照写，如题目页的 `fetchJSON('stems/reason/formal-proof')`。`bundle()` → `{ updated, models, tasks, scores, order, cost_source? }`（下载 JSON 用）。
 
 ### 名次 `core/rank.js`
@@ -145,13 +146,13 @@ boot(async ({ route, data, t, lang }) => {
 | `rankBy(data, by, { ids?, weights? })` | `[{ id, model, value, rank, ranked }]`：已排名的按分数降序（同分同名次 1,1,3，同分按全名），后接未排名的（`rank: null`）。`ids` 只取一部分，但名次仍是全体中的名次；`weights` 是自定义类别权重（只影响 `total`） |
 | `rankOf(data, id, by, opts)` | `{ rank, of }`，`of` 是参与排名的模型数 |
 | `valueOf(data, id, by, opts)` | 该量度的分数或 `null`（评测中的模型总分为 `null`） |
-| `bestValue` / `isBest` / `meanValue` | 最高分、是否第一（并列都算）、平均（参考线用） |
+| `isBest` / `meanValue` | 是否第一（并列都算）、平均（参考线用） |
 | `customTotal(data, id, weights)` | 自定义权重下的总分，有类别没出分时 `null` |
 | `modelStatus(data, id)` / `progress(data, id)` | `'ranked' | 'testing'`；`{ done, all }`（已出几题） |
 
 ### i18n `core/i18n.js`
 
-- 文件：`src/i18n/<zh|en>/<命名空间>.json`。`common` 归骨架方，每页一个与页面类型同名的命名空间（`home`、`leaderboard`、`categories`、`about`、`faq`、`tasks`、`task`、`model`、`zeros`）。
+- 文件：`src/i18n/<zh|en>/<命名空间>.json`。`common` 归骨架方，每页一个与页面类型同名的命名空间（`home`、`leaderboard`、`unlimited`、`categories`、`about`、`faq`、`tasks`、`task`、`model`、`zeros`）。命令栏条目的英文小字（`common.nav.<键>En`）只在中文页显示，只写在中文文件里。
 - `t('ns.key', vars)`：`{name}` 占位；英文缺键回落中文，再缺显示键名。`tv(key)` 取原值（对象、数组）。`has(key)`。
 - 单复数：英文值写成 `{ "one": "{n} model", "other": "{n} models" }`，`t()` 按 `vars.count`（没有时 `vars.n`）选形式；中文照旧写字符串。`plural(key, n)` 只取选好的原文（不填占位），给把占位换成元素的场合用。构建时的 `{{t:…}}` 同样支持。
 - `lang`：`'zh' | 'en'`。`pick(obj, 'name')`：英文页取 `name_en`（类别名取 `en`），没有就用中文；也用于 `short`、`brief`、`deliverable`。
@@ -174,20 +175,20 @@ boot(async ({ route, data, t, lang }) => {
 
 ### 格式化 `core/format.js`
 
-`fmtScore(v)` → `74.7` / `—`；`fmtDate('2026-11-04')` → `2026.11.04`；`fmtPct(12.5)` → `12.5%`；`fmtRank(1)` → `01`；`fmtNo(1)` → `No.01`；`fmtDiff(-0.1)` → `−0.1`（真减号）；`fmtMinutes(60)` → `60 分钟` / `60 min`；`fmtRankOf(1, 7)` → `1 / 7`；`fmtRankLabel(rank)` → `第 1 名` / `评测中`；`fmtInt(n)`；`round1(v)`；`DASH`。
+`fmtScore(v)` → `74.7` / `—`；`fmtDate('2026-11-04')` → `2026.11.04`；`fmtPct(12.5)` → `12.5%`；`fmtRank(1)` → `01`；`fmtNo(1)` → `No.01`；`fmtDiff(-0.1)` → `−0.1`（真减号）；`fmtMinutes(60)` → `60 分钟` / `60 min`；`fmtRankOf(1, 7)` → `1 / 7`；`fmtInt(n)`；`round1(v)`；`DASH`。
 
 ### 模型名与图标 `core/names.js`
 
 - README 规则：显示受测模型名的地方一律带推理强度 `Claude Opus 5.5 (xhigh)`，括号部分用 Saira、小一级、次要墨色；名字放不下时省略名字、保留括号。
-- `modelName(model, { tag, short, className })` → 元素 `<span class="mname"><span class="mname-text">…</span><span class="mname-effort">(xhigh)</span></span>`，CSS 已处理省略。`modelNameHTML(model)` 是字符串版。`modelLabel(model)` → 纯文本（aria、CSV、标题用）。评分员名不要用这几个函数。
+- `modelName(model, { tag, short, className })` → 元素 `<span class="mname"><span class="mname-text">…</span><span class="mname-effort">(xhigh)</span></span>`，CSS 已处理省略。`modelLabel(model)` → 纯文本（aria、CSV、标题用）。评分员名不要用这几个函数。
 - `vendorIcon(model 或 logo, { label })`、`categoryIcon(key, { label })` → 图标 `<span class="icon">`。厂商图标有彩色版（`public/logos/mark/<logo>-color.svg`）时画彩色原图（类 `is-color`，深色主题也不反色），否则和类别图标一样是单色遮罩、跟随文字颜色；都不染紫、不染荧光绿。有哪些彩色版由路由插件按文件给出（`hasColorLogo(logo)`）。
 - `iconURL.vendor(logo, { mono })`（有彩色版时给彩色版，`mono: true` 只取单色）、`iconURL.category(key)`、`iconURL.decor('orbit/orbit-nested')`：带基础路径的素材地址。
 - `inlineSVG(parentSvg, url, { x, y, size })`：把 SVG 内联进图表（导出图片时遮罩会丢，内联不会）；单色文件跟随 `color`，彩色文件保留自带颜色。
 
 ### 其他
 
-- `core/dom.js`：`h('a.st-btn.small#id', props, ...children)`（props 支持 `class`、`dataset`、`style`（可写 `--变量`）、`aria`、`onclick` 等）、`svg(tag, attrs)`、`esc(s)`、`fromHTML(html)`、`srOnly(text)`。
-- `core/theme.js`：`currentTheme()` → `'light' | 'dark'`；`onThemeChange(fn)`。主题记在 `localStorage.theme`（技能 fx.js 的键）；没选过时跟随系统。
+- `core/dom.js`：`h('a.st-btn.small#id', props, ...children)`（props 支持 `class`、`dataset`、`style`（可写 `--变量`）、`aria`、`onclick` 等）、`svg(tag, attrs)`、`esc(s)`、`fromHTML(html)`；读屏专用的字用类 `.sr-only`。
+- 深浅主题由技能的 `fx.js` 管：选择记在 `localStorage.theme`，没选过时跟随系统；`<html data-theme>` 是当前选的主题，没有时跟随系统。
 
 ## 六、动效 `src/motion.js`
 
@@ -195,8 +196,8 @@ boot(async ({ route, data, t, lang }) => {
 
 - `dur(name)`：毫秒；系统「减少动态效果」时为 0。名字：`press row figFill wipe edge lock come scramble shutter assemble tab stroke fill power sweep scrambleLoad drive drawerIn drawerOut …`，以及本站补充 `starSettle constellationOpen constellationSwitch morph reorder tip highlight timerMax expand`。`durIn(name)`：入场用，`data-st-motion="calm"` 时也为 0。`durOut(name)`：约 2/3。
 - `ease.snap / mech / ease / linear`：给 `d3 transition.ease()` 的函数；`css.snap / mech / ease`：CSS 字符串。
-- `STAGGER`（row 38、segment 45、block 100）；`stagger(kind, count, maxSpread)` 压缩间隔，不拉长总时长。`SEQUENCE_MAX` = 1000。
-- `DIM` = 0.28：联动高亮时其余元素的退淡不透明度（CSS 里是 `var(--dim)`）。
+- `STAGGER`（row 38、segment 45、block 100）；`stagger(kind, count, maxSpread)` 压缩间隔，不拉长总时长。
+- 联动高亮时其余元素退淡到 CSS 变量 `--dim`（0.28）。
 - `play(el, keyframes, { duration, easing, delay })`、`flip(elements, mutate, { duration, delay })`（FLIP 行重排，可打断）、`onEnterView(el, fn)`（屏外的图滚到时才播）、`isInView(el)`、`reduced()`、`calm()`。
 - 名字接力（motion.md「换页」）：共享元素名只有一个 `RELAY`（`'name-relay'`）。旧页：链接里的名字元素加 `data-relay-name`（或链接本身加 `data-relay`），或调 `relayName(link, nameEl 或 () => nameEl)`，点击时自动给名字并在 sessionStorage 记下目标路径；SVG 里的名字用 `relayGhost(fromEl, text, href, className)`（星盘的星已内置）；代码里跳页用 `relayTo(href, nameEl)`。新页：模板里首帧就在的标题加 `data-relay-target`，head 预载脚本在 `pagereveal` 时接上，过渡结束收回。JS 后画的标题（题目类别榜看板）接不上，那里不要标名字。
 - 技能的 `fx.js` 在 `src/vendor/stellar/fx.js`：`scramble(el, ms)`、`flashDone(btn, label)`、`toast(text)`、`wireReadouts()`、`removeRow(li)`、`closeDialog(d)`。CSS 类 `.st-in-come`（配 `--i`）、`.st-in-power`、`.st-in-wipe` 等照技能用。
@@ -249,9 +250,9 @@ dial.destroy();
 
 ### 坐标轴 `charts/axis.js`、四角星 `charts/star.js`
 
-- `scale100(x0, x1)`：固定 0–100 刻度（不随数据缩放）。`drawGrid(g, x, { y0, y1, pass: true })`：20/40/80 淡网格和 60 分青色虚线（类 `.grid-line`、`.pass-line`）。`drawTicks(g, x, { y, ticks, format })`（类 `.tick-label`）。常量 `GRID`、`PASS`。
+- `scale100(x0, x1)`：固定 0–100 刻度（不随数据缩放）。常量 `GRID`（20/40/80 淡网格）、`PASS`（60 分青色虚线）；网格线、及格线、刻度字的类是 `.grid-line`、`.pass-line`、`.tick-label`。
 - 横向分数柱 `charts/bar.js`：`createBar({ grid: [20, 40, 80], pass, thick })` 一根柱的 SVG（坐标写百分数、不用 viewBox，所以斜线纹和细线不随柱伸缩变形）；`setBar(svg, value, { duration, delay, from0 })` 返回柱长百分数；`holdBar(svg)` 先缩回 0 等入场。0 分画零长度标记（墨色短竖线，类 `.bar-zero`），没出分铺斜线纹。`hatchPattern(defs, id)`：像素单位的斜线纹 `<pattern>`，自己画图时用。
-- `starPath(x, y, tip, waist)`、`starD(tip)`：全站唯一的星形；`tipForArea(weight)`：面积按权重；`bestStar(parent, x, y, tip)`：荧光绿最佳标记（类 `.best-star`）。
+- `starPath(x, y, tip, waist)`、`starD(tip)`：全站唯一的星形；`tipForArea(weight)`：面积按权重。荧光绿最佳标记用类 `.best-star`。
 
 ## 八、ui（`src/ui/index.js` 一处全导出）
 
@@ -281,6 +282,7 @@ list.reveal(id);  // 让某行在窗口里看得见
 
 - 榜单窗口 `ui/window.js`：超过 `WINDOW_ROWS`（20）个模型时，框只有前 20 行（连同子行）高，行在框内滚动，表头固定在框顶；框到顶或到底后滚轮接着滚页面。成绩矩阵用同一个窗口；并排的几个列表（「按题」）给 `windowed: false`，由外层 `createWindow(外框, { rows })` 共用一个窗口。
 
+- 资源三格（`cost: true`）默认填测试开销（`fillCostCells`）；传 `resources(li, entry, ctx)` 自己填（总榜的不限时成绩写用时和倍率）。
 - 列宽：名字列 `--mrow-name`（默认 15rem，可在本页 CSS 里改）。行 `li.mrow` 带 `data-id`，图区是 `.mrow-plot`。
 - 每行（entry）可以带 `best`（全场最佳：分数垫荧光绿、柱尾荧光绿星；不写时名次 1 即最佳）和 `note`（行内备注：没出分的行写在斜线纹上，有分的行跟在柱尾；没出分又没写时是「已出 8 / 13 题」，写 `''` 不显示）。列表选项的 `note` 写成字符串时只给没出分的行。
 - 名次格钩子 `rank(cell, entry, ctx)`：自己往名次格里写（例如按某题排序的名次、名次变化），它在本行读屏句 `ctx.sr` 写好之后跑，需要时可改写。
@@ -308,7 +310,7 @@ tb.toggleFilter(); tb.toggleCompare();          // F、C 键
 tb.openCompare(); tb.setCompareView(on);        // 总榜打开时就在对比视图；对比视图显示时按钮改成「返回榜单」
 ```
 
-工具条只有一行：左端两个模式按钮「筛选」「对比」，一次只开一个，打开的模式在这一行下面展开面板（筛选面板或对比栏）；有筛选时旁边写「只看 12 / 23 个模型　清除筛选」。筛选只改看哪些模型，页面用 `onFilterChange` 重画。
+`tb.slots.lead` 在两个模式按钮之前，放管整页的开关（总榜的「不限时」）；`tb.refreshData()` 在数据对象换了型号后重建筛选名单。工具条只有一行：左端两个模式按钮「筛选」「对比」，一次只开一个，打开的模式在这一行下面展开面板（筛选面板或对比栏）；有筛选时旁边写「只看 12 / 23 个模型　清除筛选」。筛选只改看哪些模型，页面用 `onFilterChange` 重画。
 
 ### 筛选 `ui/filter.js`
 
@@ -359,9 +361,9 @@ tb.openCompare(); tb.setCompareView(on);        // 总榜打开时就在对比�
 | 来源 | 去处 | 网页里的地址 |
 |---|---|---|
 | `topics/十项全能/设计/stellar-ui-skill/assets/fonts` | `public/fonts/` | `/fonts/Saira.ttf`（已在 tokens.css 里 `@font-face`） |
-| `topics/十项全能/设计/decor/<类型>/*.svg` | `public/decor/` | `iconURL.decor('orbit/orbit-nested')` 或 CSS `url('/decor/…')` |
+| `topics/十项全能/设计/decor/<类型>/*.svg`，只拷本站代码里写到的 | `public/decor/` | `iconURL.decor('orbit/orbit-nested')` 或 CSS `url('/decor/…')` |
 | `assets/厂商图标/mark` | `public/logos/mark/` | `iconURL.vendor(logo)` |
 | `topics/十项全能/设计/icons/categories` | `public/icons/categories/` | `iconURL.category(key)` |
 | `topics/十项全能/设计/stellar-ui-skill/assets/{stellar.css,fx.js,tokens.json,stars}` | `src/vendor/stellar/` | 由 Vite 打包 |
 
-CSS 里写 `url('/decor/…')` 这种根路径，Vite 构建时会自动加基础路径；JS 里一律用 `iconURL` 或 `links.asset()`。不用 README 配图（`topics/十项全能/assets/readme/`）。来源缺了 sync 直接报错。
+CSS 里写 `url('/decor/…')` 这种根路径，Vite 构建时会自动加基础路径；JS 里一律用 `iconURL` 或 `links.asset()`。装饰图按 `src/`、`pages/` 里出现的 `<类型>/<类型>-<名>` 挑出来拷，代码里新用一张装饰图后重跑 `npm run sync`（或重启开发服务器）。不用 README 配图（`topics/十项全能/assets/readme/`）。来源缺了 sync 直接报错。
