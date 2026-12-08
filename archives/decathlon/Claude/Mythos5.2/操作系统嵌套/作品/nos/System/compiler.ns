@@ -1,0 +1,408 @@
+// NS 编译器 —— 用 NS 自己写成的自举编译器。
+// 输入：args() = {src: 源码, path: 源文件路径}；通过 sys("readfile") 展开 include。
+// 输出：程序返回值 {ok: true, obj: 字节码对象} 或 {ok: false, err: 信息}。
+// 修改本文件后用「编译」命令（或 sys("compile","/System/compiler.ns")）即可得到新的编译器，
+// 此后启动的程序使用新的编译器。
+
+// ---- 操作码 ----
+let O_K = 1; let O_NIL = 2; let O_TRUE = 3; let O_FALSE = 4; let O_LL = 5; let O_SL = 6; let O_LG = 7; let O_SG = 8; let O_POP = 9;
+let O_ADD = 10; let O_SUB = 11; let O_MUL = 12; let O_DIV = 13; let O_MOD = 14; let O_NEG = 15; let O_NOT = 16;
+let O_EQ = 17; let O_NE = 18; let O_LT = 19; let O_LE = 20; let O_GT = 21; let O_GE = 22;
+let O_JMP = 23; let O_JF = 24; let O_JT = 25; let O_JFK = 26; let O_JTK = 27; let O_IDX = 28; let O_SIDX = 29;
+let O_ARR = 30; let O_MAP = 31; let O_CALL = 32; let O_CALLB = 33; let O_RET = 34; let O_RETN = 35; let O_DUP = 36;
+
+let KWS = {"let": 1, "fn": 1, "if": 1, "else": 1, "while": 1, "for": 1, "break": 1, "continue": 1, "return": 1, "include": 1, "true": 1, "false": 1, "nil": 1};
+let TWO = {"==": 1, "!=": 1, "<=": 1, ">=": 1, "&&": 1, "||": 1, "+=": 1, "-=": 1, "*=": 1, "/=": 1, "%=": 1};
+let ASSIGN = {"=": 1, "+=": 1, "-=": 1, "*=": 1, "/=": 1, "%=": 1};
+let BINOP = {"+=": 10, "-=": 11, "*=": 12, "/=": 13, "%=": 14};
+let ONE = "+-*/%<>=!(){}[],;.:?";
+
+let TT = []; let TV = []; let TL = []; let tp = 0;
+let cur = []; let curLines = [];
+let consts = []; let cmap = {}; let gnames = []; let gmap = {};
+let funcs = []; let fmap = {};
+let inFn = false; let locals = {}; let nlocals = 0; let loops = [];
+let incSeen = {}; let incDeps = [];
+
+fn abort(msg) { exit({ok: false, err: msg}); }
+fn fail(msg) {
+  let v = TV[tp];
+  if (TT[tp] == "e") { v = "文件结尾"; }
+  abort("第" + TL[tp] + "行: " + msg + "（遇到 " + v + "）");
+}
+
+// ---- 预处理：展开 include ----
+fn preprocess(src, depth) {
+  if (depth > 12) { abort("include 嵌套过深"); }
+  let lines = split(src, "\n"); let out = [];
+  for (let i = 0; i < len(lines); i += 1) {
+    let t = trim(lines[i]);
+    let done = false;
+    if (startswith(t, "include")) {
+      let rest = trim(substr(t, 7));
+      if (startswith(rest, "\"")) {
+        let e = indexof(rest, "\"", 1);
+        if (e > 0) {
+          let tail = trim(substr(rest, e + 1));
+          if (tail == "" || tail == ";") {
+            let path = substr(rest, 1, e - 1);
+            done = true;
+            if (!has(incSeen, path)) {
+              incSeen[path] = 1;
+              let txt = sys("readfile", path);
+              if (type(txt) != "str") { abort("include 找不到文件: " + path); }
+              push(incDeps, [path, hash(txt)]);
+              push(out, preprocess(txt, depth + 1));
+            }
+          }
+        }
+      }
+    }
+    if (!done) { push(out, lines[i]); }
+  }
+  return join(out, "\n");
+}
+
+// ---- 词法 ----
+fn isalpha(c) { return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 || c > 127; }
+fn isdigit(c) { return c >= 48 && c <= 57; }
+
+fn lex(src) {
+  let n = len(src); let i = 0; let line = 1;
+  while (i < n) {
+    let c = charcode(src, i);
+    if (c == 10) { line += 1; i += 1; continue; }
+    if (c == 32 || c == 9 || c == 13) { i += 1; continue; }
+    if (c == 47 && charcode(src, i + 1) == 47) { while (i < n && charcode(src, i) != 10) { i += 1; } continue; }
+    if (isdigit(c)) {
+      let j = i;
+      while (j < n && isdigit(charcode(src, j))) { j += 1; }
+      if (charcode(src, j) == 46 && isdigit(charcode(src, j + 1))) { j += 1; while (j < n && isdigit(charcode(src, j))) { j += 1; } }
+      let e = charcode(src, j);
+      if (e == 101 || e == 69) {
+        let e1 = charcode(src, j + 1);
+        if (isdigit(e1) || ((e1 == 45 || e1 == 43) && isdigit(charcode(src, j + 2)))) { j += 2; while (j < n && isdigit(charcode(src, j))) { j += 1; } }
+      }
+      push(TT, "n"); push(TV, num(substr(src, i, j - i))); push(TL, line); i = j; continue;
+    }
+    if (c == 34 || c == 39) {
+      let j = i + 1; let s = ""; let seg = j;
+      while (j < n && charcode(src, j) != c) {
+        let d = charcode(src, j);
+        if (d == 92) {
+          s += substr(src, seg, j - seg); j += 1; let e = substr(src, j, 1);
+          if (e == "n") { s += "\n"; } else if (e == "t") { s += "\t"; } else if (e == "r") { s += "\r"; } else if (e == "0") { s += chr(0); } else { s += e; }
+          j += 1; seg = j;
+        } else { if (d == 10) { line += 1; } j += 1; }
+      }
+      if (j >= n) { abort("第" + line + "行: 字符串未结束"); }
+      s += substr(src, seg, j - seg);
+      push(TT, "s"); push(TV, s); push(TL, line); i = j + 1; continue;
+    }
+    if (isalpha(c)) {
+      let j = i;
+      while (j < n && (isalpha(charcode(src, j)) || isdigit(charcode(src, j)))) { j += 1; }
+      let w = substr(src, i, j - i);
+      if (has(KWS, w)) { push(TT, "k"); } else { push(TT, "i"); }
+      push(TV, w); push(TL, line); i = j; continue;
+    }
+    let two = substr(src, i, 2);
+    if (has(TWO, two)) { push(TT, "p"); push(TV, two); push(TL, line); i += 2; continue; }
+    let ch = substr(src, i, 1);
+    if (indexof(ONE, ch) >= 0) { push(TT, "p"); push(TV, ch); push(TL, line); i += 1; continue; }
+    abort("第" + line + "行: 非法字符 " + ch);
+  }
+  push(TT, "e"); push(TV, ""); push(TL, line);
+}
+
+// ---- 发射 ----
+fn isP(v) { return TT[tp] == "p" && TV[tp] == v; }
+fn isK(v) { return TT[tp] == "k" && TV[tp] == v; }
+fn expectP(v) { if (!isP(v)) { fail("需要 " + v); } tp += 1; }
+fn emit(op, a, b) { push(cur, op); if (a != nil) { push(cur, a); } if (b != nil) { push(cur, b); } }
+fn constIdx(v) {
+  let key = "n:" + v; if (type(v) == "str") { key = "s:" + v; }
+  let k = cmap[key];
+  if (k == nil) { k = len(consts); push(consts, v); cmap[key] = k; }
+  return k;
+}
+fn gidx(name) { let g = gmap[name]; if (g == nil) { g = len(gnames); push(gnames, name); gmap[name] = g; } return g; }
+fn jump(op) { push(cur, op); push(cur, 0); return len(cur) - 1; }
+fn patch(j) { cur[j] = len(cur) - (j + 1); }
+fn mark() { push(curLines, len(cur)); push(curLines, TL[tp]); }
+fn loadVar(name) { if (inFn && has(locals, name)) { emit(O_LL, locals[name]); } else { emit(O_LG, gidx(name)); } }
+fn storeVar(name) { if (inFn && has(locals, name)) { emit(O_SL, locals[name]); } else { emit(O_SG, gidx(name)); } }
+fn declVar(name) { if (inFn) { if (!has(locals, name)) { locals[name] = nlocals; nlocals += 1; } } else { gidx(name); } }
+
+// ---- 表达式 ----
+fn primary() {
+  let tt = TT[tp]; let tv = TV[tp]; let tl = TL[tp];
+  if (tt == "n") { tp += 1; emit(O_K, constIdx(tv)); return; }
+  if (tt == "s") { tp += 1; emit(O_K, constIdx(tv)); return; }
+  if (tt == "k") {
+    if (tv == "true") { tp += 1; emit(O_TRUE); return; }
+    if (tv == "false") { tp += 1; emit(O_FALSE); return; }
+    if (tv == "nil") { tp += 1; emit(O_NIL); return; }
+    fail("表达式中不能出现关键字");
+  }
+  if (tt == "i") {
+    tp += 1;
+    if (isP("(")) {
+      tp += 1; let argc = 0;
+      if (!isP(")")) {
+        while (true) { expr(); argc += 1; if (isP(",")) { tp += 1; continue; } break; }
+      }
+      expectP(")");
+      let f = fmap[tv];
+      if (f != nil) { emit(O_CALL, f, argc); } else { emit(O_CALLB, constIdx(tv), argc); }
+      return;
+    }
+    loadVar(tv); return;
+  }
+  if (tt == "p") {
+    if (tv == "(") { tp += 1; expr(); expectP(")"); return; }
+    if (tv == "[") {
+      tp += 1; let n = 0;
+      if (!isP("]")) {
+        while (true) { expr(); n += 1; if (isP(",")) { tp += 1; if (isP("]")) { break; } continue; } break; }
+      }
+      expectP("]"); emit(O_ARR, n); return;
+    }
+    if (tv == "{") {
+      tp += 1; let n = 0;
+      if (!isP("}")) {
+        while (true) {
+          let kt = TT[tp];
+          if (kt == "i" || kt == "s" || kt == "k" || kt == "n") { emit(O_K, constIdx(str(TV[tp]))); tp += 1; } else { fail("映射键无效"); }
+          expectP(":"); expr(); n += 1;
+          if (isP(",")) { tp += 1; if (isP("}")) { break; } continue; }
+          break;
+        }
+      }
+      expectP("}"); emit(O_MAP, n); return;
+    }
+  }
+  fail("表达式无效");
+}
+fn postfix() {
+  primary();
+  while (true) {
+    if (isP("[")) { tp += 1; expr(); expectP("]"); emit(O_IDX); }
+    else if (isP(".")) {
+      tp += 1;
+      if (TT[tp] != "i" && TT[tp] != "k") { fail("需要字段名"); }
+      emit(O_K, constIdx(TV[tp])); tp += 1; emit(O_IDX);
+    } else { break; }
+  }
+}
+fn unary() {
+  if (isP("-")) { tp += 1; unary(); emit(O_NEG); return; }
+  if (isP("!")) { tp += 1; unary(); emit(O_NOT); return; }
+  postfix();
+}
+fn mulx() {
+  unary();
+  while (isP("*") || isP("/") || isP("%")) {
+    let o = TV[tp]; tp += 1; unary();
+    if (o == "*") { emit(O_MUL); } else if (o == "/") { emit(O_DIV); } else { emit(O_MOD); }
+  }
+}
+fn addx() {
+  mulx();
+  while (isP("+") || isP("-")) { let o = TV[tp]; tp += 1; mulx(); if (o == "+") { emit(O_ADD); } else { emit(O_SUB); } }
+}
+fn cmpx() {
+  addx();
+  while (isP("<") || isP("<=") || isP(">") || isP(">=")) {
+    let o = TV[tp]; tp += 1; addx();
+    if (o == "<") { emit(O_LT); } else if (o == "<=") { emit(O_LE); } else if (o == ">") { emit(O_GT); } else { emit(O_GE); }
+  }
+}
+fn eqx() {
+  cmpx();
+  while (isP("==") || isP("!=")) { let o = TV[tp]; tp += 1; cmpx(); if (o == "==") { emit(O_EQ); } else { emit(O_NE); } }
+}
+fn andx() {
+  eqx(); let ps = [];
+  while (isP("&&")) { tp += 1; push(ps, jump(O_JFK)); eqx(); }
+  for (let i = 0; i < len(ps); i += 1) { patch(ps[i]); }
+}
+fn orx() {
+  andx(); let ps = [];
+  while (isP("||")) { tp += 1; push(ps, jump(O_JTK)); andx(); }
+  for (let i = 0; i < len(ps); i += 1) { patch(ps[i]); }
+}
+fn expr() {
+  orx();
+  if (isP("?")) { tp += 1; let jf = jump(O_JF); expr(); expectP(":"); let je = jump(O_JMP); patch(jf); expr(); patch(je); }
+}
+
+// ---- 语句 ----
+fn accessorEnd(p) {
+  if (TT[p] == "p" && TV[p] == ".") { return p + 2; }
+  let d = 0; let q = p;
+  while (true) {
+    if (TT[q] == "p") {
+      if (TV[q] == "[") { d += 1; } else if (TV[q] == "]") { d -= 1; if (d == 0) { return q + 1; } }
+    } else if (TT[q] == "e") { return q; }
+    q += 1;
+  }
+}
+fn isAssignStmt() {
+  let p = tp + 1;
+  while (true) {
+    if (TT[p] == "p" && has(ASSIGN, TV[p])) { return true; }
+    if (TT[p] == "p" && (TV[p] == "[" || TV[p] == ".")) { p = accessorEnd(p); continue; }
+    return false;
+  }
+}
+fn lastAccessor() { let e = accessorEnd(tp); return TT[e] == "p" && has(ASSIGN, TV[e]); }
+fn assignStmt() {
+  let start = tp; let name = TV[tp]; tp += 1;
+  if (TT[tp] == "p" && has(ASSIGN, TV[tp])) {
+    let o = TV[tp]; tp += 1;
+    if (o == "=") { expr(); storeVar(name); }
+    else { loadVar(name); expr(); emit(BINOP[o]); storeVar(name); }
+    return;
+  }
+  loadVar(name);
+  while (true) {
+    let last = lastAccessor();
+    if (isP("[")) { tp += 1; expr(); expectP("]"); } else { tp += 1; emit(O_K, constIdx(TV[tp])); tp += 1; }
+    if (last) { break; }
+    emit(O_IDX);
+  }
+  let o = TV[tp]; tp += 1;
+  if (o == "=") { expr(); emit(O_SIDX); return; }
+  let save = tp; tp = start + 1; loadVar(name);
+  while (true) {
+    let last = lastAccessor();
+    if (isP("[")) { tp += 1; expr(); expectP("]"); } else { tp += 1; emit(O_K, constIdx(TV[tp])); tp += 1; }
+    emit(O_IDX);
+    if (last) { break; }
+  }
+  tp = save; expr(); emit(BINOP[o]); emit(O_SIDX);
+}
+fn letStmt() {
+  tp += 1;
+  if (TT[tp] != "i") { fail("需要变量名"); }
+  let name = TV[tp]; tp += 1;
+  declVar(name);
+  if (isP("=")) { tp += 1; expr(); } else { emit(O_NIL); }
+  storeVar(name);
+}
+fn simpleStmt() {
+  if (isK("let")) { letStmt(); return; }
+  if (TT[tp] == "i" && isAssignStmt()) { assignStmt(); return; }
+  expr(); emit(O_POP);
+}
+fn block() {
+  expectP("{");
+  while (!isP("}")) { if (TT[tp] == "e") { fail("缺少 }"); } stmt(); }
+  tp += 1;
+}
+fn stmt() {
+  mark();
+  let tt = TT[tp]; let tv = TV[tp];
+  if (tt == "k") {
+    if (tv == "let") { letStmt(); expectP(";"); return; }
+    if (tv == "fn") { fnDecl(); return; }
+    if (tv == "if") {
+      tp += 1; expectP("("); expr(); expectP(")"); let jf = jump(O_JF); block();
+      if (isK("else")) {
+        tp += 1; let je = jump(O_JMP); patch(jf);
+        if (isK("if")) { stmt(); } else { block(); }
+        patch(je);
+      } else { patch(jf); }
+      return;
+    }
+    if (tv == "while") {
+      tp += 1; let top = len(cur); expectP("("); expr(); expectP(")"); let jf = jump(O_JF);
+      let L = {brk: [], cont: []}; push(loops, L); block(); pop(loops);
+      push(cur, O_JMP); push(cur, top - (len(cur) + 1)); patch(jf);
+      for (let i = 0; i < len(L.brk); i += 1) { patch(L.brk[i]); }
+      for (let i = 0; i < len(L.cont); i += 1) { cur[L.cont[i]] = top - (L.cont[i] + 1); }
+      return;
+    }
+    if (tv == "for") {
+      tp += 1; expectP("(");
+      if (!isP(";")) { simpleStmt(); }
+      expectP(";");
+      let top = len(cur); let jf = -1;
+      if (!isP(";")) { expr(); jf = jump(O_JF); }
+      expectP(";");
+      let saved = cur; let savedL = curLines; cur = []; curLines = [];
+      if (!isP(")")) { simpleStmt(); }
+      expectP(")");
+      let stepBuf = cur; cur = saved; curLines = savedL;
+      let L = {brk: [], cont: []}; push(loops, L); block(); pop(loops);
+      let stepPos = len(cur);
+      for (let i = 0; i < len(stepBuf); i += 1) { push(cur, stepBuf[i]); }
+      push(cur, O_JMP); push(cur, top - (len(cur) + 1));
+      if (jf >= 0) { patch(jf); }
+      for (let i = 0; i < len(L.brk); i += 1) { patch(L.brk[i]); }
+      for (let i = 0; i < len(L.cont); i += 1) { cur[L.cont[i]] = stepPos - (L.cont[i] + 1); }
+      return;
+    }
+    if (tv == "break") { tp += 1; expectP(";"); if (len(loops) == 0) { fail("break 不在循环内"); } push(loops[len(loops) - 1].brk, jump(O_JMP)); return; }
+    if (tv == "continue") { tp += 1; expectP(";"); if (len(loops) == 0) { fail("continue 不在循环内"); } push(loops[len(loops) - 1].cont, jump(O_JMP)); return; }
+    if (tv == "return") {
+      tp += 1;
+      if (isP(";")) { tp += 1; emit(O_RETN); return; }
+      expr(); expectP(";"); emit(O_RET); return;
+    }
+    if (tv == "include") { fail("include 只能独占一行"); }
+  }
+  if (tt == "p" && tv == "{") { block(); return; }
+  if (tt == "i" && isAssignStmt()) { assignStmt(); expectP(";"); return; }
+  expr(); emit(O_POP); expectP(";");
+}
+fn fnDecl() {
+  if (inFn) { fail("不支持嵌套函数"); }
+  tp += 1; let nm = TV[tp]; tp += 1; let idx = fmap[nm];
+  expectP("("); locals = {}; nlocals = 0;
+  if (!isP(")")) {
+    while (true) {
+      if (TT[tp] != "i") { fail("需要参数名"); }
+      locals[TV[tp]] = nlocals; nlocals += 1; tp += 1;
+      if (isP(",")) { tp += 1; continue; }
+      break;
+    }
+  }
+  expectP(")"); let nargs = nlocals;
+  let savedCur = cur; let savedLines = curLines; let savedLoops = loops;
+  cur = []; curLines = []; loops = []; inFn = true;
+  block(); emit(O_RETN);
+  let f = funcs[idx]; f[2] = nargs; f[3] = nlocals; f[4] = cur; f[5] = curLines;
+  cur = savedCur; curLines = savedLines; loops = savedLoops; inFn = false; locals = {};
+}
+
+fn main() {
+  let a = args();
+  incSeen = {}; incDeps = [];
+  let src = preprocess(a.src, 0);
+  lex(src);
+  // 预扫描函数名
+  for (let i = 0; i < len(TT) - 1; i += 1) {
+    if (TT[i] == "k" && TV[i] == "fn" && TT[i + 1] == "i") {
+      let nm = TV[i + 1];
+      if (has(fmap, nm)) { abort("第" + TL[i] + "行: 函数重复定义 " + nm); }
+      fmap[nm] = len(funcs); push(funcs, [nm, 0, 0, 0, nil, nil]);
+    }
+  }
+  while (TT[tp] != "e") { stmt(); }
+  if (has(fmap, "main")) { emit(O_CALL, fmap["main"], 0); emit(O_RET); } else { emit(O_RETN); }
+  let code = copy(cur); let allLines = copy(curLines);
+  let fl = [];
+  for (let i = 0; i < len(funcs); i += 1) {
+    let f = funcs[i];
+    if (f[4] == nil) { abort("函数未定义 " + f[0]); }
+    f[1] = len(code);
+    let fln = f[5];
+    for (let j = 0; j < len(fln); j += 2) { push(allLines, len(code) + fln[j]); push(allLines, fln[j + 1]); }
+    let fb = f[4];
+    for (let j = 0; j < len(fb); j += 1) { push(code, fb[j]); }
+    push(fl, [f[0], f[1], f[2], f[3]]);
+  }
+  return {ok: true, obj: {code: code, consts: consts, funcs: fl, ng: len(gnames), gn: gnames, lines: allLines}, deps: incDeps};
+}

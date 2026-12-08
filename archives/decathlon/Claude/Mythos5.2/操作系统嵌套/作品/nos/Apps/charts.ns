@@ -1,0 +1,316 @@
+// 图表工作台（程序）：从根系统电子表格显式建立实时数据连接，生成分组柱状图或折线图。
+// 数据接收（chartrecv 进程）与图表更新（本进程）通过消息协作；图表过渡使用本系统的虚拟时间。
+include "/Lib/ui.ns";
+
+let W = 700; let H = 460; let WIN = ""; let FOCUS = false; let DEPTH = 1; let MYID = "";
+let RECV = 0; let dirty = true; let msg = ""; let msgc = "";
+let docs = []; let src_doc = ""; let src_title = ""; let src_open = false;
+let range_text = "A1:D4"; let lab_text = "A"; let ser_text = "D"; let focus_key = "";
+let ctype = "bar"; let conn = "idle"; let ver = -1; let nrecv = 0; let last_upd = 0.0; let sub_id = ""; let subn = 0;
+let labels = []; let names = []; let cur = []; let from = []; let to = []; let anim_t0 = -1.0; let ANIM = 420.0;
+let hover = nil; let selc = nil; let data_title = ""; let data_range = ""; let lerr = "";
+let proj = nil; let pw = 0; let ph = 0; let proj_menu = false; let anc = []; let main_hits = []; let proj_hits = []; let pub_n = 0; let last_pub = "";
+let PAL = ["#3b82f6", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#06b6d4"];
+let PANEL = 232; let TOPH = 0;
+let chart_rect = {x: 0, y: 0, w: 0, h: 0}; let bar_boxes = [];
+
+fn setmsg(s, c) { msg = s; msgc = c; dirty = true; }
+fn col_idx(s) { s = upper(trim(s)); if (len(s) < 1) { return -1; } return charcode(s, 0) - 65; }
+fn state_text() {
+  if (conn == "connected") { return "已连接"; } if (conn == "disconnected") { return "已断开（保留最后的图表与数据）"; }
+  if (conn == "restored") { return "已恢复，待重新连接"; } if (conn == "closed") { return "数据源已关闭（保留已接收数据）"; }
+  if (conn == "error") { return "连接失败：" + lerr; } return "未连接";
+}
+fn refresh_docs() { let l = sys("sheet", "list"); if (type(l) == "arr") { docs = l; } else { docs = []; } dirty = true; }
+fn nice_max(v) {
+  if (v <= 0) { return 10.0; }
+  let p = pow(10, floor(log(v) / log(10))); let f = v / p;
+  let n = 1.0; if (f > 1) { n = 2.0; } if (f > 2) { n = 5.0; } if (f > 5) { n = 10.0; }
+  return n * p;
+}
+// 解析区域数据：首行为表头，标签列取分类，数值列取序列
+fn parse_rows(rows) {
+  let rg = split(range_text, ":"); let c0 = col_idx(rg[0]);
+  let lc = col_idx(lab_text) - c0;
+  let scols = []; let sp = split(ser_text, ",");
+  for (let i = 0; i < len(sp); i += 1) { let c = col_idx(sp[i]) - c0; if (trim(sp[i]) != "") { push(scols, c); } }
+  labels = []; names = []; let vals = [];
+  if (len(rows) < 1) { return false; }
+  let ncols = len(rows[0]);
+  if (lc < 0 || lc >= ncols) { setmsg("标签列 " + lab_text + " 不在区域 " + range_text + " 内", TH.err); return false; }
+  for (let i = 0; i < len(scols); i += 1) { if (scols[i] < 0 || scols[i] >= ncols) { setmsg("数值列 " + sp[i] + " 不在区域内", TH.err); return false; } push(names, str(rows[0][scols[i]])); push(vals, []); }
+  for (let r = 1; r < len(rows); r += 1) {
+    push(labels, str(rows[r][lc]));
+    for (let i = 0; i < len(scols); i += 1) { let v = rows[r][scols[i]]; let n = num(v); if (type(v) == "num") { n = v; } if (n == nil) { n = 0; } push(vals[i], n); }
+  }
+  to = vals; return true;
+}
+fn start_anim() {
+  // 过渡起点：当前显示值（长度不同则从 0 长出）
+  from = [];
+  for (let i = 0; i < len(to); i += 1) {
+    let a = []; for (let j = 0; j < len(to[i]); j += 1) { let v = 0; if (i < len(cur) && j < len(cur[i])) { v = cur[i][j]; } push(a, v); } push(from, a);
+  }
+  anim_t0 = now();
+}
+fn step_anim() {
+  if (anim_t0 < 0) { return false; }
+  let k = (now() - anim_t0) / ANIM; let fin = false;
+  if (k >= 1) { k = 1.0; fin = true; }
+  let e = 1 - (1 - k) * (1 - k);
+  cur = [];
+  for (let i = 0; i < len(to); i += 1) { let a = []; for (let j = 0; j < len(to[i]); j += 1) { push(a, from[i][j] + (to[i][j] - from[i][j]) * e); } push(cur, a); }
+  if (fin) { anim_t0 = -1.0; }
+  dirty = true; return true;
+}
+fn connect() {
+  if (src_doc == "") { setmsg("请先选择数据源（工作簿）", TH.warn); return nil; }
+  if (srcparse_range() == false) { return nil; }
+  subn += 1; sub_id = MYID + ":" + WIN + ":" + subn; lerr = "";
+  send(RECV, {t: "connect", doc: src_doc, range: range_text, sub: sub_id}); conn = "connecting"; setmsg("正在建立连接…", TH.dim);
+}
+fn srcparse_range() {
+  let rg = split(range_text, ":");
+  if (len(rg) != 2 || col_idx(rg[0]) < 0 || col_idx(rg[1]) < 0) { setmsg("区域格式应为 A1:D4", TH.err); return false; }
+  if (col_idx(lab_text) < 0) { setmsg("请填写标签列字母", TH.err); return false; }
+  return true;
+}
+
+// ---------------------------------------------------------------- 绘制
+fn field(key, id, x, y, w, label, val) {
+  T(x, y - 15, label, 11, TH.dim);
+  INPUT(id, label, x, y, w, 28, (key == focus_key) ? val : val, "", focus_key == key, {key: key, mono: true, sz: 12});
+}
+fn build_ui() {
+  R(0, 0, W, H, TH.bg, 0);
+  let compact = W < 560;
+  PANEL = compact ? W : 232;
+  // 左侧配置面板
+  R(0, 0, PANEL, compact ? 196 : H, "#ffffff", 0); if (!compact) { R(PANEL - 1, 0, 1, H, TH.line, 0); }
+  TB(12, 10, "数据连接", 13, TH.text);
+  T(12, 34, "数据源（根系统工作簿）", 11, TH.dim);
+  push(O, {t: "r", x: 12, y: 50, w: PANEL - 24 - 34, h: 28, f: "#ffffff", s: TH.line, rad: 6, id: "chart-source", lb: "数据源", cur: "pointer", da: {"doc": src_doc}});
+  TW(20, 57, PANEL - 24 - 50, src_title == "" ? "点击选择已打开的工作簿…" : src_title, 12, src_title == "" ? TH.dim : TH.text); HIT(12, 50, PANEL - 24 - 34, 28, "srcmenu", nil);
+  ICBTN("chart-source-refresh", "刷新工作簿列表", PANEL - 12 - 28, 50, 28, 28, "reload", "refresh", nil, "g", false);
+  field("range", "chart-range", 12, 108, PANEL - 24, "区域（如 A1:D4）", range_text);
+  field("lab", "chart-label-column", 12, 154, 96, "标签列", lab_text);
+  field("ser", "chart-series", 120, 154, PANEL - 132, "数值列（逗号分隔）", ser_text);
+  let cy = 172;
+  if (conn == "connected") { BTN("chart-disconnect", 12, cy + 14, 100, 30, "断开", "disc", nil, "g", false); T(120, cy + 22, "已连接", 12, TH.ok); }
+  else { BTN("chart-connect", 12, cy + 14, 100, 30, conn == "restored" || conn == "closed" || conn == "disconnected" ? "重新连接" : "连接", "conn", nil, "p", false); }
+  if (conn == "connected") { BTN("chart-connect", 12, cy + 50, 100, 28, "重新连接", "conn", nil, "g", false); }
+  let ty = compact ? 4 : cy + (conn == "connected" ? 118 : 90);
+  if (!compact) {
+    T(12, ty - 16, "图表类型", 11, TH.dim);
+    BTN("chart-type", 12, ty, 96, 28, "分组柱状图", "type", "bar", "g", ctype == "bar"); DA({"value": "bar"});
+    BTN("chart-type", 114, ty, 96, 28, "折线图", "type", "line", "g", ctype == "line"); DA({"value": "line"});
+    ICBTN("window-project", "把本窗口投送到祖先桌面", 12, ty + 40, 32, 28, "cast", "projmenu", nil, proj != nil ? "p" : "g", proj != nil);
+    T(50, ty + 46, proj != nil ? "已投送到 " + proj.target : "投送到祖先桌面", 12, TH.dim);
+    // 状态
+    RS(12, ty + 84, PANEL - 24, 112, "#f7f9fd", TH.line, 8);
+    T(22, ty + 92, "连接状态", 11, TH.dim); TW(22, ty + 108, PANEL - 44, state_text(), 12, conn == "connected" ? TH.ok : (conn == "error" ? TH.err : TH.warn));
+    T(22, ty + 130, "已处理版本 " + (ver < 0 ? "-" : ver) + "   更新 " + nrecv + " 次", 12, TH.text);
+    TW(22, ty + 150, PANEL - 44, "最近更新 " + (last_upd > 0 ? fmt_time(last_upd) : "-"), 11, TH.dim);
+    TW(22, ty + 168, PANEL - 44, data_title == "" ? "" : data_title + " · " + data_range, 11, TH.dim);
+  } else {
+    BTN("chart-type", 150, 20, 90, 26, "柱状图", "type", "bar", "g", ctype == "bar"); DA({"value": "bar"});
+    BTN("chart-type", 244, 20, 70, 26, "折线图", "type", "line", "g", ctype == "line"); DA({"value": "line"});
+    ICBTN("window-project", "投送", 320, 20, 30, 26, "cast", "projmenu", nil, proj != nil ? "p" : "g", proj != nil);
+    TW(150, 56, W - 160, state_text() + "  版本 " + ver, 11, TH.dim);
+  }
+  // 图表区
+  let cx = compact ? 0 : PANEL; let cy0 = compact ? 196 : 0; let cw = W - cx; let ch = H - cy0;
+  chart_rect = {x: cx, y: cy0, w: cw, h: ch};
+  build_chart(cx, cy0, cw, ch);
+  if (msg != "") { push(O, {t: "r", x: cx, y: H - 24, w: cw, h: 24, f: "#eef1f8"}); TW(cx + 10, H - 19, cw - 20, msg, 12, msgc); }
+  if (src_open) { build_srcmenu(); }
+  if (proj_menu) { build_projmenu(); }
+}
+fn build_chart(x, y, w, h) {
+  R(x, y, w, h, "#ffffff", 0);
+  let title = data_title == "" ? "图表" : data_title + "（" + data_range + "）";
+  TB(x + 18, y + 12, title, 15, TH.text);
+  push(O, {t: "r", x: x, y: y, w: w, h: h, f: "rgba(0,0,0,0)", id: "chart-view", lb: "图表 " + ctype, da: {"chart-type": ctype, "connection-state": conn}});
+  if (len(cur) == 0 || len(labels) == 0) {
+    TC(x, y + floor(h / 2) - 20, w, conn == "connected" ? "等待数据…" : "尚无数据", 16, TH.dim);
+    TC(x, y + floor(h / 2) + 6, w, "选择工作簿、填写区域与列，点击「连接」", 12, TH.dim); return nil;
+  }
+  // 图例
+  let lx = x + w - 18;
+  for (let s = len(names) - 1; s >= 0; s -= 1) { let tw = textwidth(names[s], 12) + 22; lx -= tw; R(lx, y + 15, 10, 10, PAL[s % len(PAL)], 2); T(lx + 14, y + 12, names[s], 12, TH.dim); lx -= 10; }
+  let pl = x + 62; let pr = x + w - 24; let pt = y + 52; let pb = y + h - 56 - 24; let pwid = pr - pl; let phei = pb - pt;
+  if (pwid < 60 || phei < 40) { return nil; }
+  let mx = 0.0; for (let s = 0; s < len(to); s += 1) { for (let j = 0; j < len(to[s]); j += 1) { if (to[s][j] > mx) { mx = to[s][j]; } if (cur[s][j] > mx) { mx = cur[s][j]; } } }
+  let top = nice_max(mx * 1.05);
+  // 网格与纵轴
+  for (let g = 0; g <= 5; g += 1) {
+    let gy = pb - phei * g / 5; let gv = top * g / 5;
+    LN(pl, gy, pr, gy, g == 0 ? "#9aa3b8" : "#e6eaf4", 1); TR(x + 8, gy - 8, 46, fmt_num(gv), 11, TH.dim);
+  }
+  LN(pl, pt, pl, pb, "#9aa3b8", 1);
+  let n = len(labels); let ns = len(cur); let band = pwid / n;
+  bar_boxes = [];
+  if (ctype == "bar") {
+    let gw = band * 0.72; let bw = gw / ns;
+    for (let j = 0; j < n; j += 1) {
+      let gx = pl + band * j + (band - gw) / 2;
+      for (let s = 0; s < ns; s += 1) {
+        let v = cur[s][j]; let bh = phei * v / top; let bx = gx + bw * s; let by = pb - bh;
+        let on = (hover != nil && hover.j == j && hover.s == s); let sl = (selc != nil && selc.j == j && selc.s == s);
+        push(O, {t: "r", x: bx + 1, y: by, w: max(2, bw - 2), h: max(1, bh), f: PAL[s % len(PAL)], s: (sl ? "#111827" : (on ? "#1e3a8a" : nil)), sw: (sl ? 2 : 1), rad: 3, o: on || sl ? 1 : 0.9, id: "chart-bar", lb: names[s] + " · " + labels[j] + " = " + fmt_num(to[s][j]), da: {"series": names[s], "label": labels[j], "value": str(to[s][j])}});
+        push(bar_boxes, {x: bx, y: by, w: bw, h: bh, s: s, j: j});
+        if (bw >= 28 || on || sl) { TC(bx - 8, by - 15, bw + 16, fmt_num(to[s][j]), 11, TH.text); }
+      }
+      TC(pl + band * j, pb + 8, band, labels[j], 12, TH.text);
+    }
+  } else {
+    for (let s = 0; s < ns; s += 1) {
+      let d = ""; let c = PAL[s % len(PAL)];
+      for (let j = 0; j < n; j += 1) { let px = pl + band * (j + 0.5); let py = pb - phei * cur[s][j] / top; d = d + (j == 0 ? "M" : "L") + fmt(px, 1) + " " + fmt(py, 1) + " "; }
+      PATH(d, nil, c, 2.5);
+      for (let j = 0; j < n; j += 1) {
+        let px = pl + band * (j + 0.5); let py = pb - phei * cur[s][j] / top; let on = (hover != nil && hover.j == j && hover.s == s); let sl = (selc != nil && selc.j == j && selc.s == s);
+        push(O, {t: "r", x: px - (on || sl ? 6 : 4), y: py - (on || sl ? 6 : 4), w: (on || sl ? 12 : 8), h: (on || sl ? 12 : 8), f: sl ? "#111827" : "#ffffff", s: c, sw: 2, rad: 6, id: "chart-point", lb: names[s] + " · " + labels[j] + " = " + fmt_num(to[s][j]), da: {"series": names[s], "label": labels[j], "value": str(to[s][j])}});
+        push(bar_boxes, {x: px - 9, y: py - 9, w: 18, h: 18, s: s, j: j});
+        TC(px - 30, py - 20, 60, fmt_num(to[s][j]), 11, TH.text);
+      }
+    }
+    for (let j = 0; j < n; j += 1) { TC(pl + band * j, pb + 8, band, labels[j], 12, TH.text); }
+  }
+  TC(pl, pb + 30, pwid, "标签：" + (names == nil ? "" : "") + lab_text + " 列   数值：" + ser_text + " 列", 11, TH.dim);
+  // 悬停/选中提示
+  let tip = nil; if (hover != nil) { tip = hover; } else if (selc != nil) { tip = selc; }
+  if (tip != nil) {
+    let s = names[tip.s] + " · " + labels[tip.j] + "：" + fmt_num(to[tip.s][tip.j]) + (selc != nil && hover == nil ? "（已选中）" : "");
+    let tw = textwidth(s, 12) + 20;
+    R(x + 18, y + 36, tw, 22, "rgba(17,24,39,0.88)", 6); T(x + 28, y + 40, s, 12, "#ffffff");
+  }
+}
+fn build_srcmenu() {
+  let w = PANEL - 24; let n = max(1, len(docs)); let hh = 36 + n * 30; let x = 12; let y = 80;
+  push(O, {t: "r", x: x, y: y, w: w, h: hh, f: "#ffffff", s: TH.line, rad: 8, sh: 3, id: "chart-source-menu", lb: "工作簿列表"});
+  if (len(docs) == 0) { TW(x + 10, y + 12, w - 20, "没有已打开的工作簿，请先在根系统打开电子表格", 12, TH.dim); }
+  for (let i = 0; i < len(docs); i += 1) {
+    let d = docs[i];
+    push(O, {t: "r", x: x + 4, y: y + 6 + i * 30, w: w - 8, h: 28, f: (d.doc == src_doc) ? TH.sel : "rgba(0,0,0,0)", rad: 6, cur: "pointer", id: "chart-source-option", lb: d.title, da: {"doc": d.doc, "path": d.path}});
+    TW(x + 12, y + 12 + i * 30, w - 24, d.title + (d.dirty ? " ●" : ""), 12, TH.text); HIT(x + 4, y + 6 + i * 30, w - 8, 28, "srcpick", d);
+  }
+  push(HITS, {x: 0, y: 0, w: W, h: H, act: "srcclose", arg: nil});
+  for (let i = 0; i < len(docs); i += 1) { HIT(x + 4, y + 6 + i * 30, w - 8, 28, "srcpick", docs[i]); }
+}
+fn build_projmenu() {
+  let w = 230; let n = len(anc); let hh = 40 + n * 32; let x = 12; let y = 190;
+  push(O, {t: "r", x: x, y: y, w: w, h: hh, f: "#ffffff", s: TH.line, rad: 10, sh: 3, id: "project-menu", lb: "选择投送目标"});
+  TB(x + 12, y + 10, "投送到哪个祖先桌面？", 13, TH.text);
+  for (let i = 0; i < n; i += 1) {
+    let a = anc[i];
+    push(O, {t: "r", x: x + 8, y: y + 34 + i * 32, w: w - 16, h: 28, f: (proj != nil && proj.target == a) ? TH.sel : TH.panel, s: TH.line, rad: 6, id: "project-target", lb: "投送到 " + a, cur: "pointer", da: {"target-system-id": a}});
+    T(x + 18, y + 41 + i * 32, a == "outer" ? "根系统 outer（第 0 层）" : a, 13, TH.text);
+  }
+  if (n == 0) { T(x + 12, y + 40, "没有可用的祖先桌面", 12, TH.dim); }
+  push(HITS, {x: 0, y: 0, w: W, h: H, act: "pclose", arg: nil});
+  for (let i = 0; i < n; i += 1) { HIT(x + 8, y + 34 + i * 32, w - 16, 28, "ptarget", anc[i]); }
+}
+fn render() {
+  ui_begin(); build_ui(); main_hits = HITS; present(O);
+  if (proj != nil && pw > 40 && ph > 40) { render_proj(); }
+}
+fn render_proj() {
+  let sw = W; let sh = H; let sm = src_open; let sp = proj_menu;
+  W = pw; H = ph; src_open = false; proj_menu = false; ui_begin(); build_ui(); proj_hits = HITS; present(O, "proj");
+  W = sw; H = sh; src_open = sm; proj_menu = sp; HITS = main_hits;
+}
+
+// ---------------------------------------------------------------- 输入
+fn bar_at(x, y) {
+  for (let i = len(bar_boxes) - 1; i >= 0; i -= 1) { let b = bar_boxes[i]; if (x >= b.x && x < b.x + b.w && y >= b.y - 2 && y < b.y + max(b.h, 4) + 2) { return {s: b.s, j: b.j}; } }
+  return nil;
+}
+fn proj_open(target) {
+  let r = sys("proj", "open", {target: target, srcwin: WIN, appid: "charts", title: "图表工作台", sid: "p" + pid() + ".proj", w: W, h: H});
+  if (iserr(r)) { setmsg("投送失败：" + str(r.msg == nil ? r.err : r.msg), TH.err); return nil; }
+  proj = {target: target}; pw = W; ph = H; setmsg("已投送到 " + target + "；源窗口继续保留", TH.ok);
+}
+fn act(a, arg) {
+  if (a == "srcmenu") { refresh_docs(); src_open = !src_open; }
+  else if (a == "refresh") { refresh_docs(); }
+  else if (a == "srcpick") { src_doc = arg.doc; src_title = arg.title; src_open = false; setmsg("已选择数据源 " + arg.title, TH.ok); }
+  else if (a == "srcclose") { src_open = false; }
+  else if (a == "conn") { connect(); }
+  else if (a == "disc") { send(RECV, {t: "disconnect"}); }
+  else if (a == "type") { ctype = arg; }
+  else if (a == "projmenu") { anc = sys("ancestors"); if (type(anc) != "arr") { anc = []; } proj_menu = !proj_menu; }
+  else if (a == "pclose") { proj_menu = false; } else if (a == "ptarget") { proj_open(arg); proj_menu = false; }
+  dirty = true;
+}
+fn on_ev(ev) {
+  let k = ev.k;
+  if (k == "text") {
+    if (ev.id == "range") { range_text = ev.v; } else if (ev.id == "lab") { lab_text = ev.v; } else if (ev.id == "ser") { ser_text = ev.v; }
+    focus_key = ev.id; if (ev.enter && conn == "connected") { connect(); } dirty = true; return nil;
+  }
+  if (k == "uifocus") { if (ev.v) { focus_key = ev.id; wm_send({t: "focusme", win: WIN}); } else if (focus_key == ev.id) { focus_key = ""; } return nil; }
+  if (k == "down") {
+    wm_send({t: "focusme", win: WIN});
+    let h = hit_at(ev.x, ev.y);
+    if (h != nil) { act(h.act, h.arg); return nil; }
+    let b = bar_at(ev.x, ev.y);
+    if (b != nil) { selc = b; setmsg(names[b.s] + " · " + labels[b.j] + " = " + fmt_num(to[b.s][b.j]) + "（已选中）", TH.accd); } else { selc = nil; }
+    dirty = true; return nil;
+  }
+  if (k == "move") { let b = bar_at(ev.x, ev.y); let ch = (b == nil) != (hover == nil) || (b != nil && hover != nil && (b.s != hover.s || b.j != hover.j)); if (ch) { hover = b; dirty = true; } return nil; }
+  if (k == "leave") { hover = nil; dirty = true; }
+}
+fn proj_event(ev) {
+  let sw = W; let sh = H; let sm = main_hits; let sb = bar_boxes;
+  W = pw; H = ph; HITS = proj_hits; on_ev(ev);
+  W = sw; H = sh; main_hits = sm; HITS = sm; dirty = true;
+}
+fn on_rows(m) {
+  if (m.ver <= ver) { return nil; }                // 显示的版本只前进不后退
+  if (!parse_rows(m.rows)) { return nil; }
+  ver = m.ver; nrecv = m.nrecv; last_upd = now(); data_title = m.title; data_range = m.range; start_anim();
+  if (len(cur) == 0 || len(cur) != len(to)) { cur = []; for (let i = 0; i < len(to); i += 1) { let a = []; for (let j = 0; j < len(to[i]); j += 1) { push(a, 0.0); } push(cur, a); } start_anim(); }
+  setmsg("收到版本 " + ver + "（共 " + len(labels) + " 项 × " + len(names) + " 个序列）", TH.ok); dirty = true;
+}
+fn handle(m) {
+  let t = m.t;
+  if (t == "ev") { on_ev(m.ev); }
+  else if (t == "resize") { W = m.w; H = m.h; dirty = true; }
+  else if (t == "focus") { FOCUS = m.v; }
+  else if (t == "close") { shutdown(); }
+  else if (t == "rows") { on_rows(m); }
+  else if (t == "conn") { conn = m.state; if (has(m, "err") && m.err != nil) { lerr = m.err; } if (conn == "connected") { setmsg("已连接，等待工作簿数据…", TH.ok); } else if (conn == "closed") { setmsg("数据源 " + str(m.title) + " 已关闭：保留已接收数据；重新打开后请重新选择连接", TH.warn); wm_send({t: "notify", text: "图表数据源已关闭"}); } else if (conn == "restored") { setmsg("已恢复：连接待重新连接（将取得源工作簿当前的完整选区）", TH.warn); } dirty = true; }
+  else if (t == "proj_sz") { if (proj != nil) { pw = m.w; ph = m.h; dirty = true; } }
+  else if (t == "proj_ev") { if (proj != nil && pw > 0) { proj_event(m.ev); } }
+  else if (t == "proj_closed") { proj = nil; pw = 0; ph = 0; present(nil, "proj"); setmsg("投送窗口已关闭；源图表继续运行，可再次投送", TH.dim); dirty = true; }
+  else if (t == "restored") {
+    if (conn == "connected") { conn = "restored"; setmsg("已恢复，待重新连接", TH.warn); }
+    sys("proj", "sync", {target: proj != nil ? proj.target : nil, srcwin: WIN, appid: "charts", title: "图表工作台", sid: "p" + pid() + ".proj", w: W, h: H}); dirty = true;
+  }
+}
+fn shutdown() {
+  if (proj != nil) { sys("proj", "close", {target: proj.target, srcwin: WIN}); }
+  if (RECV != 0) { send(RECV, {t: "close"}); }
+  sys("meta", "charts", WIN, nil); present(nil); present(nil, "proj"); exit(0);
+}
+fn publish() {
+  pub_n += 1; let key = conn + range_text + ctype + src_title + ver;
+  if (key != last_pub || pub_n % 40 == 0) { last_pub = key; sys("meta", "charts", WIN, {windowId: WIN, systemId: MYID, sourceTitle: src_title, range: range_text, chartType: ctype, connectionState: conn, version: ver, labelColumn: lab_text, series: ser_text}); }
+}
+fn main() {
+  let a = app_args(); WIN = a.win; W = a.w; H = a.h; DEPTH = a.depth; MYID = a.sysid; ui_theme(a.accent);
+  let r = spawn("/Apps/chartrecv.ns", {ui: pid()}, {notify: true, name: "图表·数据接收"});
+  if (iserr(r)) { setmsg("无法启动数据接收进程：" + str(r.msg == nil ? r.err : r.msg), TH.err); } else { RECV = r; }
+  refresh_docs();
+  if (len(docs) > 0 && has(a, "autosrc")) { src_doc = docs[0].doc; src_title = docs[0].title; }
+  render(); dirty = false;
+  while (true) {
+    let m = recv(anim_t0 >= 0 ? 16 : 300);
+    let n = 0;
+    while (m != nil && n < 100) { handle(m); n += 1; m = recvnb(); }
+    if (anim_t0 >= 0) { step_anim(); }
+    publish();
+    if (dirty) { render(); dirty = false; }
+  }
+}

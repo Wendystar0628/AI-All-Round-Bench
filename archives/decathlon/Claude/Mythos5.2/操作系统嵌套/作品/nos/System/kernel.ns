@@ -1,0 +1,756 @@
+// ============================================================================
+// NS 内核（子系统的内核程序）。由父系统的承载进程执行，调度本系统自己的程序与直属子系统。
+// 进程表、调度、等待与唤醒、消息投递、文件系统、系统调用分发都写在这里。
+// 修改本文件并「重启该子系统」后生效；其他子系统不受影响。
+//
+// 用户程序用 sys("名字", 参数...) 调用系统调用；内核里每个系统调用是一个 sys_名字(p, a) 函数：
+//   p = 调用进程记录，a = 参数数组；返回值就是系统调用的结果，返回 WAIT 表示让进程等待。
+// 要新增系统调用，只要在这里再写一个 sys_xxx(p, a) 函数即可。
+// ============================================================================
+include "/Lib/std.ns";
+
+let TICK = 16.6667;
+let WAIT = chr(0) + "W";
+let MINB = 60;
+
+let myid = ""; let kname = ""; let kdepth = 1; let parentid = "";
+let procs = {}; let pidlist = []; let nextpid = 1; let rr = 0;
+let names = {}; let deadlist = [];
+let childs = {}; let childids = [];
+let tnow = 0.0; let tprev = 0.0; let tickn = -1;
+let cfg = {budget: 0, memq: 16777216, storq: 8388608, quantum: 3000, squantum: 12000, pmem: 6291456};
+let compiler = nil; let compid = "";
+let ptotal = 0; let tspent = 0; let ksys = 0;
+let mygrant = 0; let myrate = 1; let kused = 0;
+let auditn = 0; let passes = 0; let wmpid = 0;
+let bootdone = false;
+
+// ------------------------------------------------------------------ 文件系统层（建在宿主磁盘设备上）
+fn fs_get(path) { return sys("dev_disk", myid, "get", path); }
+fn fs_put(path, data) { return sys("dev_disk", myid, "put", path, data, tnow); }
+fn fs_stat(path) { return sys("dev_disk", myid, "stat", path); }
+fn fs_list(path) { return sys("dev_disk", myid, "list", path); }
+fn normpath(p) {
+  if (type(p) != "str") { return "/"; }
+  let parts = split(p, "/"); let out = [];
+  for (let i = 0; i < len(parts); i += 1) {
+    let s = parts[i];
+    if (s == "" || s == ".") { continue; }
+    if (s == "..") { if (len(out) > 0) { pop(out); } continue; }
+    push(out, s);
+  }
+  return "/" + join(out, "/");
+}
+fn mkdirs(path) {
+  let parts = split(normpath(path), "/"); let cur = "";
+  for (let i = 0; i < len(parts); i += 1) {
+    if (parts[i] == "") { continue; }
+    cur = cur + "/" + parts[i];
+    let st = fs_stat(cur);
+    if (st == nil) { sys("dev_disk", myid, "mkdir", cur, tnow); }
+  }
+}
+
+// ------------------------------------------------------------------ 进程
+fn mkproc(code, a, name, path, kind, parent, opts) {
+  let mem = cfg.pmem; if (has(opts, "mem") && opts.mem > 0) { mem = opts.mem; }
+  let h = vm_new(code, a, {name: name, mem: mem});
+  let p = {pid: nextpid, name: name, path: path, h: h, kind: kind, state: "ready", wait: "", wake: nil, ret: nil, inbox: [],
+           cap: 0, used: 0, tused: 0, parent: parent, born: tnow, err: nil, out: [], skip: -1, notify: false, cont: nil, mem: 0, rem: 0, line: 0, sysid: nil, group: parent, exitcode: nil, projs: []};
+  if (has(opts, "cap")) { p.cap = opts.cap; }
+  if (has(opts, "notify")) { p.notify = opts.notify; }
+  if (has(opts, "win")) { p.win = opts.win; }
+  nextpid += 1; procs[p.pid] = p; push(pidlist, p.pid);
+  return p;
+}
+fn proc_free(p) {
+  if (p.h != nil) { vm_kill(p.h); p.h = nil; }
+  let k = keys(names);
+  for (let i = 0; i < len(k); i += 1) { if (names[k[i]] == p.pid) { del(names, k[i]); } }
+  if (wmpid == p.pid) { wmpid = 0; }
+  sys("dev_drop", myid, "p" + p.pid);
+}
+fn proc_end(p, st, info) {
+  if (p.state == "done" || p.state == "err") { return nil; }
+  let was = p.state;
+  if (p.pid == wmpid && p.kind == "user") { wm_error("窗口管理程序" + (st == "err" ? "异常结束：" : "已退出：") + str(info)); }
+  if (st == "done") { p.state = "done"; p.exitcode = info; } else { p.state = "err"; p.err = info; }
+  p.wait = ""; p.wake = nil;
+  // 作业（编译等）完成：继续后续动作
+  if (p.kind == "job") { job_done(p, st, info); p.exitcode = nil; }
+  for (let i = 0; i < len(p.projs); i += 1) { let o = p.projs[i]; sys("dev_proj", myid, "close", {target: o.target, src: myid, srcpid: p.pid, srcwin: o.srcwin}); }
+  if (p.kind == "sys") { sys_ended(p, st, info); }
+  proc_free(p);
+  // 结束它创建的协作进程
+  let pl = copy(pidlist);
+  for (let i = 0; i < len(pl); i += 1) { let q = procs[pl[i]]; if (q != nil && q.parent == p.pid && q.kind == "user" && q.group == p.pid) { proc_end(q, "done", "owner-exit"); } }
+  // 通知父进程
+  if (p.notify) { let par = procs[p.parent]; if (par != nil) { deliver(par, {t: "exit", pid: p.pid, st: st, info: info, name: p.name, from: 0}); } }
+  // 从进程表摘除，保留最近的结束记录供任务管理器查看
+  procs[p.pid] = nil; del(procs, p.pid);
+  let nl = []; for (let i = 0; i < len(pidlist); i += 1) { if (pidlist[i] != p.pid) { push(nl, pidlist[i]); } }
+  pidlist = nl;
+  p.h = nil; p.inbox = []; push(deadlist, p); if (len(deadlist) > 16) { shift(deadlist); }
+}
+fn deliver(p, msg) {
+  if (p.state == "wait" && p.wait == "msg") { p.ret = msg; p.state = "ready"; p.wait = ""; p.wake = nil; return true; }
+  if (len(p.inbox) >= 4000) { return false; }
+  push(p.inbox, msg); return true;
+}
+
+// ------------------------------------------------------------------ 编译与程序载入
+fn ensure_compiler() {
+  if (compiler != nil) { return true; }
+  let cf = fs_get("/System/compiler.nsc");
+  if (cf == nil) { return false; }
+  let nl = indexof(cf, "\n");
+  compiler = code_load(substr(cf, nl + 1));
+  if (compiler == nil) { return false; }
+  compid = code_id(compiler);
+  return true;
+}
+fn nsc_header(h, deps) { return "NSC1\t" + h + "\t" + compid + "\t" + json(deps); }
+// 返回 {code} 命中缓存；{src, h} 需要编译；{err}
+fn code_for(path) {
+  let src = fs_get(path);
+  if (src == nil) { return {err: "ENOENT", path: path}; }
+  if (!ensure_compiler()) { return {err: "ENOCOMPILER"}; }
+  let h = hash(src);
+  let cf = fs_get(path + "c");
+  if (cf != nil) {
+    let nl = indexof(cf, "\n");
+    if (nl > 0) {
+      let head = split(substr(cf, 0, nl), "\t");
+      if (len(head) >= 4 && head[0] == "NSC1" && head[1] == h && head[2] == compid) {
+        let deps = unjson(head[3]); let ok = true;
+        for (let i = 0; i < len(deps); i += 1) { let t = fs_get(deps[i][0]); if (t == nil || hash(t) != deps[i][1]) { ok = false; } }
+        if (ok) { let code = code_load(substr(cf, nl + 1)); if (code != nil) { return {code: code}; } }
+      }
+    }
+  }
+  return {src: src, h: h};
+}
+fn start_job(path, src, cont) {
+  let p = mkproc(compiler, {src: src, path: path}, "nsc " + basename(path), "/System/compiler.ns", "job", 0, {mem: 16777216});
+  p.cont = cont; p.cont.path = path; p.cont.src = src;
+  return p;
+}
+fn job_done(p, st, info) {
+  let c = p.cont;
+  if (st != "done" || type(info) != "map" || !info.ok) {
+    let msg = "编译失败";
+    if (st != "done") { msg = "编译器异常: " + str(info); } else if (type(info) == "map") { msg = str(info.err); }
+    p.err = msg;
+    job_fail(c, msg); return nil;
+  }
+  let code = code_make(info.obj);
+  let h = hash(c.src);
+  let wr = fs_put(c.path + "c", nsc_header(h, info.deps) + "\n" + code_dump(code));
+  if (c.path == "/System/compiler.ns") { compiler = code; compid = code_id(code); }
+  job_continue(c, code);
+}
+fn wm_error(msg) {
+  // 窗口管理程序不可用时，由内核自己提交一张错误画面，指明原因
+  let ops = [{t: "r", x: 0, y: 0, w: 4000, h: 3000, f: "#1b0f16"}, {t: "t", x: 28, y: 26, s: "窗口管理程序错误", sz: 22, c: "#ff9a9a", b: true},
+    {t: "t", x: 28, y: 70, w: 1400, s: msg, sz: 14, c: "#ffd6d6", id: "kernel-error", lb: "窗口管理程序错误", da: {"system-id": myid}},
+    {t: "t", x: 28, y: 110, w: 1400, s: "请在父系统里修改 " + myid + " 的窗口管理程序（/System/wm.ns，或 /System/boot.json 指定的程序），然后重启该子系统。", sz: 13, c: "#c9a6a6"}];
+  sys("dev_frame", myid, ops);
+}
+fn job_fail(c, msg) {
+  if (c.k == "spawn" && c.opts != nil && has(c.opts, "wm") && c.opts.wm) { wm_error("无法编译窗口管理程序：" + msg); }
+  if (c.k == "kernel") { let cr = childs[c.id]; if (cr != nil) { cr.state = "error"; cr.kerr = msg; cr.pid = 0; report_child(cr); } return nil; }
+  let rq = procs[c.req];
+  if (rq != nil && rq.state == "wait" && rq.wait == "job") { rq.state = "ready"; rq.wait = ""; rq.ret = {err: "ECOMPILE", msg: msg, path: c.path}; }
+}
+fn job_continue(c, code) {
+  if (c.k == "spawn") {
+    let rq = procs[c.req];
+    let q = mkproc(code, c.args, c.name, c.path, "user", c.req, c.opts);
+    if (rq != nil && rq.state == "wait" && rq.wait == "job") { rq.state = "ready"; rq.wait = ""; rq.ret = q.pid; }
+    if (c.opts != nil && has(c.opts, "wm") && c.opts.wm) { wmpid = q.pid; names["wm"] = q.pid; }
+  } else if (c.k == "compile") {
+    let rq = procs[c.req];
+    if (rq != nil && rq.state == "wait" && rq.wait == "job") { rq.state = "ready"; rq.wait = ""; rq.ret = {ok: true, path: c.path}; }
+  } else if (c.k == "kernel") { child_boot(c.id, code); }
+}
+// 启动一个程序：命中缓存立即创建；否则开编译作业并让请求者等待
+fn exec_start(req, path, a, opts, name0) {
+  path = normpath(path);
+  let r = code_for(path);
+  if (has(r, "err")) { return r; }
+  let name = basename(path); if (has(opts, "name") && opts.name != nil) { name = opts.name; }
+  if (has(r, "code")) {
+    let q = mkproc(r.code, a, name, path, "user", req, opts);
+    return q.pid;
+  }
+  if (req == 0) { start_job(path, r.src, {k: "spawn", req: 0, args: a, name: name, opts: opts}); return 0; }
+  start_job(path, r.src, {k: "spawn", req: req, args: a, name: name, opts: opts});
+  return WAIT;
+}
+
+// ------------------------------------------------------------------ 子系统管理
+fn tree_save() {
+  let arr = [];
+  for (let i = 0; i < len(childids); i += 1) { let c = childs[childids[i]]; push(arr, {id: c.id, name: c.name, grant: c.grant, rate: c.rate, memq: c.memq, storq: c.storq}); }
+  fs_put("/System/tree.json", json(arr));
+}
+fn report_child(c) { sys("dev_sysreg", c.id, myid, c.name, c.state, {grant: c.grant, rate: c.rate, kerr: c.kerr}); }
+fn defgrant() { let g = mygrant; if (g <= 0) { g = 400000; } return max(12000, floor(g * 0.6)); }
+fn child_make(id, name, grant, rate, memq, storq) {
+  let c = {id: id, name: name, state: "starting", grant: grant, rate: rate, clock: 0.0, inbox: [], memq: memq, storq: storq, kerr: nil, pid: 0, stepreq: false, snaps: 0};
+  childs[id] = c; push(childids, id);
+  return c;
+}
+fn child_start(c) {
+  let kp = "/System/Kernels/" + c.id + ".kernel.ns";
+  c.state = "starting"; c.kerr = nil; report_child(c);
+  let r = code_for(kp);
+  if (has(r, "err")) { c.state = "error"; c.kerr = "内核源文件缺失: " + kp; report_child(c); return nil; }
+  if (has(r, "code")) { child_boot(c.id, r.code); return nil; }
+  start_job(kp, r.src, {k: "kernel", id: c.id});
+}
+fn child_boot(id, code) {
+  let c = childs[id]; if (c == nil) { return nil; }
+  if (c.pid != 0 && procs[c.pid] != nil) { return nil; }
+  let h = vm_new(code, {id: id, name: c.name, depth: kdepth + 1, memq: c.memq, storq: c.storq, parent: myid}, {name: "内核 " + id, mem: c.memq, dev: true, id: id});
+  let p = {pid: nextpid, name: "内核 " + id + (c.name != "" ? " · " + c.name : ""), path: "/System/Kernels/" + id + ".kernel.ns", h: h, kind: "sys", state: "ready", wait: "", wake: nil, ret: nil, inbox: [],
+           cap: 0, used: 0, tused: 0, parent: 0, born: tnow, err: nil, out: [], skip: -1, notify: false, cont: nil, mem: 0, rem: 0, line: 0, sysid: id, group: 0, exitcode: nil};
+  nextpid += 1; procs[p.pid] = p; push(pidlist, p.pid);
+  c.pid = p.pid; c.state = (c.paused ? "paused" : "running"); if (c.paused) { p.state = "susp"; }
+  report_child(c);
+}
+fn sys_ended(p, st, info) {
+  let c = childs[p.sysid];
+  if (c == nil) { return nil; }
+  if (st == "err") { c.state = "error"; c.kerr = str(info); } else if (c.state != "closed") { c.state = "error"; c.kerr = "内核已退出"; }
+  c.pid = 0; report_child(c);
+}
+fn child_kill(c) {
+  if (c.pid != 0) { let p = procs[c.pid]; if (p != nil) { let keep = c.state; p.kind = "user"; proc_end(p, "done", "killed"); } c.pid = 0; }
+}
+fn child_drop(c) {
+  child_kill(c);
+  let nl = []; for (let i = 0; i < len(childids); i += 1) { if (childids[i] != c.id) { push(nl, childids[i]); } }
+  childids = nl; del(childs, c.id);
+  sys("dev_sysdrop", c.id); fs_remove("/System/Kernels/" + c.id + ".kernel.ns"); fs_remove("/System/Kernels/" + c.id + ".kernel.nsc");
+  tree_save();
+}
+fn fs_remove(path) { return sys("dev_disk", myid, "del", path); }
+// 为新的子系统布置磁盘：复制系统目录树
+fn child_image(id) {
+  let r = sys("dev_disk", myid, "clone", id, ["/System", "/Apps", "/Lib", "/Programs", "/Demo"], tnow);
+  if (type(r) == "map" && has(r, "bytes")) { burn(floor(r.bytes / 24)); }
+  sys("dev_disk", myid, "mkdir", "/Documents", tnow);
+  return r;
+}
+fn sys_sysnew(p, a) {
+  let o = a[0]; if (type(o) != "map") { o = {}; }
+  if (kdepth >= 8) { return {err: "EDEPTH", msg: "嵌套层数已达上限"}; }
+  let id = sys("dev_newid");
+  if (type(id) != "str") { return {err: "ENOID"}; }
+  let name = "子系统 " + id; if (has(o, "name") && o.name != nil && o.name != "") { name = o.name; }
+  let c = child_make(id, name, defgrant(), 1, floor(cfg.memq * 0.6), floor(cfg.storq * 0.6));
+  mkdirs("/System/Kernels");
+  fs_put("/System/Kernels/" + id + ".kernel.ns", fs_get("/System/kernel.ns"));
+  let imgr = child_image(id);
+  if (type(imgr) == "map" && has(imgr, "err")) { child_drop(c); return imgr; }
+  sys("dev_disk", myid, "quota", id, c.storq);
+  tree_save(); report_child(c);
+  child_start(c);
+  return id;
+}
+fn sys_syslist(p, a) {
+  let out = [];
+  for (let i = 0; i < len(childids); i += 1) {
+    let c = childs[childids[i]]; let hp = procs[c.pid]; let used = 0; let mem = 0;
+    if (hp != nil) { used = hp.used; mem = hp.mem; }
+    push(out, {id: c.id, name: c.name, state: c.state, grant: c.grant, rate: c.rate, clock: c.clock, memq: c.memq, storq: c.storq, kerr: c.kerr, pid: c.pid, used: used, mem: mem, snaps: c.snaps, kernel: "/System/Kernels/" + c.id + ".kernel.ns", tspent: (hp != nil ? hp.tused : 0)});
+  }
+  return out;
+}
+fn snap_list(id) {
+  let l = fs_list("/Snapshots"); let out = [];
+  if (type(l) != "arr") { return out; }
+  for (let i = 0; i < len(l); i += 1) { if (startswith(l[i].n, id + "-") && endswith(l[i].n, ".snap")) { push(out, "/Snapshots/" + l[i].n); } }
+  return out;
+}
+fn sys_snaplist(p, a) {
+  let l = fs_list("/Snapshots"); let out = [];
+  if (type(l) != "arr") { return out; }
+  for (let i = 0; i < len(l); i += 1) { if (endswith(l[i].n, ".snap")) { push(out, {path: "/Snapshots/" + l[i].n, size: l[i].s, mtime: l[i].m, name: l[i].n}); } }
+  return out;
+}
+fn sys_sysctl(p, a) {
+  let op = a[0]; let id = a[1]; let arg = a[2];
+  let c = childs[id];
+  if (c == nil) { return {err: "ENOSYS", msg: "没有这个直属子系统"}; }
+  let hp = procs[c.pid];
+  if (op == "pause") { if (hp != nil) { hp.state = "susp"; } c.paused = true; if (c.state == "running") { c.state = "paused"; } report_child(c); return true; }
+  if (op == "resume") { c.paused = false; if (hp != nil && hp.state == "susp") { hp.state = "ready"; } if (c.state == "paused") { c.state = "running"; } report_child(c); return true; }
+  if (op == "step") { if (hp != nil && c.paused) { c.stepreq = true; return true; } return {err: "ESTATE", msg: "只有暂停的子系统才能单步"}; }
+  if (op == "rate") { c.rate = clamp(num(arg) == nil ? 1 : num(arg), 0.05, 16); tree_save(); report_child(c); return c.rate; }
+  if (op == "grant") { c.grant = max(0, floor(num(arg) == nil ? 0 : num(arg))); tree_save(); report_child(c); return c.grant; }
+  if (op == "memq") { c.memq = max(65536, floor(num(arg))); tree_save(); return c.memq; }
+  if (op == "storq") { c.storq = max(16384, floor(num(arg))); sys("dev_disk", myid, "quota", id, c.storq); tree_save(); return c.storq; }
+  if (op == "rename") { c.name = str(arg); tree_save(); report_child(c); return true; }
+  if (op == "restart") { return child_restart(c); }
+  if (op == "close") { child_drop(c); return true; }
+  if (op == "snapshot") { return child_snapshot(p, c); }
+  if (op == "restore") { return child_restore(p, c, arg); }
+  if (op == "fork") { return child_fork(p, arg); }
+  return {err: "EINVAL", msg: "未知操作 " + str(op)};
+}
+fn child_restart(c) {
+  child_kill(c);
+  sys("dev_restored", c.id, true);
+  c.clock = 0.0; c.inbox = []; c.state = "starting"; c.kerr = nil;
+  // 保留已保存的文件；清除显示残留
+  sys("dev_reset", c.id);
+  child_start(c);
+  return true;
+}
+fn child_snapshot(p, c) {
+  let hp = procs[c.pid];
+  if (hp == nil || hp.h == nil) { return {err: "ESTATE", msg: "子系统没有运行的内核，无法快照"}; }
+  vm_flush(hp.h, hp.ret); hp.ret = nil;
+  let body = vm_snap(hp.h);
+  if (body == WAIT || body == nil) { return {err: "ESNAP"}; }
+  let ids = sys("dev_subtree", c.id);
+  c.snaps += 1;
+  let stamp = floor(tnow);
+  let fname = "/Snapshots/" + c.id + "-" + stamp + ".snap";
+  mkdirs("/Snapshots");
+  let head = json({v: 1, id: c.id, name: c.name, grant: c.grant, rate: c.rate, clock: c.clock, memq: c.memq, storq: c.storq, ids: ids, paused: c.paused == true, t: tnow});
+  let r = fs_put(fname, head + "\n" + body);
+  if (type(r) == "map" && has(r, "err")) { return r; }
+  return fname;
+}
+fn snap_read(path) {
+  let f = fs_get(path);
+  if (f == nil) { return {err: "ENOENT", msg: "快照文件不存在"}; }
+  let nl = indexof(f, "\n");
+  let head = unjson(substr(f, 0, nl));
+  if (type(head) != "map") { return {err: "EFORMAT", msg: "快照格式无效"}; }
+  return {head: head, body: substr(f, nl + 1)};
+}
+fn child_restore(p, c, path) {
+  let s = snap_read(path); if (has(s, "err")) { return s; }
+  if (s.head.id != c.id) { return {err: "EINVAL", msg: "这份快照属于 " + s.head.id + "，请用「分叉」从它启动新的子系统"}; }
+  let hp = procs[c.pid];
+  if (hp == nil || hp.h == nil) { return {err: "ESTATE", msg: "子系统内核未运行，请先重启"}; }
+  sys("dev_restored", c.id, false);
+  let h = vm_replace(hp.h, s.body);
+  if (h == WAIT) { return {err: "ESNAP"}; }
+  c.clock = s.head.clock; c.grant = s.head.grant; c.rate = s.head.rate; c.inbox = [];
+  hp.skip = -1; hp.ret = nil;
+  push(c.inbox, {path: [], to: "kernel", msg: {t: "restored", from: 0}});
+  tree_save(); report_child(c);
+  return true;
+}
+fn child_fork(p, path) {
+  let s = snap_read(path); if (has(s, "err")) { return s; }
+  let remap = {}; let ids = s.head.ids;
+  for (let i = 0; i < len(ids); i += 1) { let nid = sys("dev_newid"); remap[ids[i]] = nid; }
+  let nid = remap[s.head.id];
+  if (nid == nil) { return {err: "EFORMAT", msg: "快照缺少系统标识表"}; }
+  let c = child_make(nid, s.head.name + "（分叉）", s.head.grant, s.head.rate, s.head.memq, s.head.storq);
+  c.clock = s.head.clock;
+  mkdirs("/System/Kernels");
+  let ks = fs_get("/System/Kernels/" + s.head.id + ".kernel.ns"); if (ks == nil) { ks = fs_get("/System/kernel.ns"); }
+  fs_put("/System/Kernels/" + nid + ".kernel.ns", ks);
+  let h = vm_unsnap(s.body, remap);
+  if (h == WAIT) { child_drop(c); return {err: "ESNAP"}; }
+  let p2 = {pid: nextpid, name: "内核 " + nid + " · " + c.name, path: "/System/Kernels/" + nid + ".kernel.ns", h: h, kind: "sys", state: "ready", wait: "", wake: nil, ret: nil, inbox: [],
+           cap: 0, used: 0, tused: 0, parent: 0, born: tnow, err: nil, out: [], skip: -1, notify: false, cont: nil, mem: 0, rem: 0, line: 0, sysid: nid, group: 0, exitcode: nil};
+  nextpid += 1; procs[p2.pid] = p2; push(pidlist, p2.pid);
+  c.pid = p2.pid; c.state = "running";
+  sys("dev_sysreg", nid, myid, c.name, "running", {grant: c.grant, rate: c.rate});
+  push(c.inbox, {path: [], to: "kernel", msg: {t: "restored", from: 0}});
+  tree_save();
+  return nid;
+}
+
+// ------------------------------------------------------------------ 时间与调度
+fn advance_clocks(dt) {
+  for (let i = 0; i < len(childids); i += 1) {
+    let c = childs[childids[i]];
+    if (c.state == "running") { c.clock += dt * c.rate; }
+  }
+}
+fn wake_sleepers() {
+  for (let i = 0; i < len(pidlist); i += 1) {
+    let p = procs[pidlist[i]];
+    if (p != nil && p.state == "wait" && p.wake != nil && tnow >= p.wake) {
+      p.state = "ready"; p.wake = nil;
+      if (p.wait == "msg") { p.ret = nil; } else { p.ret = true; }
+      p.wait = "";
+    }
+  }
+}
+fn tick_start() {
+  tickn = floor(tnow / TICK);
+  for (let i = 0; i < len(pidlist); i += 1) { let p = procs[pidlist[i]]; if (p != nil) { p.tused = 0; } }
+  tspent = 0;
+  auditn += 1;
+  if (auditn >= 30) { auditn = 0; audit(); }
+}
+fn audit() {
+  let total = 0; let big = nil; let bigm = 0;
+  for (let i = 0; i < len(pidlist); i += 1) {
+    let p = procs[pidlist[i]];
+    if (p == nil || p.h == nil) { continue; }
+    let s = vm_stat(p.h);
+    if (s == nil) { continue; }
+    p.mem = s.mem; p.rem = s.rem; p.line = s.line;
+    total += s.mem;
+    if (p.kind == "user" && s.mem > bigm) { bigm = s.mem; big = p; }
+  }
+  kmem = total;
+  sys("dev_meta", myid, "kstat", "k", {self: max(0, kused - ptotal), inner: ptotal});
+  if (total > cfg.memq && big != nil) { big.err = "内存配额耗尽被系统结束 (" + big.mem + ")"; proc_end(big, "err", big.err); }
+}
+let kmem = 0;
+fn run_slot(p) {
+  if (p.h == nil) { return 0; }
+  let stepping = false; let slice = cfg.quantum; let cap = p.cap; let c = nil;
+  if (p.kind == "sys") {
+    c = childs[p.sysid]; slice = cfg.squantum; cap = c.grant;
+    if (c.paused) { if (!c.stepreq) { return 0; } stepping = true; }
+    else if (p.state != "ready") { return 0; }
+  } else if (p.state != "ready") { return 0; }
+  if (p.skip == tickn && !stepping) { return 0; }
+  if (stepping) {
+    if (!c.stepstarted) { c.stepstarted = true; c.clock += TICK * c.rate; }
+    slice = cap > 0 ? cap : 200000;
+  } else {
+    if (cap > 0) { let left = cap - p.tused; if (left <= 0) { return 0; } slice = min(slice, left); }
+    if (cfg.budget > 0) { let left2 = cfg.budget - tspent; if (left2 <= 0) { return 0; } slice = min(slice, left2); }
+  }
+  slice = min(slice, budget() - 30);
+  if (slice < 1) { return 0; }
+  let left = slice;
+  while (true) {
+    let r = vm_run(p.h, left, p.ret);
+    p.ret = nil;
+    p.used += r.used; p.tused += r.used; tspent += r.used; ptotal += r.used; left -= r.used;
+    let st = r.st;
+    if (st == "sys") {
+      ksys += 1;
+      let v = dispatch(p, r.name, r.args);
+      if (procs[p.pid] == nil || v == WAIT) { break; }
+      p.ret = v;
+      if (left < 60 || budget() < 100) { break; }
+      continue;
+    }
+    if (st == "yield") { p.skip = tickn; if (stepping) { c.stepreq = false; c.stepstarted = false; } }
+    else if (st == "done") { proc_end(p, "done", r.val); }
+    else if (st == "err" || st == "oom" || st == "dead") { proc_end(p, "err", r.err); }
+    else if (st == "budget" && stepping) { c.stepreq = false; c.stepstarted = false; }
+    break;
+  }
+  return 1;
+}
+fn schedule_pass() {
+  let clk = sys("dev_clock", myid);
+  tprev = tnow; tnow = clk.t; mygrant = clk.grant; myrate = clk.rate; kused = clk.used;
+  if (floor(tnow / TICK) != tickn) { tick_start(); }
+  if (tnow > tprev) { advance_clocks(tnow - tprev); }
+  wake_sleepers();
+  passes += 1;
+  let ran = 0;
+  let n = len(pidlist);
+  for (let i = 0; i < n; i += 1) {
+    if (budget() < MINB) { break; }
+    let m = len(pidlist); if (m == 0) { break; }
+    let q = procs[pidlist[(rr + i) % m]];
+    if (q != nil) { ran += run_slot(q); }
+  }
+  rr += 1;
+  return ran;
+}
+
+// ------------------------------------------------------------------ 事件（来自父系统）
+let pending_named = {};
+fn deliver_named(to, msg) {
+  let q = nil;
+  if (type(to) == "num") { q = procs[to]; } else if (type(to) == "str") { let pp = names[to]; if (pp != nil) { q = procs[pp]; } }
+  if (q == nil) {
+    if (type(to) == "str") { let l = pending_named[to]; if (l == nil) { l = []; pending_named[to] = l; } if (len(l) < 300) { push(l, msg); } }
+    return false;
+  }
+  return deliver(q, msg);
+}
+fn flush_named(name, p) {
+  let l = pending_named[name];
+  if (l == nil) { return nil; }
+  del(pending_named, name);
+  for (let i = 0; i < len(l); i += 1) { deliver(p, l[i]); }
+}
+fn broadcast(msg) {
+  for (let i = 0; i < len(pidlist); i += 1) { let p = procs[pidlist[i]]; if (p != nil && p.kind == "user") { deliver(p, copy(msg)); } }
+  for (let j = 0; j < len(childids); j += 1) { let c = childs[childids[j]]; push(c.inbox, {path: [], to: "kernel", msg: copy(msg)}); }
+}
+fn pump_events() {
+  let evs = sys("dev_poll", myid);
+  if (type(evs) != "arr") { return nil; }
+  for (let i = 0; i < len(evs); i += 1) {
+    let e = evs[i];
+    if (len(e.path) > 0) {
+      let c = childs[e.path[0]];
+      if (c != nil && len(c.inbox) < 6000) { push(c.inbox, {path: slice(e.path, 1), to: e.to, msg: e.msg}); }
+    } else if (e.to == "kernel") {
+      if (e.msg.t == "restored") { broadcast({t: "restored", from: 0}); }
+    } else { deliver_named(e.to, e.msg); }
+  }
+}
+
+// ------------------------------------------------------------------ 系统调用分发
+fn dispatch(p, name, a) {
+  if (startswith(name, "dev_")) {
+    if (p.kind != "sys") { return {err: "EPERM", msg: "只有子系统内核能直接访问设备"}; }
+    return dev_call(p, name, a);
+  }
+  let fname = "sys_" + name;
+  if (!hasfn(fname)) { return {err: "ENOSYS", msg: "没有这个系统调用: " + name}; }
+  return callf(fname, p, a);
+}
+// 来自子系统内核的设备请求：时钟与轮询由本层回答，其余逐层转发给上一层
+fn dev_call(p, name, a) {
+  let c = childs[p.sysid];
+  if (name == "dev_clock") { return {t: c.clock, grant: c.grant, rate: c.rate, used: vm_used(p.h), paused: c.paused == true}; }
+  if (name == "dev_poll") { let evs = c.inbox; c.inbox = []; return evs; }
+  return sysv(name, a);
+}
+
+// ---- 基本
+fn sys_pid(p, a) { return p.pid; }
+fn sys_ppid(p, a) { return p.parent; }
+fn sys_sysid(p, a) { return myid; }
+fn sys_now(p, a) { return tnow; }
+fn sys_sleep(p, a) {
+  let ms = num(a[0]); if (ms == nil || ms <= 0) { return true; }
+  p.state = "wait"; p.wait = "sleep"; p.wake = tnow + ms; return WAIT;
+}
+fn sys_print(p, a) {
+  push(p.out, str(a[0])); if (len(p.out) > 80) { shift(p.out); }
+  return true;
+}
+fn sys_getout(p, a) { let q = procs[a[0]]; if (q == nil) { for (let i = 0; i < len(deadlist); i += 1) { if (deadlist[i].pid == a[0]) { return deadlist[i].out; } } return []; } return q.out; }
+fn sys_cfg(p, a) { return {id: myid, name: kname, depth: kdepth, parent: parentid, quantum: cfg.quantum, squantum: cfg.squantum}; }
+
+// ---- 消息
+fn sys_send(p, a) {
+  let to = a[0]; let msg = a[1];
+  if (type(msg) != "map") { return {err: "EINVAL", msg: "消息必须是映射"}; }
+  let q = nil;
+  if (type(to) == "num") { q = procs[to]; } else if (type(to) == "str" && has(names, to)) { q = procs[names[to]]; }
+  if (q == nil) { return {err: "ESRCH", msg: "目标进程不存在"}; }
+  msg.from = p.pid;
+  if (!deliver(q, msg)) { return {err: "EFULL", msg: "目标消息队列已满"}; }
+  return true;
+}
+fn sys_recv(p, a) {
+  if (len(p.inbox) > 0) { return shift(p.inbox); }
+  let t = a[0];
+  if (t != nil && t == 0) { return nil; }
+  p.state = "wait"; p.wait = "msg"; p.wake = nil;
+  if (t != nil && t > 0) { p.wake = tnow + t; }
+  return WAIT;
+}
+fn sys_register(p, a) { names[str(a[0])] = p.pid; if (a[0] == "wm") { wmpid = p.pid; } flush_named(str(a[0]), p); return true; }
+fn sys_filedrag(p, a) { return sys("dev_filedrag", myid, p.pid, a[0]); }
+fn sys_lookup(p, a) { let q = names[str(a[0])]; if (q == nil) { return {err: "ENOENT"}; } return q; }
+
+// ---- 进程
+fn sys_spawn(p, a) {
+  let o = a[2]; if (type(o) != "map") { o = {}; }
+  let args = a[1];
+  if (p.kind == "user" && !has(o, "group")) { o.group = p.pid; }
+  let r = exec_start(p.pid, a[0], args, o, nil);
+  if (r == WAIT) { p.state = "wait"; p.wait = "job"; p.wake = nil; return WAIT; }
+  return r;
+}
+fn sys_kill(p, a) {
+  let q = procs[a[0]];
+  if (q == nil) { return {err: "ESRCH"}; }
+  if (q.kind == "sys") { return {err: "EPERM", msg: "子系统承载进程请在系统管理中结束"}; }
+  proc_end(q, "err", "被结束");
+  return true;
+}
+fn sys_suspend(p, a) { let q = procs[a[0]]; if (q == nil) { return {err: "ESRCH"}; } if (q.state == "ready" || q.state == "wait") { q.prev = q.state; q.state = "susp"; } return true; }
+fn sys_resume(p, a) {
+  let q = procs[a[0]]; if (q == nil) { return {err: "ESRCH"}; }
+  if (q.state == "susp") {
+    if (q.prev == "wait" && q.wait != "") { q.state = "wait"; if (q.wait == "msg" && len(q.inbox) > 0) { q.ret = shift(q.inbox); q.state = "ready"; q.wait = ""; } } else { q.state = "ready"; }
+  }
+  return true;
+}
+fn sys_setcap(p, a) { let q = procs[a[0]]; if (q == nil) { return {err: "ESRCH"}; } q.cap = max(0, floor(num(a[1]))); return q.cap; }
+fn sys_procs(p, a) {
+  let out = [];
+  for (let i = 0; i < len(pidlist); i += 1) {
+    let q = procs[pidlist[i]]; if (q == nil) { continue; }
+    let nm = q.name; let st = q.state; if (st == "wait") { st = "wait:" + q.wait; }
+    let rec = {pid: q.pid, name: nm, state: st, used: q.used, tused: q.tused, mem: q.mem, cap: q.cap, rem: q.rem, err: q.err, kind: q.kind, parent: q.parent, line: q.line, qlen: len(q.inbox), sys: q.sysid, path: q.path, born: q.born};
+    if (q.kind == "sys") { let c = childs[q.sysid]; if (c != nil) { rec.cap = c.grant; rec.st2 = c.state; } let km = sys("dev_getmeta", q.sysid, "kstat", "k"); if (type(km) == "map") { rec.kself = km.self; rec.kinner = km.inner; } }
+    push(out, rec);
+  }
+  for (let j = 0; j < len(deadlist); j += 1) { let d = deadlist[j]; push(out, {pid: d.pid, name: d.name, state: d.state, used: d.used, tused: 0, mem: 0, cap: d.cap, rem: 0, err: d.err, kind: d.kind, parent: d.parent, line: 0, qlen: 0, sys: nil, path: d.path, born: d.born, dead: true}); }
+  return out;
+}
+fn sys_kstat(p, a) {
+  let u = sys("dev_disk", myid, "usage");
+  let childtot = 0; for (let i = 0; i < len(pidlist); i += 1) { let q = procs[pidlist[i]]; if (q != nil && q.kind == "sys") { childtot += q.used; } }
+  return {id: myid, name: kname, depth: kdepth, grant: mygrant, budget: cfg.budget, tspent: tspent, used: kused, ptotal: ptotal, kself: max(0, kused - ptotal), rate: myrate, memq: cfg.memq, mem: kmem, storq: cfg.storq, stor: u, tick: tickn, nprocs: len(pidlist), ksys: ksys, quantum: cfg.quantum, squantum: cfg.squantum, pmem: cfg.pmem};
+}
+fn sys_setcfg(p, a) {
+  let k = a[0]; let v = num(a[1]);
+  if (v == nil) { return {err: "EINVAL"}; }
+  if (k == "budget") { cfg.budget = max(0, floor(v)); return cfg.budget; }
+  if (k == "memq") { cfg.memq = max(262144, floor(v)); return cfg.memq; }
+  if (k == "storq") { cfg.storq = max(16384, floor(v)); sys("dev_disk", myid, "quota", myid, cfg.storq); return cfg.storq; }
+  if (k == "quantum") { cfg.quantum = max(100, floor(v)); return cfg.quantum; }
+  if (k == "pmem") { cfg.pmem = max(131072, floor(v)); return cfg.pmem; }
+  return {err: "EINVAL"};
+}
+fn sys_compile(p, a) {
+  let path = normpath(a[0]);
+  if (!ensure_compiler()) { return {err: "ENOCOMPILER"}; }
+  let src = fs_get(path);
+  if (src == nil) { return {err: "ENOENT", path: path}; }
+  start_job(path, src, {k: "compile", req: p.pid});
+  p.state = "wait"; p.wait = "job"; p.wake = nil; return WAIT;
+}
+
+// ---- 文件
+fn sys_readfile(p, a) {
+  let path = normpath(a[0]); let d = fs_get(path);
+  if (d == nil) { return {err: "ENOENT", path: path}; }
+  return d;
+}
+fn sys_writefile(p, a) {
+  let path = normpath(a[0]);
+  if (type(a[1]) != "str") { return {err: "EINVAL"}; }
+  let st = fs_stat(path); if (st != nil && st.t == "d") { return {err: "EISDIR", path: path}; }
+  mkdirs(dirname(path));
+  let r = fs_put(path, a[1]);
+  if (type(r) == "map" && has(r, "err")) { return r; }
+  return true;
+}
+fn sys_listdir(p, a) {
+  let path = normpath(a[0]); let st = fs_stat(path);
+  if (st == nil) { return {err: "ENOENT", path: path}; }
+  if (st.t != "d") { return {err: "ENOTDIR", path: path}; }
+  let l = fs_list(path); let out = [];
+  for (let i = 0; i < len(l); i += 1) { push(out, {name: l[i].n, type: l[i].t, size: l[i].s, mtime: l[i].m}); }
+  sortby(out, "name");
+  return out;
+}
+fn sys_mkdir(p, a) { let path = normpath(a[0]); mkdirs(path); return true; }
+fn sys_stat(p, a) { let st = fs_stat(normpath(a[0])); if (st == nil) { return {err: "ENOENT"}; } return {type: st.t, size: st.s, mtime: st.m}; }
+fn sys_rm(p, a) { let path = normpath(a[0]); if (path == "/") { return {err: "EPERM"}; } let r = sys("dev_disk", myid, "del", path); if (r == false) { return {err: "ENOENT"}; } return true; }
+fn sys_rename(p, a) { let r = sys("dev_disk", myid, "rename", normpath(a[0]), normpath(a[1]), tnow); if (type(r) == "map") { return r; } if (r == false) { return {err: "ENOENT"}; } return true; }
+fn sys_copy(p, a) { let r = sys("dev_disk", myid, "copy", normpath(a[0]), normpath(a[1]), tnow); if (type(r) == "map") { return r; } if (r == false) { return {err: "ENOENT"}; } return true; }
+fn sys_fsinfo(p, a) { return sys("dev_disk", myid, "usage"); }
+fn sys_hostfile(p, a) { return sysv("dev_hostfile", concat([myid, p.pid], a)); }
+
+// ---- 显示与场景
+fn sys_present(p, a) {
+  let sid = "p" + p.pid;
+  if (len(a) > 1 && a[1] != nil) { sid = sid + "." + str(a[1]); }
+  if (a[0] == nil) { return sys("dev_drop", myid, sid); }
+  return sys("dev_present", myid, sid, a[0]);
+}
+fn sys_frame(p, a) {
+  if (p.pid != wmpid) { return {err: "EPERM", msg: "只有窗口管理程序能提交桌面画面"}; }
+  return sys("dev_frame", myid, a[0]);
+}
+fn sys_scene(p, a) {
+  // a = [op, key, ...]：load/state/unload/pick/mem
+  let op = a[0];
+  if (op == "load") {
+    let sz = sizeof(a[2]);
+    if (kmem + sz > cfg.memq) { return {err: "ENOMEM", msg: "内存配额不足，无法载入场景资源"}; }
+  }
+  return sysv("dev_scene", concat([myid, p.pid], a));
+}
+fn sys_meta(p, a) { return sys("dev_meta", myid, a[0], a[1], a[2]); }
+
+// ---- 子系统间：向后代的程序发消息
+fn sys_xsend(p, a) {
+  let target = a[0];
+  if (target == myid) { return deliver_named(a[1], a[2]); }
+  let path = sys("dev_path", myid, target);
+  if (type(path) != "arr" || len(path) == 0) { return {err: "ESRCH", msg: "目标不是本系统的后代"}; }
+  let c = childs[path[0]];
+  if (c == nil) { return {err: "ESRCH"}; }
+  if (len(c.inbox) > 6000) { return {err: "EFULL"}; }
+  let msg = a[2]; if (type(msg) == "map") { msg.from = p.pid; }
+  push(c.inbox, {path: slice(path, 1), to: a[1], msg: msg});
+  return true;
+}
+fn sys_syspath(p, a) { return sys("dev_path", myid, a[0]); }
+
+// ---- 窗口投送 / 工作簿数据：向上转发给目标系统或宿主
+fn sys_proj(p, a) {
+  // a = [op, obj]；由宿主登记并把请求路由到目标祖先桌面的窗口管理程序
+  let o = a[1]; if (type(o) == "map") { o.src = myid; o.srcpid = p.pid; }
+  if (a[0] == "open") { push(p.projs, o); }
+  return sys("dev_proj", myid, a[0], o);
+}
+let plant = {sensors: nil, ctl: [], t0: 0.0};
+fn sys_plant(p, a) {
+  let op = a[0];
+  if (op == "put") { plant.sensors = a[1]; return true; }
+  if (op == "reset") { plant.t0 = a[1]; plant.ctl = []; plant.sensors = nil; return true; }
+  if (op == "poll") { return {list: slice(plant.ctl, a[1]), next: len(plant.ctl)}; }
+  return {err: "EINVAL"};
+}
+fn sys_sensors(p, a) { return plant.sensors; }
+fn sys_actuate(p, a) { push(plant.ctl, [(tnow - plant.t0) / 1000.0, a[0], a[1], a[2], a[3]]); return true; }
+fn sys_ancestors(p, a) { return sys("dev_anc", myid); }
+fn sys_sysstate(p, a) { return sys("dev_sysstate", a[0]); }
+fn sys_sheet(p, a) {
+  // a = [op, obj]；订阅更新以事件方式送回本系统的指定进程
+  let o = a[1]; if (type(o) == "map") { o.pid = p.pid; }
+  return sys("dev_sheet", myid, a[0], o);
+}
+
+// ------------------------------------------------------------------ 启动
+fn load_tree() {
+  let f = fs_get("/System/tree.json");
+  if (f == nil) { return nil; }
+  let arr = unjson(f);
+  if (type(arr) != "arr") { return nil; }
+  for (let i = 0; i < len(arr); i += 1) {
+    let r = arr[i];
+    let c = child_make(r.id, r.name, r.grant, r.rate, r.memq, r.storq);
+    sys("dev_sysreg", c.id, myid, c.name, "starting", {grant: c.grant, rate: c.rate});
+    child_start(c);
+  }
+}
+fn boot() {
+  let a = args();
+  myid = a.id; kname = a.name; kdepth = a.depth; parentid = a.parent;
+  cfg.memq = a.memq; cfg.storq = a.storq; cfg.pmem = max(1048576, floor(a.memq / 3));
+  let clk = sys("dev_clock", myid);
+  tnow = clk.t; tprev = tnow; mygrant = clk.grant;
+  mkdirs("/System/Kernels"); mkdirs("/Documents"); mkdirs("/Snapshots"); mkdirs("/Flights"); mkdirs("/Programs");
+  ensure_compiler();
+  load_tree();
+  let wmpath = "/System/wm.ns";
+  let bj = fs_get("/System/boot.json");
+  if (bj != nil) { let bm = unjson(bj); if (type(bm) == "map" && has(bm, "wm") && type(bm.wm) == "str") { wmpath = bm.wm; } }
+  let r = exec_start(0, wmpath, {id: myid, depth: kdepth, name: kname}, {name: "wm", wm: true, group: 0}, nil);
+  if (type(r) == "num" && r != 0) { wmpid = r; names["wm"] = r; }
+  else if (type(r) == "map") { wm_error("无法启动窗口管理程序 " + wmpath + "：" + str(r.msg == nil ? r.err : r.msg)); }
+  bootdone = true;
+}
+fn main() {
+  boot();
+  while (true) {
+    pump_events();
+    let ran = schedule_pass();
+    if (ran == 0) { yield(); }
+  }
+}

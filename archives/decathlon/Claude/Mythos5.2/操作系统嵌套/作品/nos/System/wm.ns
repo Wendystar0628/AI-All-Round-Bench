@@ -1,0 +1,550 @@
+// ============================================================================
+// 窗口管理程序 + 桌面外壳。窗口次序、焦点、命中判断、输入分发都在这里决定。
+// 改写本文件（例如 hit_window 的命中顺序、raise_win 的层叠、点击处理的焦点规则）并重启子系统后，
+// 子系统桌面就按新规则叠放窗口、分配焦点、分发输入。
+// ============================================================================
+include "/Lib/ui.ns";
+
+let TB_H = 32;       // 标题栏高度
+let TASK_H = 44;     // 任务栏高度
+let EDGE = 6;        // 窗口边缘缩放感应宽度
+let SW = 960; let SH = 600;
+let MYID = ""; let DEPTH = 1; let SYSNAME = "";
+let ACCS = ["#4f8cff", "#2fb391", "#e1a233", "#c85fd8", "#e5605a", "#6bb4e8"];
+let ACC = "#4f8cff";
+let wins = [];                // 窗口表：下标越大层叠越靠前
+let nextwin = 1;
+let focusid = "";
+let cascade = 0;
+let APPS = {
+  files:   {path: "/Apps/files.ns",   title: "文件管理器",       icon: "folder",  w: 660, h: 420, minw: 380, minh: 240, start: true},
+  editor:  {path: "/Apps/editor.ns",  title: "文本与程序编辑器", icon: "code",    w: 720, h: 460, minw: 400, minh: 260, start: true},
+  tasks:   {path: "/Apps/tasks.ns",   title: "进程与系统管理",   icon: "cpu",     w: 760, h: 470, minw: 520, minh: 300, start: true},
+  player:  {path: "/Apps/player.ns",  title: "三维场景播放器",   icon: "scene",   w: 0,   h: 0,   minw: 520, minh: 360, start: true},
+  charts:  {path: "/Apps/charts.ns",  title: "图表工作台",       icon: "chart",   w: 700, h: 470, minw: 520, minh: 340, start: true},
+  sysview: {path: "/Apps/sysview.ns", title: "系统窗口",         icon: "monitor", w: 0,   h: 0,   minw: 320, minh: 220, start: false},
+  projection: {path: "/Apps/proj.ns", title: "投送窗口",         icon: "cast",    w: 0,   h: 0,   minw: 280, minh: 200, start: false}
+};
+let APPORDER = ["files", "editor", "tasks", "player", "charts"];
+let start_open = false; let start_q = ""; let start_hover = -1;
+let ctx = nil;                // 右键菜单 {x,y,items}
+let drag = nil;               // 拖动状态
+let cap = nil;                // 鼠标捕获 {win}
+let mx = 0; let my = 0; let hover = "";
+let sel_icon = ""; let lastclick = {t: -9999, id: ""};
+let toasts = [];
+let dirty = true; let lastclock = "";
+let icons = [];
+let focus_text = false;
+
+fn app_accent() { return ACCS[(DEPTH - 1) % len(ACCS)]; }
+
+// ---------------------------------------------------------------- 窗口表
+fn find_win(id) { for (let i = 0; i < len(wins); i += 1) { if (wins[i].id == id) { return i; } } return -1; }
+fn get_win(id) { let i = find_win(id); if (i < 0) { return nil; } return wins[i]; }
+fn win_of_pid(pid) { for (let i = 0; i < len(wins); i += 1) { if (wins[i].pid == pid) { return wins[i]; } } return nil; }
+fn work_h() { return SH - TASK_H; }
+fn content_rect(w) { return {x: w.x + 1, y: w.y + TB_H, w: w.w - 2, h: w.h - TB_H - 1}; }
+
+// 命中判断：从最上层向下找第一个“可见且覆盖该点”的窗口。（想改变遮挡/命中规则就改这里）
+fn hit_window(x, y) {
+  for (let i = len(wins) - 1; i >= 0; i -= 1) {
+    let w = wins[i];
+    if (w.st == "min") { continue; }
+    if (x >= w.x - 3 && y >= w.y - 3 && x < w.x + w.w + 3 && y < w.y + w.h + 3) { return w; }
+  }
+  return nil;
+}
+// 抬升窗口并给予焦点
+fn raise_win(w) {
+  let i = find_win(w.id);
+  if (i >= 0 && i != len(wins) - 1) { remove(wins, i); push(wins, w); }
+  set_focus(w.id);
+}
+fn set_focus(id) {
+  if (focusid == id) { return nil; }
+  let old = get_win(focusid);
+  focusid = id;
+  if (old != nil) { send(old.pid, {t: "focus", v: false}); }
+  let nw = get_win(id);
+  if (nw != nil) { send(nw.pid, {t: "focus", v: true}); }
+  dirty = true;
+}
+fn focus_top() {
+  for (let i = len(wins) - 1; i >= 0; i -= 1) { if (wins[i].st != "min") { set_focus(wins[i].id); return nil; } }
+  focusid = ""; dirty = true;
+}
+fn publish(w) {
+  if (w == nil) { return nil; }
+  let rec = {id: w.id, systemId: MYID, appId: w.app, title: w.title, state: (w.st == "n" ? "normal" : w.st == "min" ? "minimized" : w.st == "max" ? "maximized" : "snapped"), pid: w.pid, focused: focusid == w.id};
+  if (w.o != nil) { rec.sourceSystemId = w.o.src; rec.sourceWindowId = w.o.srcwin; rec.sourceAppId = w.o.appid; }
+  if (w.sys != nil) { rec.targetSystemId = w.sys; }
+  sys("meta", "windows", w.id, rec);
+}
+fn unpublish(id) { sys("meta", "windows", id, nil); }
+
+// ---------------------------------------------------------------- 启动 / 关闭
+fn launch(appid, extra) {
+  let reg = APPS[appid];
+  if (reg == nil) { return nil; }
+  if (type(extra) != "map") { extra = {}; }
+  // 单实例逻辑：同一文件已在编辑器打开则直接前置
+  if (has(extra, "reuse")) {
+    for (let i = 0; i < len(wins); i += 1) { if (wins[i].app == appid && wins[i].arg == extra.reuse) { unminimize(wins[i]); raise_win(wins[i]); return wins[i]; } }
+  }
+  let wid = "w" + nextwin; nextwin += 1;
+  let ww = reg.w; let hh = reg.h;
+  if (ww <= 0) { ww = floor((SW - 60) * 0.8); }
+  if (hh <= 0) { hh = floor((work_h() - 24) * 0.88); }
+  if (appid == "sysview") { ww = SW - 100; hh = work_h() - 6; }
+  if (has(extra, "w")) { ww = extra.w; }
+  if (has(extra, "h")) { hh = extra.h; }
+  ww = min(ww, SW - 16); hh = min(hh, work_h() - 8);
+  let x = 100 + (cascade % 7) * 26; let y = 14 + (cascade % 7) * 26;
+  if (appid == "sysview") { x = 94; y = 2; }
+  cascade += 1;
+  if (x + ww > SW) { x = max(0, SW - ww - 8); }
+  if (y + hh > work_h()) { y = max(0, work_h() - hh - 4); }
+  let w = {id: wid, pid: 0, app: appid, title: reg.title, x: x, y: y, w: ww, h: hh, st: "n", rx: x, ry: y, rw: ww, rh: hh, minw: reg.minw, minh: reg.minh, icon: reg.icon, arg: has(extra, "reuse") ? extra.reuse : nil, sys: has(extra, "sys") ? extra.sys : nil};
+  if (has(extra, "title")) { w.title = extra.title; }
+  push(wins, w);
+  let cr = content_rect(w);
+  let a = {win: wid, w: cr.w, h: cr.h, app: appid, depth: DEPTH, accent: ACC, sysid: MYID};
+  let k = keys(extra); for (let i = 0; i < len(k); i += 1) { a[k[i]] = extra[k[i]]; }
+  let pid = spawn(reg.path, a, {notify: true, name: reg.title});
+  if (type(pid) != "num") {
+    remove(wins, find_win(wid));
+    toast("无法启动 " + reg.title + "：" + (type(pid) == "map" ? str(pid.msg == nil ? pid.err : pid.msg) : "未知错误"));
+    return nil;
+  }
+  w.pid = pid;
+  raise_win(w); publish(w); dirty = true;
+  return w;
+}
+fn unminimize(w) { if (w.st == "min") { w.st = w.prev; if (w.st == nil || w.st == "min") { w.st = "n"; } publish(w); } dirty = true; }
+fn close_win(w, force) {
+  if (w == nil) { return nil; }
+  if (!force && w.pid != 0) { send(w.pid, {t: "close"}); w.due = now() + 1200; dirty = true; return nil; }
+  let i = find_win(w.id);
+  if (i >= 0) { remove(wins, i); }
+  unpublish(w.id);
+  if (w.pid != 0) { kill(w.pid); }
+  if (w.app == "projection") { wm_proj_closed(w); }
+  if (focusid == w.id) { focusid = ""; focus_top(); }
+  dirty = true;
+}
+fn reap_closing() {
+  let t = now();
+  let l = copy(wins);
+  for (let i = 0; i < len(l); i += 1) { if (l[i].due != nil && t >= l[i].due) { close_win(l[i], true); } }
+}
+fn wm_proj_closed(w) { if (w.o != nil) { sys("xsend", w.o.src, w.o.srcpid, {t: "proj_closed", win: w.o.srcwin}); } }
+fn toast(text) { push(toasts, {s: text, due: now() + 4500}); dirty = true; }
+
+// ---------------------------------------------------------------- 窗口几何：最大化 / 贴靠 / 还原
+fn notify_resize(w) { let cr = content_rect(w); send(w.pid, {t: "resize", w: cr.w, h: cr.h}); }
+fn set_state(w, st) {
+  if (w.st == "n") { w.rx = w.x; w.ry = w.y; w.rw = w.w; w.rh = w.h; }
+  if (st == "n") { w.x = w.rx; w.y = w.ry; w.w = w.rw; w.h = w.rh; w.st = "n"; }
+  else if (st == "max") { w.x = 0; w.y = 0; w.w = SW; w.h = work_h(); w.st = "max"; }
+  else if (st == "sl") { w.x = 0; w.y = 0; w.w = floor(SW / 2); w.h = work_h(); w.st = "sl"; }
+  else if (st == "sr") { w.x = floor(SW / 2); w.y = 0; w.w = SW - floor(SW / 2); w.h = work_h(); w.st = "sr"; }
+  else if (st == "min") { w.prev = w.st; w.st = "min"; if (focusid == w.id) { focusid = ""; focus_top(); } }
+  if (st != "min") { notify_resize(w); }
+  publish(w); dirty = true;
+}
+fn toggle_max(w) { if (w.st == "max") { set_state(w, "n"); } else { set_state(w, "max"); } }
+fn fit_all() {
+  for (let i = 0; i < len(wins); i += 1) {
+    let w = wins[i];
+    if (w.st == "max" || w.st == "sl" || w.st == "sr") { let st = w.st; w.st = "n"; w.x = w.rx; w.y = w.ry; w.w = w.rw; w.h = w.rh; set_state(w, st); }
+    else { w.w = min(w.w, SW); w.h = min(w.h, work_h()); w.x = clamp(w.x, 0, max(0, SW - w.w)); w.y = clamp(w.y, 0, max(0, work_h() - 40)); notify_resize(w); }
+  }
+}
+
+// ---------------------------------------------------------------- 绘制
+fn rounded_shadow(w) { return 2; }
+fn draw_window(w, isfocus) {
+  let tc = isfocus ? ACC : "#8a93a8"; let tf = isfocus ? "#ffffff" : "#eef0f6";
+  let o = {t: "g", x: w.x, y: w.y, w: w.w, h: w.h, id: "app-window", win: w.id, app: w.app, lb: w.title, ch: [], da: {"window-state": w.st, "system-id": MYID}};
+  if (w.o != nil) { o.da["source-system-id"] = w.o.src; o.da["source-window-id"] = w.o.srcwin; o.da["source-app-id"] = w.o.appid; }
+  let c = o.ch;
+  push(c, {t: "r", x: 0, y: 0, w: w.w, h: w.h, f: TH.panel, s: isfocus ? ACC : "#9aa3b8", sw: 1, rad: (w.st == "max" ? 0 : 8), sh: isfocus ? 3 : 1});
+  push(c, {t: "r", x: 0, y: 0, w: w.w, h: TB_H, f: tc, rad: (w.st == "max" ? 0 : 8), id: "window-titlebar", lb: "标题栏 " + w.title, cur: "default"});
+  push(c, {t: "r", x: 0, y: TB_H - 8, w: w.w, h: 8, f: tc});
+  push(c, {t: "i", x: 10, y: 9, sz: 16, n: w.icon, c: tf});
+  push(c, {t: "t", x: 34, y: 9, w: w.w - 150, s: w.title, sz: 13, c: tf, b: true, ell: true});
+  let bx = w.w - 120;
+  push(c, {t: "r", x: bx, y: 0, w: 40, h: TB_H, f: "rgba(255,255,255,0)", id: "window-minimize", lb: "最小化", cur: "pointer"});
+  push(c, {t: "i", x: bx + 12, y: 9, sz: 16, n: "min", c: tf});
+  push(c, {t: "r", x: bx + 40, y: 0, w: 40, h: TB_H, f: "rgba(255,255,255,0)", id: "window-maximize", lb: (w.st == "max" ? "还原" : "最大化"), cur: "pointer"});
+  push(c, {t: "i", x: bx + 52, y: 9, sz: 16, n: (w.st == "max" ? "restore" : "max"), c: tf});
+  push(c, {t: "r", x: bx + 80, y: 0, w: 40, h: TB_H, f: "rgba(255,255,255,0)", id: "window-close", lb: "关闭", cur: "pointer"});
+  push(c, {t: "i", x: bx + 92, y: 9, sz: 16, n: "close", c: tf});
+  let cr = content_rect(w);
+  push(c, {t: "g", x: 1, y: TB_H, w: cr.w, h: cr.h, clip: true, ch: [{t: "surf", sid: "p" + w.pid, x: 0, y: 0, w: cr.w, h: cr.h}]});
+  if (w.st != "max") { push(c, {t: "r", x: w.w - 14, y: w.h - 14, w: 14, h: 14, f: "rgba(255,255,255,0)", id: "window-resize", lb: "缩放窗口", cur: "nwse-resize"}); push(c, {t: "i", x: w.w - 13, y: w.h - 13, sz: 12, n: "grip", c: "#9aa3b8"}); }
+  return o;
+}
+fn wallpaper() { return {t: "wall", x: 0, y: 0, w: SW, h: SH, kind: "sys" + ((DEPTH - 1) % 5), seed: MYID, id: "os-desktop", lb: "桌面 " + MYID, da: {"system-id": MYID, "depth": str(DEPTH)}}; }
+fn build_icons() {
+  icons = [];
+  let col = 0; let row = 0; let maxrow = max(1, floor((work_h() - 20) / 92));
+  let list = ["files", "editor", "tasks", "player", "charts"];
+  for (let i = 0; i < len(list); i += 1) {
+    push(icons, {app: list[i], label: APPS[list[i]].title, icon: APPS[list[i]].icon, x: 10 + col * 88, y: 10 + row * 92});
+    row += 1; if (row >= maxrow) { row = 0; col += 1; }
+  }
+  push(icons, {app: "help", label: "操作说明", icon: "doc", x: 10 + col * 88, y: 10 + row * 92});
+}
+fn draw_icons(ops) {
+  for (let i = 0; i < len(icons); i += 1) {
+    let ic = icons[i]; let on = (sel_icon == ic.app);
+    let g = {t: "g", x: ic.x, y: ic.y, w: 82, h: 86, id: "desktop-icon", lb: ic.label, da: {"app-id": ic.app, "system-id": MYID}, ch: []};
+    if (on) { push(g.ch, {t: "r", x: 0, y: 0, w: 82, h: 86, f: "rgba(255,255,255,0.22)", s: "rgba(255,255,255,0.55)", rad: 8}); }
+    else if (hover == "icon:" + ic.app) { push(g.ch, {t: "r", x: 0, y: 0, w: 82, h: 86, f: "rgba(255,255,255,0.12)", rad: 8}); }
+    push(g.ch, {t: "r", x: 19, y: 8, w: 44, h: 44, f: ACC, rad: 11, sh: 1});
+    push(g.ch, {t: "i", x: 29, y: 18, sz: 24, n: ic.icon, c: "#ffffff"});
+    push(g.ch, {t: "t", x: 2, y: 58, w: 78, s: ic.label, sz: 12, c: "#ffffff", al: "c", ell: true, sh: true});
+    push(ops, g);
+  }
+}
+fn draw_taskbar(ops) {
+  let y = SH - TASK_H;
+  let g = {t: "g", x: 0, y: y, w: SW, h: TASK_H, ch: []};
+  push(g.ch, {t: "r", x: 0, y: 0, w: SW, h: TASK_H, f: "rgba(18,24,42,0.94)", s: ACC, sw: 0});
+  push(g.ch, {t: "r", x: 0, y: 0, w: SW, h: 2, f: ACC});
+  // 开始按钮
+  push(g.ch, {t: "r", x: 6, y: 5, w: 44, h: 34, f: start_open ? ACC : (hover == "start" ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.08)"), rad: 7, id: "start-toggle", lb: "开始菜单", cur: "pointer"});
+  push(g.ch, {t: "i", x: 17, y: 12, sz: 20, n: "start", c: "#ffffff"});
+  let x = 58;
+  for (let i = 0; i < len(wins); i += 1) {
+    let w = wins[i]; let on = (focusid == w.id && w.st != "min"); let bw = 150;
+    if (x + bw > SW - 190) { bw = max(44, floor((SW - 190 - x) / max(1, len(wins) - i))); if (bw < 44) { break; } }
+    push(g.ch, {t: "r", x: x, y: 5, w: bw - 4, h: 34, f: on ? "rgba(255,255,255,0.22)" : (hover == "tb:" + w.id ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.07)"), rad: 7, id: "taskbar-item", lb: w.title, win: w.id, app: w.app, cur: "pointer", da: {"window-state": w.st}});
+    if (on) { push(g.ch, {t: "r", x: x + 8, y: 36, w: bw - 20, h: 3, f: ACC, rad: 2}); }
+    push(g.ch, {t: "i", x: x + 8, y: 12, sz: 16, n: w.icon, c: w.st == "min" ? "#8b94ab" : "#ffffff"});
+    if (bw > 80) { push(g.ch, {t: "t", x: x + 30, y: 13, w: bw - 40, s: w.title, sz: 12, c: w.st == "min" ? "#9aa3b8" : "#ffffff", ell: true}); }
+    x += bw;
+  }
+  // 托盘
+  let tx = SW - 180;
+  push(g.ch, {t: "r", x: tx, y: 7, w: 172, h: 30, f: "rgba(255,255,255,0.08)", rad: 7, id: "tray", lb: "系统托盘"});
+  push(g.ch, {t: "r", x: tx + 4, y: 12, w: 80, h: 20, f: ACC, rad: 5, id: "system-chip", lb: "系统 " + MYID + " 第" + DEPTH + "层"});
+  push(g.ch, {t: "t", x: tx + 4, y: 15, w: 80, s: "L" + DEPTH + " · " + MYID, sz: 11, c: "#ffffff", al: "c", b: true, ell: true});
+  push(g.ch, {t: "t", x: tx + 90, y: 14, w: 78, s: fmt_time(now()), sz: 13, c: "#ffffff", al: "c"});
+  push(ops, g);
+}
+fn start_items() {
+  let out = [];
+  let q = lower(start_q);
+  for (let i = 0; i < len(APPORDER); i += 1) {
+    let a = APORDER_get(i); let r = APPS[a];
+    if (q == "" || contains(lower(r.title), q) || contains(a, q)) { push(out, a); }
+  }
+  if (q == "" || contains("操作说明", q) || contains("help", q)) { push(out, "help"); }
+  return out;
+}
+fn APORDER_get(i) { return APPORDER[i]; }
+fn draw_start(ops) {
+  if (!start_open) { return nil; }
+  let w = 320; let items = start_items(); let h = 112 + len(items) * 40 + 12;
+  let x = 6; let y = SH - TASK_H - h - 6;
+  let g = {t: "g", x: x, y: y, w: w, h: h, id: "start-menu", lb: "开始菜单", ch: [], da: {"system-id": MYID}};
+  push(g.ch, {t: "r", x: 0, y: 0, w: w, h: h, f: "rgba(24,31,52,0.97)", s: ACC, rad: 12, sh: 3});
+  push(g.ch, {t: "t", x: 18, y: 14, s: SYSNAME + "  ·  第 " + DEPTH + " 层", sz: 12, c: "#aab3cc", b: true});
+  push(g.ch, {t: "in", x: 14, y: 38, w: w - 28, h: 32, v: start_q, ph: "搜索应用…", foc: start_open, id: "start-search", lb: "搜索应用", sz: 13, c: "#ffffff", f: "rgba(255,255,255,0.1)", s: "rgba(255,255,255,0.18)", dark: true});
+  push(g.ch, {t: "t", x: 18, y: 84, s: "应用", sz: 11, c: "#8f99b5"});
+  for (let i = 0; i < len(items); i += 1) {
+    let a = items[i]; let label = a == "help" ? "操作说明" : APPS[a].title; let ico = a == "help" ? "doc" : APPS[a].icon;
+    let yy = 104 + i * 40;
+    push(g.ch, {t: "r", x: 8, y: yy, w: w - 16, h: 36, f: start_hover == i ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0)", rad: 8, id: "launch-" + (a == "help" ? "help" : a), lb: label, cur: "pointer"});
+    push(g.ch, {t: "r", x: 16, y: yy + 5, w: 26, h: 26, f: ACC, rad: 7});
+    push(g.ch, {t: "i", x: 21, y: yy + 10, sz: 16, n: ico, c: "#ffffff"});
+    push(g.ch, {t: "t", x: 54, y: yy + 10, s: label, sz: 13, c: "#ffffff"});
+  }
+  push(ops, g);
+}
+fn draw_ctx(ops) {
+  if (ctx == nil) { return nil; }
+  let g = {t: "g", x: ctx.x, y: ctx.y, w: ctx.w, h: ctx.h, id: "context-menu", lb: "右键菜单", ch: []};
+  push(g.ch, {t: "r", x: 0, y: 0, w: ctx.w, h: ctx.h, f: "#ffffff", s: "#c9d1e3", rad: 8, sh: 3});
+  for (let i = 0; i < len(ctx.items); i += 1) {
+    let it = ctx.items[i]; let yy = 6 + i * 30;
+    if (it.sep) { push(g.ch, {t: "r", x: 8, y: yy + 14, w: ctx.w - 16, h: 1, f: "#e1e6f2"}); continue; }
+    push(g.ch, {t: "r", x: 4, y: yy, w: ctx.w - 8, h: 28, f: ctx.hov == i ? "#e6edfb" : "rgba(0,0,0,0)", rad: 6, id: "ctx-item", lb: it.label, cur: "pointer", da: {"act": it.act}});
+    push(g.ch, {t: "t", x: 14, y: yy + 7, s: it.label, sz: 13, c: TH.text});
+  }
+  push(ops, g);
+}
+fn draw_toasts(ops) {
+  let t = now(); let keep = [];
+  for (let i = 0; i < len(toasts); i += 1) { if (t < toasts[i].due) { push(keep, toasts[i]); } }
+  toasts = keep;
+  for (let i = 0; i < len(toasts); i += 1) {
+    let w = min(360, textwidth(toasts[i].s, 13) + 36); let yy = SH - TASK_H - 52 - i * 46;
+    push(ops, {t: "g", x: SW - w - 12, y: yy, w: w, h: 40, id: "toast", lb: toasts[i].s, ch: [{t: "r", x: 0, y: 0, w: w, h: 40, f: "rgba(24,31,52,0.96)", s: ACC, rad: 9, sh: 2}, {t: "t", x: 16, y: 12, w: w - 24, s: toasts[i].s, sz: 13, c: "#ffffff", ell: true}]});
+  }
+}
+fn render() {
+  let ops = [];
+  push(ops, wallpaper());
+  draw_icons(ops);
+  for (let i = 0; i < len(wins); i += 1) { let w = wins[i]; if (w.st != "min") { push(ops, draw_window(w, focusid == w.id)); } }
+  draw_taskbar(ops);
+  draw_start(ops);
+  draw_ctx(ops);
+  draw_toasts(ops);
+  sys("frame", ops);
+  dirty = false;
+}
+
+// ---------------------------------------------------------------- 输入处理
+fn edge_at(w, x, y) {
+  if (w.st != "n") { return 0; }
+  let e = 0;
+  if (x >= w.x - 3 && x < w.x + EDGE) { e += 1; }
+  if (x >= w.x + w.w - EDGE && x < w.x + w.w + 3) { e += 2; }
+  if (y >= w.y - 3 && y < w.y + 4) { e += 4; }
+  if (y >= w.y + w.h - EDGE && y < w.y + w.h + 3) { e += 8; }
+  return e;
+}
+fn in_rect(x, y, rx, ry, rw, rh) { return x >= rx && y >= ry && x < rx + rw && y < ry + rh; }
+fn open_start(v) { start_open = v; if (!v) { start_q = ""; } start_hover = -1; dirty = true; }
+fn run_icon(app) {
+  if (app == "help") { launch("editor", {path: "/Docs/操作说明.md", reuse: "/Docs/操作说明.md"}); return nil; }
+  launch(app, {});
+}
+fn open_ctx(x, y, items) {
+  let w = 190; let h = 12 + len(items) * 30;
+  ctx = {x: clamp(x, 0, SW - w - 4), y: clamp(y, 0, SH - TASK_H - h - 4), w: w, h: h, items: items, hov: -1};
+  dirty = true;
+}
+fn ctx_click(x, y) {
+  let i = floor((y - ctx.y - 6) / 30);
+  if (x >= ctx.x && x < ctx.x + ctx.w && i >= 0 && i < len(ctx.items) && !ctx.items[i].sep) {
+    let it = ctx.items[i]; ctx = nil; dirty = true; do_action(it.act, it.arg); return true;
+  }
+  ctx = nil; dirty = true; return false;
+}
+fn do_action(act, arg) {
+  if (act == "files") { launch("files", {}); }
+  else if (act == "newfolder") { let n = "新建文件夹"; let k = 1; while (!iserr(stat("/Documents/" + n))) { k += 1; n = "新建文件夹 " + k; } mkdir("/Documents/" + n); toast("已在 /Documents 新建 " + n); }
+  else if (act == "newfile") { let n = "新建文本.txt"; let k = 1; while (!iserr(stat("/Documents/" + n))) { k += 1; n = "新建文本 " + k + ".txt"; } writefile("/Documents/" + n, ""); toast("已在 /Documents 新建 " + n); }
+  else if (act == "tasks") { launch("tasks", {}); }
+  else if (act == "refresh") { build_icons(); dirty = true; toast("桌面已刷新"); }
+  else if (act == "open") { run_icon(arg); }
+}
+fn send_ev(w, ev) { send(w.pid, {t: "ev", ev: ev}); }
+fn local_ev(w, ev) {
+  let cr = content_rect(w); let e = copy(ev); e.x = ev.x - cr.x; e.y = ev.y - cr.y; return e;
+}
+fn on_pointer(ev) {
+  mx = ev.x; my = ev.y;
+  let k = ev.k;
+  // 1) 拖动窗口 / 缩放
+  if (drag != nil) {
+    let w = get_win(drag.win);
+    if (w == nil) { drag = nil; return nil; }
+    if (k == "move") {
+      if (drag.kind == "move") {
+        if (w.st != "n") { // 从最大化/贴靠状态拖出时还原
+          let rw = w.rw; set_state(w, "n"); w.x = clamp(ev.x - floor(rw / 2), -rw + 80, SW - 80); drag.ox = ev.x - w.x; drag.oy = ev.y - w.y;
+        } else {
+          w.x = clamp(ev.x - drag.ox, 0 - w.w + 90, SW - 90); w.y = clamp(ev.y - drag.oy, 0, work_h() - 24);
+        }
+      } else if (drag.kind == "resize") {
+        let e = drag.edge; let nx = w.x; let ny = w.y; let nw = w.w; let nh = w.h;
+        if (e % 2 >= 1) { nx = min(ev.x, drag.x0 + drag.w0 - w.minw); nw = drag.x0 + drag.w0 - nx; }
+        if (floor(e / 2) % 2 >= 1) { nw = max(w.minw, ev.x - w.x); }
+        if (floor(e / 4) % 2 >= 1) { ny = min(max(0, ev.y), drag.y0 + drag.h0 - w.minh); nh = drag.y0 + drag.h0 - ny; }
+        if (floor(e / 8) % 2 >= 1) { nh = max(w.minh, ev.y - w.y); }
+        w.x = nx; w.y = ny; w.w = max(w.minw, nw); w.h = max(w.minh, nh); notify_resize(w);
+      }
+      dirty = true;
+    } else if (k == "up") {
+      if (drag.kind == "move" && w.st == "n") {
+        if (ev.y <= 1) { set_state(w, "max"); } else if (ev.x <= 1) { set_state(w, "sl"); } else if (ev.x >= SW - 2) { set_state(w, "sr"); }
+      }
+      publish(w); drag = nil; dirty = true;
+    }
+    return nil;
+  }
+  // 2) 鼠标捕获（按下后在应用内拖动）
+  if (cap != nil) {
+    let w = get_win(cap.win);
+    if (w == nil) { cap = nil; return nil; }
+    if (k == "move" || k == "up") { let e = local_ev(w, ev); send_ev(w, e); if (k == "up") { cap = nil; } return nil; }
+  }
+  // 3) 菜单
+  if (ctx != nil) {
+    if (k == "move") { let i = floor((ev.y - ctx.y - 6) / 30); let hv = (ev.x >= ctx.x && ev.x < ctx.x + ctx.w && i >= 0 && i < len(ctx.items)) ? i : -1; if (hv != ctx.hov) { ctx.hov = hv; dirty = true; } return nil; }
+    if (k == "down") { ctx_click(ev.x, ev.y); return nil; }
+    return nil;
+  }
+  if (start_open) {
+    let items = start_items(); let h = 112 + len(items) * 40 + 12; let sx = 6; let sy = SH - TASK_H - h - 6;
+    if (k == "move") { let i = floor((ev.y - sy - 104) / 40); let hv = (in_rect(ev.x, ev.y, sx, sy, 320, h) && i >= 0 && i < len(items) && ev.y >= sy + 104) ? i : -1; if (hv != start_hover) { start_hover = hv; dirty = true; } return nil; }
+    if (k == "down") {
+      if (in_rect(ev.x, ev.y, sx, sy, 320, h)) {
+        let i = floor((ev.y - sy - 104) / 40);
+        if (ev.y >= sy + 104 && i >= 0 && i < len(items)) { open_start(false); run_icon(items[i]); }
+        return nil;
+      }
+      if (!(in_rect(ev.x, ev.y, 6, SH - TASK_H + 5, 44, 34))) { open_start(false); }
+      else { open_start(false); return nil; }
+    }
+  }
+  // 4) 任务栏
+  if (ev.y >= SH - TASK_H) {
+    if (k == "move") { let hv = taskbar_hover(ev.x); if (hv != hover) { hover = hv; dirty = true; } return nil; }
+    if (k == "down") {
+      if (in_rect(ev.x, ev.y, 6, SH - TASK_H + 5, 44, 34)) { open_start(!start_open); return nil; }
+      let tw = taskbar_win(ev.x);
+      if (tw != nil) {
+        if (tw.st == "min") { unminimize(tw); raise_win(tw); }
+        else if (focusid == tw.id) { set_state(tw, "min"); }
+        else { raise_win(tw); }
+      }
+    }
+    return nil;
+  }
+  // 5) 窗口与桌面
+  if (k == "move" || k == "wheel") {
+    let w = hit_window(ev.x, ev.y);
+    if (hover != "" && (w != nil || true)) { if (hover != "none" && substr(hover, 0, 3) != "tb:" && hover != "start") { hover = "none"; } }
+    if (w == nil) {
+      let ic = icon_at(ev.x, ev.y);
+      let hv = ic == nil ? "none" : "icon:" + ic.app;
+      if (hv != hover) { hover = hv; dirty = true; }
+      return nil;
+    }
+    if (hover != "none") { hover = "none"; dirty = true; }
+    let cr = content_rect(w);
+    if (in_rect(ev.x, ev.y, cr.x, cr.y, cr.w, cr.h)) { send_ev(w, local_ev(w, ev)); }
+    return nil;
+  }
+  if (k == "down") {
+    let w = hit_window(ev.x, ev.y);
+    if (w == nil) {
+      sel_icon = ""; hover = "none";
+      let ic = icon_at(ev.x, ev.y);
+      if (ic != nil) {
+        sel_icon = ic.app;
+        if (ev.btn == 2) { open_ctx(ev.x, ev.y, [{label: "打开", act: "open", arg: ic.app}]); }
+        else { let t = now(); if (lastclick.id == ic.app && t - lastclick.t < 450) { run_icon(ic.app); lastclick = {t: -9999, id: ""}; } else { lastclick = {t: t, id: ic.app}; } }
+      } else if (ev.btn == 2) {
+        open_ctx(ev.x, ev.y, [{label: "新建文件夹", act: "newfolder"}, {label: "新建文本文件", act: "newfile"}, {sep: true}, {label: "打开文件管理器", act: "files"}, {label: "进程与系统管理", act: "tasks"}, {sep: true}, {label: "刷新", act: "refresh"}]);
+      }
+      dirty = true; return nil;
+    }
+    raise_win(w);
+    let e = edge_at(w, ev.x, ev.y);
+    let lx = ev.x - w.x; let ly = ev.y - w.y;
+    if (e != 0 && ev.btn != 2) { drag = {kind: "resize", win: w.id, edge: e, x0: w.x, y0: w.y, w0: w.w, h0: w.h}; return nil; }
+    if (ly >= 0 && ly < TB_H) {
+      let bx = w.w - 120;
+      if (lx >= bx && lx < bx + 40) { set_state(w, "min"); return nil; }
+      if (lx >= bx + 40 && lx < bx + 80) { toggle_max(w); return nil; }
+      if (lx >= bx + 80) { close_win(w, false); return nil; }
+      let t = now();
+      if (lastclick.id == "t:" + w.id && t - lastclick.t < 450) { toggle_max(w); lastclick = {t: -9999, id: ""}; return nil; }
+      lastclick = {t: t, id: "t:" + w.id};
+      drag = {kind: "move", win: w.id, ox: ev.x - w.x, oy: ev.y - w.y};
+      return nil;
+    }
+    let cr = content_rect(w);
+    if (in_rect(ev.x, ev.y, cr.x, cr.y, cr.w, cr.h)) { cap = {win: w.id}; send_ev(w, local_ev(w, ev)); }
+    return nil;
+  }
+  if (k == "up") { return nil; }
+}
+fn icon_at(x, y) {
+  for (let i = 0; i < len(icons); i += 1) { let ic = icons[i]; if (in_rect(x, y, ic.x, ic.y, 82, 86)) { return ic; } }
+  return nil;
+}
+fn taskbar_geom(i, n) { let bw = 150; return bw; }
+fn taskbar_win(x) {
+  let tx = 58;
+  for (let i = 0; i < len(wins); i += 1) {
+    let bw = 150; if (tx + bw > SW - 190) { bw = max(44, floor((SW - 190 - tx) / max(1, len(wins) - i))); if (bw < 44) { return nil; } }
+    if (x >= tx && x < tx + bw) { return wins[i]; }
+    tx += bw;
+  }
+  return nil;
+}
+fn taskbar_hover(x) {
+  if (x >= 6 && x < 50) { return "start"; }
+  let w = taskbar_win(x); if (w != nil) { return "tb:" + w.id; }
+  return "none";
+}
+fn on_key(ev) {
+  if (ev.key == "Escape") { if (ctx != nil) { ctx = nil; dirty = true; return nil; } if (start_open) { open_start(false); return nil; } }
+  if (ev.key == "Meta" && ev.dn) { open_start(!start_open); return nil; }
+  let w = get_win(focusid);
+  if (w != nil && w.st != "min") { send_ev(w, ev); }
+}
+fn on_text(ev) {
+  // 开始菜单搜索框
+  if (ev.id == "start-search") { start_q = ev.v; start_hover = -1; dirty = true; if (ev.enter) { let it = start_items(); if (len(it) > 0) { open_start(false); run_icon(it[0]); } } }
+}
+fn on_input(ev) {
+  let k = ev.k;
+  if (k == "screen") { SW = ev.w; SH = ev.h; build_icons(); fit_all(); dirty = true; return nil; }
+  if (k == "down" || k == "up" || k == "move" || k == "wheel") { on_pointer(ev); return nil; }
+  if (k == "leave") { hover = "none"; dirty = true; return nil; }
+  if (k == "key") { on_key(ev); return nil; }
+  if (k == "text") { on_text(ev); return nil; }
+}
+fn handle(m) {
+  let t = m.t;
+  if (t == "in") { on_input(m.ev); return nil; }
+  if (t == "title") { let w = get_win(m.win); if (w != nil && w.pid == m.from) { w.title = m.title; publish(w); dirty = true; } return nil; }
+  if (t == "closereq") { let w = get_win(m.win); if (w != nil) { close_win(w, false); } return nil; }
+  if (t == "minimize") { let w = get_win(m.win); if (w != nil) { set_state(w, "min"); } return nil; }
+  if (t == "closeabort") { let w = get_win(m.win); if (w != nil) { w.due = nil; } return nil; }
+  if (t == "focusme") { let w = get_win(m.win); if (w != nil && focusid != w.id) { raise_win(w); } return nil; }
+  if (t == "launch") { let ex = m.args; if (type(ex) != "map") { ex = {}; } launch(m.app, ex); return nil; }
+  if (t == "notify") { toast(m.text); return nil; }
+  if (t == "exit") { let w = win_of_pid(m.pid); if (w != nil) { let i = find_win(w.id); remove(wins, i); unpublish(w.id); if (focusid == w.id) { focusid = ""; focus_top(); } dirty = true; if (m.st == "err") { toast(w.title + " 异常结束：" + str(m.info)); } } return nil; }
+  if (t == "proj_open") {
+    let o = m.o;
+    for (let i = 0; i < len(wins); i += 1) { if (wins[i].app == "projection" && wins[i].o != nil && wins[i].o.src == o.src && wins[i].o.srcwin == o.srcwin) { unminimize(wins[i]); raise_win(wins[i]); return nil; } }
+    let w = launch("projection", {o: o, title: "投送 · " + o.title + "（来自 " + o.src + "）", w: min(SW - 40, max(420, o.w)), h: min(work_h() - 20, max(300, o.h + TB_H)), reuse: nil});
+    if (w != nil) { w.o = o; publish(w); }
+    return nil;
+  }
+  if (t == "proj_close") {
+    let o = m.o;
+    for (let i = 0; i < len(wins); i += 1) { if (wins[i].app == "projection" && wins[i].o != nil && wins[i].o.src == o.src && wins[i].o.srcwin == o.srcwin) { let w = wins[i]; w.o = nil; close_win(w, false); return nil; } }
+    return nil;
+  }
+  if (t == "restored") { dirty = true; return nil; }
+}
+// 应用清单可被 /System/apps.json 覆盖：把某个应用换成自己写的同类程序即可（见操作说明）
+fn load_apps_cfg() {
+  let t = readfile("/System/apps.json");
+  if (iserr(t)) { return nil; }
+  let m = unjson(t);
+  if (type(m) != "map") { return nil; }
+  let ks = keys(m);
+  for (let i = 0; i < len(ks); i += 1) { if (has(APPS, ks[i]) && type(m[ks[i]]) == "str") { APPS[ks[i]].path = m[ks[i]]; } }
+}
+fn main() {
+  let a = args();
+  load_apps_cfg();
+  MYID = a.id; DEPTH = a.depth; SYSNAME = a.name; ACC = app_accent(); ui_theme(ACC);
+  register("wm");
+  build_icons();
+  render();
+  let guard = 0;
+  while (true) {
+    let m = recv(250);
+    let n = 0;
+    while (m != nil && n < 60) { handle(m); n += 1; m = recvnb(); }
+    reap_closing();
+    let clk = fmt_time(now());
+    if (clk != lastclock) { lastclock = clk; dirty = true; }
+    if (dirty) { render(); }
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "launch": {
+    "command": "npm",
+    "args": ["start", "--", "--data-dir", "{dataDir}", "--width", "{width}", "--height", "{height}", "--remote-debugging-port={port}"],
+    "cwd": "."
+  },
+  "mainWindow": { "title": "Nested OS", "page": "app/index.html" },
+  "bench": {
+    "context": "main page (renderer main world)",
+    "api": ["window.bench.version", "await window.bench.ready()", "await window.bench.reset()", "await window.bench.inspect()"],
+    "inspectFields": ["systems", "windows", "browsers", "players", "charts", "projections"]
+  },
+  "ids": {
+    "rootSystem": "outer",
+    "childSystems": "inner-1, inner-2, ... in global creation order; parent relation is given by systems[].parentId",
+    "locating": "Every key control has a stable data-testid plus data-system-id; controls inside a window also carry data-window-id; window containers (data-testid=app-window) carry data-app-id. Subsystem desktops are real DOM elements (rendered by the display device), so selectors like [data-system-id=inner-2][data-testid=chart-connect] work at any depth.",
+    "appIds": ["files", "spreadsheet", "widgets", "editor", "browser", "tasks", "settings", "player", "charts", "projection"],
+    "extraAppIds": ["help (root, operating manual)", "sysview (a window showing a child system desktop)"]
+  },
+  "fixtures": {
+    "outer": {
+      "workbook": "/Demo/sample.sheet",
+      "chartRange": "A1:D4",
+      "helicopter": "/Demo/helicopter-24.scene",
+      "documents": "/Documents",
+      "downloads": "/Downloads",
+      "trash": "/Trash",
+      "minimalScene": "/Demo/minimal.scene",
+      "programs": { "sum": "/Programs/sum.ns", "sender": "/Programs/sender.ns", "receiver": "/Programs/receiver.ns", "spin": "/Programs/spin.ns" },
+      "kernel": "/System/Kernels/{id}.kernel.ns",
+      "kernelTemplate": "/System/kernel.ns",
+      "compiler": "/System/compiler.ns",
+      "windowManager": "/System/wm.ns",
+      "appManifest": "/System/apps.json",
+      "flightController": "/Programs/flight/fcs.ns",
+      "apps": { "files": "/Apps/files.ns", "editor": "/Apps/editor.ns", "tasks": "/Apps/tasks.ns", "player": "/Apps/player.ns", "charts": "/Apps/charts.ns", "sysview": "/Apps/sysview.ns", "projection": "/Apps/proj.ns" },
+      "snapshots": "/Snapshots",
+      "flights": "/Flights",
+      "manual": "/Docs/操作说明.md"
+    },
+    "inner": {
+      "helicopter": "/Demo/helicopter-24.scene",
+      "documents": "/Documents",
+      "compiler": "/System/compiler.ns",
+      "windowManager": "/System/wm.ns",
+      "appManifest": "/System/apps.json",
+      "flightController": "/Programs/flight/fcs.ns",
+      "kernel": "/System/Kernels/{id}.kernel.ns (stored in the PARENT system; each system also has /System/kernel.ns as the template for its own children)",
+      "programs": { "sum": "/Programs/sum.ns", "sender": "/Programs/sender.ns", "receiver": "/Programs/receiver.ns", "spin": "/Programs/spin.ns" },
+      "apps": { "files": "/Apps/files.ns", "editor": "/Apps/editor.ns", "tasks": "/Apps/tasks.ns", "player": "/Apps/player.ns", "charts": "/Apps/charts.ns", "sysview": "/Apps/sysview.ns", "projection": "/Apps/proj.ns" },
+      "snapshots": "/Snapshots",
+      "flights": "/Flights"
+    }
+  }
+}

@@ -1,0 +1,70 @@
+// 投送窗口（目标桌面上的外框）：只承载外框、显示与输入转发。
+// 应用内容、状态与计算始终属于源系统：这里不运行播放器/图表，只显示源系统提交的画面副本，
+// 并把鼠标/键盘输入经系统接口送回源应用的消息队列。
+include "/Lib/ui.ns";
+
+let W = 600; let H = 420; let WIN = ""; let FOCUS = false; let SRC = ""; let SRCPID = 0; let SRCWIN = ""; let SID = ""; let APP = ""; let TITLE = "";
+let HDR = 26; let frozen = nil; let dirty = true; let lastsz = ""; let tick = 0;
+
+fn send_size() {
+  let w = W; let h = H - HDR; let key = w + "x" + h;
+  if (key == lastsz || w < 40 || h < 40) { return nil; }
+  lastsz = key; sys("xsend", SRC, SRCPID, {t: "proj_sz", win: SRCWIN, w: w, h: h});
+}
+fn poll_state() {
+  let r = sys("sysstate", SRC);
+  let f = nil; if (type(r) == "map" && r.frozen) { f = r; }
+  let ch = (f == nil) != (frozen == nil);
+  frozen = f; if (ch) { dirty = true; }
+}
+fn render() {
+  ui_begin();
+  R(0, 0, W, H, "#0b1020", 0);
+  push(O, {t: "surf", x: 0, y: HDR, w: W, h: H - HDR, sys: SRC, sid: SID, id: "projection-view", lb: "投送内容 " + SRC, da: {"source-system-id": SRC, "source-window-id": SRCWIN, "source-app-id": APP}});
+  R(0, 0, W, HDR, "#eef1f8", 0); R(0, HDR - 1, W, 1, TH.line, 0);
+  push(O, {t: "r", x: 6, y: 4, w: 86, h: 18, f: TH.acc, rad: 5, id: "projection-source", lb: "来源 " + SRC + " " + APP, da: {"source-system-id": SRC, "source-window-id": SRCWIN, "source-app-id": APP}});
+  TC(6, 6, 86, "来自 " + SRC, 10, "#ffffff");
+  TW(100, 6, W - 110, TITLE + "  ·  应用内容归源系统，这里只是外框", 12, TH.dim);
+  if (frozen != nil) {
+    R(0, HDR, W, H - HDR, "rgba(10,14,30,0.5)", 0); HIT(0, HDR, W, H - HDR, "frozen", nil);
+    push(O, {t: "r", x: floor(W / 2) - 190, y: HDR + 20, w: 380, h: 56, f: "rgba(194,120,3,0.95)", rad: 10, id: "projection-frozen", lb: "源已暂停"});
+    TC(floor(W / 2) - 190, HDR + 28, 380, "应用内容冻结 · 投送控件已禁用", 13, "#ffffff");
+    TC(floor(W / 2) - 190, HDR + 48, 380, "原因：" + (frozen.by == nil ? str(frozen.state) : str(frozen.by) + " 已暂停/停止") + "（恢复后自动继续）", 12, "#fff3d6");
+  }
+  present(O);
+}
+fn forward(ev) {
+  if (frozen != nil) { return nil; }
+  let e = copy(ev);
+  if (has(e, "y")) { e.y = ev.y - HDR; }
+  sys("xsend", SRC, SRCPID, {t: "proj_ev", win: SRCWIN, ev: e});
+}
+fn on_ev(ev) {
+  let k = ev.k;
+  if (k == "down") { wm_send({t: "focusme", win: WIN}); }
+  if (k == "down" || k == "up" || k == "move" || k == "wheel") {
+    if (ev.y < HDR && k != "up" && k != "move") { return nil; }
+    forward(ev); return nil;
+  }
+  if (k == "key") { forward(ev); }
+}
+fn handle(m) {
+  let t = m.t;
+  if (t == "ev") { on_ev(m.ev); }
+  else if (t == "resize") { W = m.w; H = m.h; dirty = true; send_size(); }
+  else if (t == "focus") { FOCUS = m.v; }
+  else if (t == "close") { present(nil); exit(0); }
+  else if (t == "restored") { lastsz = ""; send_size(); dirty = true; }
+}
+fn main() {
+  let a = app_args(); WIN = a.win; W = a.w; H = a.h; ui_theme(a.accent);
+  let o = a.o; SRC = o.src; SRCPID = o.srcpid; SRCWIN = o.srcwin; SID = o.sid; APP = o.appid; TITLE = o.title;
+  send_size(); poll_state(); render(); dirty = false;
+  while (true) {
+    let m = recv(250);
+    let n = 0;
+    while (m != nil && n < 100) { handle(m); n += 1; m = recvnb(); }
+    tick += 1; if (tick % 2 == 0) { poll_state(); } if (tick % 6 == 0) { send_size(); }
+    if (dirty) { render(); dirty = false; }
+  }
+}

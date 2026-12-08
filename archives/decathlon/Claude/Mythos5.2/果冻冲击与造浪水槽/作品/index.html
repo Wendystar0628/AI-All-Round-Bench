@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>果冻冲击 · 造浪水槽</title>
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{ "imports": { "three": "./lib/three/build/three.module.js", "three/addons/": "./lib/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="view"></div>
+
+<header id="topbar" class="ui">
+  <div class="brand"><span class="dot"></span>果冻冲击 <i>·</i> 造浪水槽<small>软体 · 刚体 · 液体 双向作用模拟</small></div>
+  <nav id="tabs">
+    <button data-scene="jelly" class="tab active">场景一　重球冲击果冻</button>
+    <button data-scene="tank" class="tab">场景二　多密度球与造浪水槽</button>
+  </nav>
+</header>
+
+<aside id="panel" class="ui">
+  <section data-for="jelly">
+    <h3>触发冲击</h3>
+    <div class="row">
+      <label>目标果冻</label>
+      <div class="seg" id="jTarget">
+        <button data-v="0">草莓软冻</button><button data-v="1" class="on">芒果果冻</button><button data-v="2">青柠高冻</button>
+      </div>
+    </div>
+    <div class="row">
+      <label>重球材质</label>
+      <div class="seg" id="jKind"><button data-v="steel" class="on">钢球</button><button data-v="stone">石球</button></div>
+    </div>
+    <div class="btns">
+      <button class="act" data-act="center">正中</button>
+      <button class="act" data-act="offset">偏心</button>
+      <button class="act" data-act="multi">连续</button>
+    </div>
+    <h3>参数</h3>
+    <div class="slider" data-key="softness" data-min="0.5" data-max="2.5" data-step="0.05" data-val="1" data-fmt="soft"><label>果冻软硬</label></div>
+    <div class="slider" data-key="toughness" data-min="0.4" data-max="2" data-step="0.05" data-val="1" data-fmt="tough"><label>结实程度</label></div>
+    <div class="slider" data-key="mass" data-min="0.5" data-max="9" data-step="0.1" data-val="4" data-fmt="kg"><label>重球质量</label></div>
+    <div class="slider" data-key="height" data-min="0.05" data-max="1.0" data-step="0.01" data-val="0.45" data-fmt="m"><label>下落高度</label></div>
+    <h3>预置演示</h3>
+    <div class="btns demos">
+      <button class="demo" data-run="jelly-center">正中单击</button>
+      <button class="demo" data-run="jelly-multi">连击</button>
+      <button class="demo" data-run="jelly-offset">偏击</button>
+    </div>
+    <p class="hint">果冻：体素四面体 XPBD（Neo-Hookean），界面应变超限即断裂。</p>
+  </section>
+
+  <section data-for="tank" hidden>
+    <h3>操作</h3>
+    <div class="btns">
+      <button class="act" data-act="release">释放小球</button>
+      <button class="act" data-act="waveStart">开始造浪</button>
+      <button class="act" data-act="waveStop">停止造浪</button>
+    </div>
+    <h3>造浪装置</h3>
+    <div class="slider" data-key="amp" data-min="0" data-max="0.12" data-step="0.002" data-val="0.05" data-fmt="cm"><label>造浪幅度</label></div>
+    <div class="slider" data-key="freq" data-min="0.35" data-max="1.3" data-step="0.01" data-val="0.75" data-fmt="hz"><label>造浪频率</label></div>
+    <h3>小球密度（相对水）</h3>
+    <div id="groupSliders"></div>
+    <h3>预置演示</h3>
+    <div class="btns demos"><button class="demo" data-run="tank-full">风浪</button></div>
+    <p class="hint" id="tankInfo">水体：WebGPU 计算着色器 MLS-MPM（APIC），粒子—网格混合。</p>
+  </section>
+</aside>
+
+<footer id="transport" class="ui">
+  <button id="bPause" title="空格">暂停</button>
+  <button id="bSlow" title="S">慢放</button>
+  <button id="bReset" title="R">重置</button>
+  <button id="bRerun" title="Enter">重新运行</button>
+  <span class="sep"></span>
+  <button id="bSound" class="on">音效：开</button>
+  <span id="clock">t = 0.00 s</span>
+  <span id="status"></span>
+</footer>
+
+<div id="toast" class="ui"></div>
+<div id="loading"><div class="spin"></div><div id="loadMsg">正在初始化…</div></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

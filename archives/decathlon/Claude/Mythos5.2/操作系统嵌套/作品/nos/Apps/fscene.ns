@@ -1,0 +1,164 @@
+// 飞行场景进程：负责直升机状态的演化（物理）与每帧提交给显示设备的机体状态。
+// 物理按“已完成的子步”计费：预算不足时画面停在已算完的时刻，补算仍按虚拟时间和当时的控制量进行，
+// 落后不会变成慢动作。排演时，保持飞行的是另一个进程——飞控程序，它通过系统调用读传感器、写控制量。
+include "/Lib/std.ns";
+
+let KEY = ""; let PLAYER = 0; let SEQ = 0; let FXP = 0;
+let res = nil; let world = nil; let padB = [0, 0, 0];
+let sim = nil; let ctls = []; let evs = []; let mode = "record";
+let target = 0.0; let want_f = -1; let sub_f = -2; let redo = false;
+let cps = []; let lastcp = -1.0;
+let camcfg = {mode: "show", az: 2.4, el: 0.28, d: 16.0};
+let scene_path = ""; let flight = nil;
+let t0ms = 0.0; let plant_next = 0; let fcspid = 0; let rehearsal = false;
+let duration = 15.0; let kin = false;
+
+fn load_res(path) {
+  let txt = readfile(path);
+  if (iserr(txt)) { return {err: "无法读取 " + path + "：" + str(txt.err)}; }
+  let r = unjson(txt);
+  if (type(r) != "map") { return {err: "文件内容不是有效的场景/记录 JSON"}; }
+  if (r.format == "nos-flight/1") {
+    let base = load_res(r.scene);
+    if (has(base, "err")) { return base; }
+    base.timeline = {controls: r.controls, events: r.events};
+    base.duration = r.duration;
+    base.title = "飞行记录 · " + basename(path);
+    base.flight = r;
+    return base;
+  }
+  if (r.format != "nos-scene/1") { return {err: "不是 nos-scene/1 场景资源"}; }
+  return r;
+}
+fn reset_sim() {
+  sim = heli_new(world, "A", {seed: 1});
+  cps = [{t: 0.0, s: heli_copy(sim)}]; lastcp = 0.0; plant_next = 0;
+}
+fn load_scene(path) {
+  let r = load_res(path);
+  if (has(r, "err")) { send(PLAYER, {t: "loaded", ok: false, err: r.err}); return nil; }
+  res = r; world = res.world; scene_path = path; duration = res.duration;
+  kin = (res.heli == nil);
+  if (len(world.terrain.pads) > 1) { let pb = world.terrain.pads[1]; padB = [pb.x, pb.z, terrain_h(world, pb.x, pb.z)]; }
+  ctls = res.timeline.controls; evs = res.timeline.events; mode = "record"; rehearsal = false; fcspid = 0;
+  let dr = {format: res.format, name: res.name, title: res.title, world: res.world, materials: res.materials, textures: res.textures, model: res.model, cameras: res.cameras, heli: res.heli};
+  let lr = sys("scene", "load", KEY, dr);
+  if (iserr(lr)) { send(PLAYER, {t: "loaded", ok: false, err: "载入显示设备失败：" + str(lr.msg == nil ? lr.err : lr.err)}); return nil; }
+  if (!kin) { reset_sim(); } else { sim = {t: 0.0}; }
+  target = 0.0; want_f = 0; sub_f = -2;
+  send(PLAYER, {t: "loaded", ok: true, duration: duration, title: res.title, res: nil, path: path, flight: res.flight != nil});
+}
+fn do_seek_back(tg) {
+  let best = -1;
+  for (let i = 0; i < len(cps); i += 1) { if (cps[i].t <= tg + 0.0001) { best = i; } }
+  if (best < 0) { reset_sim(); return nil; }
+  sim = heli_copy(cps[best].s);
+  // 丢弃该检查点之后的检查点（它们可能含有不同的后续）
+  cps = slice(cps, 0, best + 1); lastcp = cps[best].t;
+}
+fn publish_sensors() {
+  if (!rehearsal || sim == nil) { return nil; }
+  let s = heli_sense(sim, world, padB);
+  s.padB = padB; s.hdset = has(sim, "hdset") ? sim.hdset : 0;
+  sys("plant", "put", s);
+}
+fn pull_controls() {
+  if (!rehearsal) { return nil; }
+  let r = sys("plant", "poll", plant_next);
+  if (type(r) == "map") { for (let i = 0; i < len(r.list); i += 1) { push(ctls, r.list[i]); } plant_next = r.next; }
+}
+fn submit() {
+  let v = nil;
+  if (kin) { v = kin_view(res.timeline.keyframes, target); sim.t = target; }
+  else { v = heli_view(sim); v.gh = terrain_h(world, sim.p[0], sim.p[2]); }
+  let cam = cam_eval(res.cameras, camcfg.mode, camcfg, v, sim.t);
+  sys("scene", "state", KEY, "body", want_f, {v: v, cam: cam, pos: sim.t});
+  send(FXP, {t: "body", f: want_f, pos: sim.t, v: v});
+  send(PLAYER, {t: "done", f: want_f, pos: sim.t, cam: cam, hp: v.hp, att: v.att, p: v.p, crash: v.crash != nil, om: v.om, v: v.v, ctl: v.c, wind: v.wind});
+  sub_f = want_f; redo = false;
+  if (!kin && sim.t - lastcp >= 1.0) { lastcp = sim.t; push(cps, {t: sim.t, s: heli_copy(sim)}); if (len(cps) > 60) { shift(cps); } }
+}
+fn progress() {
+  if (sim == nil) { return nil; }
+  if (kin) { submit(); return nil; }
+  if (rehearsal) { pull_controls(); }
+  if (target < sim.t - 0.0045) { do_seek_back(target); }
+  heli_adv(sim, world, ctls, evs, target);
+  publish_sensors();
+  if (sim.t + 0.0045 >= target) { submit(); } else { yield(); }
+}
+// ---- 排演
+fn rehearse_start(m) {
+  if (kin) { send(PLAYER, {t: "rehearsal", ok: false, err: "这个场景是关键帧演出，没有飞行物理，不能排演"}); return nil; }
+  rehearsal = true; mode = "rehearsal";
+  evs = []; ctls = [];
+  if (has(m, "prefix")) { ctls = m.prefix.controls; evs = m.prefix.events; }
+  if (m.wind[0] != 0 || m.wind[1] != 0) { push(evs, [0.0, "wind", m.wind[0], m.wind[1]]); }
+  if (has(m, "fromstate") && m.fromstate != nil) { sim = heli_copy(m.fromstate.s); cps = [{t: sim.t, s: heli_copy(sim)}]; lastcp = sim.t; t0ms = now() - sim.t * 1000.0; }
+  else { reset_sim(); t0ms = now(); }
+  sys("plant", "reset", t0ms);
+  plant_next = 0;
+  if (fcspid != 0) { kill(fcspid); fcspid = 0; }
+  let r = spawn(m.controller, {}, {notify: true, name: "飞控程序 " + basename(m.controller)});
+  if (iserr(r)) { send(PLAYER, {t: "rehearsal", ok: false, err: "无法启动飞控程序：" + str(r.msg == nil ? r.err : r.msg)}); rehearsal = false; mode = "record"; return nil; }
+  fcspid = r; flight = {scene: scene_path, controller: m.controller, init: {pad: "A"}};
+  target = sim.t; want_f = floor(target * 60 + 0.5);
+  send(PLAYER, {t: "rehearsal", ok: true, t0: t0ms, pid: fcspid});
+}
+fn rehearse_stop() {
+  if (fcspid != 0) { kill(fcspid); fcspid = 0; }
+  rehearsal = false; mode = "record";
+  // 记录结束：控制时序与输入固化为记录
+  duration = max(1.0, sim.t);
+  send(PLAYER, {t: "rehearsal_end", duration: duration});
+}
+fn rehearse_continue(m) {
+  // 从当前位置继续排演：保留此前的实际输入与控制时序，之后由飞控进程给出新的控制
+  let p = sim.t; ctls = slice(ctls, 0, sim.ci); evs = slice(evs, 0, sim.ei);
+  rehearsal = true; mode = "rehearsal";
+  let keep = []; for (let i = 0; i < len(cps); i += 1) { if (cps[i].t <= p + 0.0001) { push(keep, cps[i]); } } cps = keep;
+  t0ms = now() - p * 1000.0; sys("plant", "reset", t0ms); plant_next = 0; sim.f.tail = sim.f.tail;
+  if (m.wind[0] != 0 || m.wind[1] != 0) { push(evs, [p, "wind", m.wind[0], m.wind[1]]); }
+  if (fcspid != 0) { kill(fcspid); fcspid = 0; }
+  let r = spawn(m.controller, {}, {notify: true, name: "飞控程序 " + basename(m.controller)});
+  if (iserr(r)) { send(PLAYER, {t: "rehearsal", ok: false, err: "无法启动飞控程序：" + str(r.msg == nil ? r.err : r.msg)}); rehearsal = false; mode = "record"; return nil; }
+  fcspid = r; flight = {scene: scene_path, controller: m.controller, init: {pad: "A"}};
+  target = p; want_f = floor(p * 60 + 0.5);
+  send(PLAYER, {t: "rehearsal", ok: true, t0: t0ms, pid: fcspid});
+}
+fn operator_input(m) {
+  if (!rehearsal) { return nil; }
+  let t = max(target, sim.t);
+  let k = m.kind;
+  if (k == "wind") { push(evs, [t, "wind", m.a, m.b]); }
+  else if (k == "heading") { push(evs, [t, "heading", m.a]); sim.hdset = 1; }
+  else if (k == "fault") { push(evs, [t, m.fault]); }
+}
+fn save_record(path) {
+  let rec = {format: "nos-flight/1", scene: scene_path, name: basename(path), duration: max(1.0, sim == nil ? 1 : sim.t), controls: ctls, events: evs, controller: flight != nil ? flight.controller : "", init: {pad: "A"}, saved: now()};
+  let r = writefile(path, json(rec));
+  if (iserr(r)) { send(PLAYER, {t: "saved", ok: false, err: str(r.msg == nil ? r.err : r.msg)}); } else { send(PLAYER, {t: "saved", ok: true, path: path, duration: rec.duration}); }
+}
+fn msg(m) {
+  let t = m.t;
+  if (t == "peers") { PLAYER = m.player; SEQ = m.seq; FXP = m.fx; }
+  else if (t == "load") { load_scene(m.path); }
+  else if (t == "at") { if (mode != "rehearsal" || true) { target = m.pos; want_f = m.f; } }
+  else if (t == "cam") { camcfg = m.cfg; redo = true; }
+  else if (t == "rehearse") { rehearse_start(m); }
+  else if (t == "rehearse_stop") { rehearse_stop(); }
+  else if (t == "continue") { rehearse_continue(m); }
+  else if (t == "input") { operator_input(m); }
+  else if (t == "save") { save_record(m.path); }
+  else if (t == "snapshot_state") { send(PLAYER, {t: "state_copy", s: heli_copy(sim), ctls: slice(ctls, 0, len(ctls)), evs: copy(evs)}); }
+  else if (t == "close") { if (fcspid != 0) { kill(fcspid); } exit(0); }
+}
+fn main() {
+  let a = args(); KEY = a.key; PLAYER = a.player;
+  while (true) {
+    let busy = sim != nil && (want_f != sub_f || redo);
+    let m = busy ? recvnb() : recv(-1);
+    while (m != nil) { msg(m); m = recvnb(); }
+    if (sim != nil && (want_f != sub_f || redo)) { progress(); }
+  }
+}

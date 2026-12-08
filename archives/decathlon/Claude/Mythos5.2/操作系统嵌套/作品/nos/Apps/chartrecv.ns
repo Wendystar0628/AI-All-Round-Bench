@@ -1,0 +1,42 @@
+// 图表数据接收进程：向根系统电子表格服务订阅所选区域，按序接收每次提交重算后的完整选区，
+// 校验版本（只前进不后退）后把数据交给图表进程。断开的连接不再改变图表。
+include "/Lib/std.ns";
+
+let UI = 0; let SUB = ""; let DOC = ""; let RANGE = ""; let state = "idle"; let lastver = -1;
+let nrecv = 0; let nstale = 0;
+
+fn conn_msg(extra) {
+  let m = {t: "conn", state: state, sub: SUB, doc: DOC, range: RANGE, ver: lastver};
+  if (extra != nil) { let k = keys(extra); for (let i = 0; i < len(k); i += 1) { m[k[i]] = extra[k[i]]; } }
+  send(UI, m);
+}
+fn handle(m) {
+  let t = m.t;
+  if (t == "connect") {
+    if (state == "connected") { sys("sheet", "unsub", {sub: SUB}); }
+    SUB = m.sub; DOC = m.doc; RANGE = m.range; lastver = -1;
+    let r = sys("sheet", "sub", {doc: DOC, range: RANGE, sub: SUB});
+    if (iserr(r)) { state = "error"; conn_msg({err: str(r.msg == nil ? r.err : r.msg)}); return nil; }
+    state = "connected"; conn_msg(nil);
+  } else if (t == "disconnect") {
+    if (state == "connected") { sys("sheet", "unsub", {sub: SUB}); }
+    state = "disconnected"; conn_msg(nil);
+  } else if (t == "data") {
+    if (state != "connected" || m.sub != SUB) { nstale += 1; return nil; }
+    if (m.ver <= lastver) { nstale += 1; return nil; }
+    lastver = m.ver; nrecv += 1;
+    send(UI, {t: "rows", ver: m.ver, rows: m.rows, title: m.title, doc: m.doc, range: m.range, path: m.path, nrecv: nrecv});
+  } else if (t == "data_closed") {
+    if (m.sub == SUB) { state = "closed"; conn_msg({title: m.title}); }
+  } else if (t == "restored") {
+    if (state == "connected") { state = "restored"; conn_msg(nil); }
+  } else if (t == "ui") { UI = m.ui; }
+  else if (t == "close") { if (state == "connected") { sys("sheet", "unsub", {sub: SUB}); } exit(0); }
+}
+fn main() {
+  let a = args(); UI = a.ui;
+  while (true) {
+    let m = recv(-1);
+    while (m != nil) { handle(m); m = recvnb(); }
+  }
+}

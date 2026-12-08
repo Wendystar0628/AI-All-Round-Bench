@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#15171a" />
+    <title>铸序 Foundry · 动效工作台</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='8' fill='%23ff9358'/%3E%3Cpath d='M7 10h23l-5 5H14l-3 4H6zm5 8h13l-4 5h-6l-5 6H5z' fill='%23222222'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="fonts/index.css" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      style="display: none"
+      id="symbols"
+    ></svg>
+    <header id="header">
+      <div class="brand">
+        <svg class="brandmark" viewBox="0 0 36 36">
+          <rect width="36" height="36" rx="9" fill="#ff8a48" />
+          <g fill="#17191c">
+            <path d="M7 10h21l-4 5H14l-3 4H6l6-8z" />
+            <path d="M12 18h13l-4 5h-6l-5 6H5z" />
+            <path d="M22 25h7l-4 5h-7z" />
+          </g>
+        </svg>
+        <div><b>铸序</b><span>FOUNDRY</span></div>
+      </div>
+      <div class="project-title">
+        <i data-i="folder"></i><span id="projectName">锻字</span><em>/</em
+        ><span>动效工作台</span>
+      </div>
+      <nav id="menus"></nav>
+      <div class="header-right">
+        <span id="saveState"><b></b> 本地工程</span
+        ><button id="saveBtn" class="primary">
+          <i data-i="download"></i>保存工程
+        </button>
+      </div>
+    </header>
+    <aside id="project" class="panel">
+      <div class="panelhead">
+        <strong><i data-i="library"></i>项目资源</strong
+        ><button class="icon" data-act="newComp" title="新建合成">
+          <i data-i="plus"></i>
+        </button>
+      </div>
+      <div class="projectscroll">
+        <div id="projectCard"></div>
+        <div class="eyebrow">工程目录 <span id="resCount"></span></div>
+        <div id="library"></div>
+        <div class="libdivider"></div>
+        <div class="eyebrow">
+          创建图层
+          <button class="mini-link" data-act="addMenu" title="所有图层类型">
+            <i data-i="more"></i>
+          </button>
+        </div>
+        <div class="creategrid" id="createGrid"></div>
+      </div>
+      <button class="shortcut-link" data-act="help">
+        <i data-i="keyboard"></i>键盘快捷键<i data-i="chevronR"></i>
+      </button>
+    </aside>
+    <main id="viewer" class="panel">
+      <div class="panelhead">
+        <strong><i data-i="monitor"></i>合成监视器</strong>
+        <div class="headright">
+          <span class="live"><b></b>实时预览</span
+          ><button class="icon" data-act="maximize" title="最大化监视器">
+            <i data-i="expand"></i>
+          </button>
+        </div>
+      </div>
+      <div id="viewtools">
+        <div id="toolset"></div>
+        <div class="toolgap"></div>
+        <button
+          id="guideBtn"
+          class="icon"
+          data-act="guides"
+          title="辅助线与控制柄"
+        >
+          <i data-i="guides"></i></button
+        ><button id="gridBtn" class="icon" data-act="grid" title="显示网格">
+          <i data-i="grid"></i></button
+        ><select id="viewZoom" title="监视器缩放">
+          <option value="1">适应</option>
+          <option value=".65">65%</option>
+          <option value="1.25">125%</option>
+          <option value="1.5">150%</option>
+          <option value="2">200%</option>
+        </select>
+      </div>
+      <div id="well">
+        <div id="frame">
+          <canvas id="scene"></canvas
+          ><svg id="handles" xmlns="http://www.w3.org/2000/svg"></svg>
+          <div class="film-meta" id="filmMeta"></div>
+          <div class="film-chapter" id="chapter"></div>
+          <div id="safeCorners"><b></b><b></b><b></b><b></b></div>
+        </div>
+        <div id="emptyScene">从左侧创建第一个图层</div>
+      </div>
+      <div class="monitorfoot">
+        <span id="cameraName"
+          ><i data-i="camera"></i><span>活动摄像机</span></span
+        >
+        <div id="transport"></div>
+        <select id="quality" title="预览分辨率">
+          <option value="1">全分辨率</option>
+          <option value=".65">2/3 分辨率</option>
+          <option value=".5">半分辨率</option>
+        </select>
+      </div>
+    </main>
+    <aside id="inspect" class="panel">
+      <div class="panelhead">
+        <div class="tabbar" id="inspectTabs">
+          <button class="active" data-ins="props">属性</button
+          ><button data-ins="fx">效果</button>
+        </div>
+        <button class="icon" data-act="layerMenu" title="图层操作">
+          <i data-i="more"></i>
+        </button>
+      </div>
+      <div id="insScroll"><div id="insBody"></div></div>
+      <div class="insfoot">
+        <i data-i="sliders"></i><span id="insFootText">图层检查器</span>
+      </div>
+    </aside>
+    <section id="timeline" class="panel">
+      <div class="panelhead">
+        <div class="tabbar" id="editTabs"></div>
+        <div id="timelineTools"></div>
+      </div>
+      <div id="timelineView"></div>
+      <div id="graphView" hidden></div>
+      <div id="nodeView" hidden></div>
+    </section>
+    <footer>
+      <div>
+        <span class="status-dot"></span><span id="status">就绪</span
+        ><span id="audioMeter" title="合成音频电平"></span>
+      </div>
+      <div>
+        <span class="mono">WebGL 2</span><i></i><span id="compStats"></span
+        ><i></i><span class="mono" id="frameNum"></span>
+      </div>
+    </footer>
+    <div id="popup" hidden></div>
+    <div id="modal" hidden></div>
+    <div id="toast"></div>
+    <input type="file" id="openInput" accept=".json,.forge" hidden />
+    <script src="lib/polygon-clipping.umd.min.js"></script>
+    <script>
+      if (location.protocol === "file:") {
+        const script = document.createElement("script");
+        script.src = "foundry.js";
+        document.body.append(script);
+      } else {
+        import("./app.js");
+      }
+    </script>
+  </body>
+</html>

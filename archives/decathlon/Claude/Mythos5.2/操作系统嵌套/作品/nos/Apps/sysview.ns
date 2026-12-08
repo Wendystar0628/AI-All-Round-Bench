@@ -1,0 +1,123 @@
+// 系统窗口：把直属子系统的完整桌面显示在窗口里，并把鼠标/键盘送给它。
+// 输入落在子桌面的哪个窗口由子系统自己的窗口管理程序决定。
+include "/Lib/ui.ns";
+
+let W = 600; let H = 400; let WIN = ""; let FOCUS = false; let CHILD = ""; let LEVEL = 2;
+let closing = false; let rec = nil; let dirty = true; let lastscr = ""; let TBH = 32; let rate_text = "1"; let rate_foc = false; let lastpoll = -9999; let msg = "";
+
+fn poll_rec() {
+  let l = sys("syslist");
+  rec = nil;
+  if (type(l) == "arr") { for (let i = 0; i < len(l); i += 1) { if (l[i].id == CHILD) { rec = l[i]; } } }
+  if (rec != nil && !rate_foc) { rate_text = str(rec.rate); }
+}
+fn ctl(op, arg) {
+  let r = sys("sysctl", op, CHILD, arg);
+  if (iserr(r)) { msg = str(r.msg == nil ? r.err : r.msg); wm_send({t: "notify", text: "操作失败：" + msg}); } else { msg = ""; }
+  poll_rec(); dirty = true;
+}
+fn send_screen() {
+  let w = W; let h = H - TBH; let key = w + "x" + h;
+  if (key == lastscr || w < 40 || h < 40) { return nil; }
+  lastscr = key;
+  sys("xsend", CHILD, "wm", {t: "in", ev: {k: "screen", w: w, h: h}});
+}
+fn frozen() { return rec == nil || rec.state != "running"; }
+fn render() {
+  ui_begin();
+  let st = rec == nil ? "closed" : rec.state;
+  let stt = st == "running" ? "运行中" : st == "paused" ? "已暂停" : st == "starting" ? "启动中" : st == "error" ? "内核错误" : "已关闭";
+  let stc = st == "running" ? TH.ok : st == "paused" ? TH.warn : st == "error" ? TH.err : TH.dim;
+  R(0, 0, W, TBH, "#ffffff", 0); R(0, TBH - 1, W, 1, TH.line, 0);
+  push(O, {t: "r", x: 8, y: 5, w: 92, h: 22, f: TH.acc, rad: 6, id: "system-chip", lb: "系统 " + CHILD, da: {"target-system-id": CHILD}});
+  TC(8, 9, 92, "L" + LEVEL + " · " + CHILD, 11, "#ffffff");
+  R(108, 10, 8, 8, stc, 4); T(122, 7, stt, 12, stc);
+  let bx = W - 8;
+  bx -= 30; ICBTN("system-return", "返回父桌面（最小化本窗口）", bx, 2, 28, 28, "back", "return", nil, "g", false); DA({"target-system-id": CHILD});
+  bx -= 32; ICBTN("system-snapshot", "为该子树创建快照", bx, 2, 28, 28, "snap", "snap", nil, "g", false); DA({"target-system-id": CHILD});
+  bx -= 32; ICBTN("system-restart", "重启该子系统", bx, 2, 28, 28, "reload", "restart", nil, "g", false); DA({"target-system-id": CHILD});
+  bx -= 64; INPUT("system-rate", "时间速率", bx, 2, 56, 28, rate_text, "", rate_foc, {key: "rate", da: {"target-system-id": CHILD}}); T(bx - 28, 8, "速率", 12, TH.dim);
+  bx -= 64;
+  if (rec != nil && rec.state == "paused") {
+    bx -= 28; ICBTN("system-step", "单步（一个逻辑步）", bx, 2, 28, 28, "step", "step", nil, "g", false); DA({"target-system-id": CHILD});
+    bx -= 32; ICBTN("system-resume", "继续", bx, 2, 28, 28, "play", "resume", nil, "p", false); DA({"target-system-id": CHILD});
+  } else {
+    bx -= 28; ICBTN("system-pause", "暂停子树", bx, 2, 28, 28, "pause", "pause", nil, "g", false); DA({"target-system-id": CHILD});
+  }
+  push(O, {t: "sysv", x: 0, y: TBH, w: W, h: H - TBH, sys: CHILD, id: "system-screen", lb: "子系统桌面 " + CHILD, da: {"target-system-id": CHILD}});
+  if (closing) { render_close(); present(O); return nil; }
+  if (rec == nil) { R(0, TBH, W, H - TBH, "rgba(10,14,30,0.75)", 0); TC(0, TBH + 60, W, "该子系统已关闭", 16, "#ffffff"); }
+  else if (rec.state == "error") {
+    R(0, TBH, W, H - TBH, "rgba(70,10,20,0.82)", 0); TC(0, TBH + 40, W, "内核错误 · 子系统已停止", 18, "#ffffff");
+    push(O, {t: "t", x: 20, y: TBH + 76, w: W - 40, h: 80, s: str(rec.kerr), sz: 12, c: "#ffd0d0", mono: true, id: "kernel-error", lb: "内核错误", da: {"target-system-id": CHILD}});
+    BTN("system-restart", floor(W / 2) - 70, TBH + 170, 140, 32, "重启该子系统", "restart", nil, "p", false); DA({"target-system-id": CHILD});
+    TC(0, TBH + 214, W, "父系统和兄弟系统照常运行；改回内核源文件后重启即可恢复", 12, "#e6b8b8");
+  } else if (rec.state == "paused") { R(0, TBH, W, 26, "rgba(194,120,3,0.85)", 0); TC(0, TBH + 5, W, "已暂停 · 整棵子树停止推进（祖先与兄弟照常运行）", 12, "#ffffff"); }
+  else if (rec.state == "starting") { R(0, TBH, W, H - TBH, "rgba(10,14,30,0.55)", 0); TC(0, TBH + 60, W, "内核启动中（编译 / 载入）…", 15, "#ffffff"); }
+  present(O);
+}
+fn render_close() {
+  R(0, TBH, W, H - TBH, "rgba(10,14,30,0.6)", 0); HIT(0, TBH, W, H - TBH, "none", nil);
+  let w = min(460, W - 30); let h = 168; let x = floor((W - w) / 2); let y = TBH + floor((H - TBH - h) / 2);
+  push(O, {t: "r", x: x, y: y, w: w, h: h, f: "#ffffff", s: TH.line, rad: 10, sh: 3, id: "system-close-confirm", lb: "关闭系统窗口", da: {"target-system-id": CHILD}});
+  TB(x + 18, y + 14, "关闭 " + CHILD + " 的系统窗口", 14, TH.text);
+  push(O, {t: "t", x: x + 18, y: y + 42, w: w - 36, h: 50, s: "是否同时停止它的整棵子树（包括所有后代系统）？选「仅关闭窗口」时，系统继续在后台运行，可以从任务管理器重新打开窗口。", sz: 12, c: TH.text});
+  BTN("system-close-stop", x + 14, y + h - 46, 150, 30, "停止整棵子树并关闭", "cstop", nil, "d", false); DA({"target-system-id": CHILD});
+  BTN("system-close-window", x + 170, y + h - 46, 150, 30, "仅关闭窗口", "cwin", nil, "g", false); DA({"target-system-id": CHILD});
+  BTN("system-close-cancel", x + w - 94, y + h - 46, 80, 30, "取消", "ccancel", nil, "g", false);
+}
+fn on_ev(ev) {
+  let k = ev.k;
+  if (closing && k == "down") {
+    let hh = hit_at(ev.x, ev.y);
+    if (hh != nil) {
+      if (hh.act == "cstop") { sys("sysctl", "close", CHILD, nil); present(nil); exit(0); }
+      else if (hh.act == "cwin") { present(nil); exit(0); }
+      else if (hh.act == "ccancel") { closing = false; wm_send({t: "closeabort", win: WIN}); dirty = true; }
+    }
+    return nil;
+  }
+  if (closing) { return nil; }
+  if (k == "text") { if (ev.id == "rate") { rate_text = ev.v; if (ev.enter) { ctl("rate", num(rate_text)); rate_foc = false; } } dirty = true; return nil; }
+  if (k == "uifocus") { if (ev.id == "rate") { rate_foc = ev.v; if (!ev.v) { let r = num(rate_text); if (r != nil && rec != nil && r != rec.rate) { ctl("rate", r); } } } return nil; }
+  if (k == "down" || k == "up" || k == "move" || k == "wheel") {
+    if (k == "down") { wm_send({t: "focusme", win: WIN}); }
+    let h = (k == "down" || k == "up") ? hit_at(ev.x, ev.y) : nil;
+    if (k == "down" && h != nil) {
+      let a = h.act;
+      if (a == "pause" || a == "resume" || a == "step" || a == "restart") { ctl(a, nil); }
+      else if (a == "snap") { let r = sys("sysctl", "snapshot", CHILD, nil); if (iserr(r)) { wm_send({t: "notify", text: "快照失败：" + str(r.msg == nil ? r.err : r.msg)}); } else { wm_send({t: "notify", text: "快照已保存：" + r}); } }
+      else if (a == "return") { wm_send({t: "minimize", win: WIN}); }
+      return nil;
+    }
+    if (ev.y < TBH && k != "up" && k != "move") { return nil; }
+    if (frozen()) { return nil; }
+    let e = copy(ev); e.y = ev.y - TBH;
+    sys("xsend", CHILD, "wm", {t: "in", ev: e}); return nil;
+  }
+  if (k == "key") { if (!frozen()) { sys("xsend", CHILD, "wm", {t: "in", ev: ev}); } return nil; }
+}
+fn handle(m) {
+  let t = m.t;
+  if (t == "ev") { on_ev(m.ev); }
+  else if (t == "resize") { W = m.w; H = m.h; dirty = true; send_screen(); }
+  else if (t == "focus") { FOCUS = m.v; }
+  else if (t == "close") { closing = true; dirty = true; }
+  else if (t == "restored") { lastscr = ""; send_screen(); dirty = true; }
+}
+fn main() {
+  let a = app_args(); WIN = a.win; W = a.w; H = a.h; CHILD = a.sys; LEVEL = a.depth + 1; ui_theme(a.accent);
+  poll_rec(); send_screen(); wm_title(WIN, "系统窗口 · " + CHILD); render(); dirty = false;
+  let tick = 0;
+  while (true) {
+    let m = recv(300);
+    let n = 0;
+    while (m != nil && n < 80) { handle(m); n += 1; m = recvnb(); }
+    let r0 = rec == nil ? "" : rec.state + rec.name;
+    poll_rec();
+    let r1 = rec == nil ? "" : rec.state + rec.name;
+    if (r0 != r1) { dirty = true; if (rec != nil && rec.state == "running") { lastscr = ""; } }
+    tick += 1; if (tick % 4 == 0 || lastscr == "") { send_screen(); }
+    if (dirty) { render(); dirty = false; }
+  }
+}

@@ -1,0 +1,33 @@
+// 标准库：常用辅助函数与系统调用封装。程序用 include "/Lib/std.ns"; 引入。
+fn iserr(v) { return type(v) == "map" && has(v, "err"); }
+fn basename(p) { let i = len(p) - 1; while (i >= 0 && substr(p, i, 1) != "/") { i -= 1; } return substr(p, i + 1); }
+fn dirname(p) { let i = len(p) - 1; while (i >= 0 && substr(p, i, 1) != "/") { i -= 1; } if (i <= 0) { return "/"; } return substr(p, 0, i); }
+fn joinpath(a, b) { if (a == "/") { return "/" + b; } return a + "/" + b; }
+fn extname(p) { let b = basename(p); let i = len(b) - 1; while (i > 0 && substr(b, i, 1) != ".") { i -= 1; } if (i <= 0) { return ""; } return lower(substr(b, i)); }
+fn clamp(x, a, b) { if (x < a) { return a; } if (x > b) { return b; } return x; }
+fn mapget(m, k, d) { if (type(m) == "map" && has(m, k)) { return m[k]; } return d; }
+fn lerp(a, b, t) { return a + (b - a) * t; }
+
+// 系统调用封装
+fn pid() { return sys("pid"); }
+fn now() { return sys("now"); }
+fn sleep(ms) { return sys("sleep", ms); }
+fn send(to, m) { return sys("send", to, m); }
+fn recv(timeout) { return sys("recv", timeout); }
+fn recvnb() { return sys("recv", 0); }
+fn register(name) { return sys("register", name); }
+fn lookup(name) { return sys("lookup", name); }
+fn spawn(path, a, opts) { return sys("spawn", path, a, opts); }
+fn kill(p) { return sys("kill", p); }
+fn readfile(p) { return sys("readfile", p); }
+fn writefile(p, d) { return sys("writefile", p, d); }
+fn listdir(p) { return sys("listdir", p); }
+fn mkdir(p) { return sys("mkdir", p); }
+fn rm(p) { return sys("rm", p); }
+fn rename(a, b) { return sys("rename", a, b); }
+fn copyfile(a, b) { return sys("copy", a, b); }
+fn stat(p) { return sys("stat", p); }
+fn exists(p) { return sys("stat", p) != nil && !iserr(sys("stat", p)); }
+fn present(ops, suffix) { if (suffix == nil) { return sys("present", ops); } return sys("present", ops, suffix); }
+fn print(s) { return sys("print", s); }
+fn sysid() { return sys("sysid"); }

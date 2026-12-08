@@ -1,0 +1,369 @@
+// 文件管理器（程序）。排序与操作规则都在这里：改写 sort_entries / do_paste / do_delete 等函数后，
+// 重启子系统（或重新启动本应用）即可按新规则工作。
+include "/Lib/ui.ns";
+
+let W = 640; let H = 400; let WIN = ""; let FOCUS = false;
+let cwd = "/"; let entries = []; let sel = {}; let anchor = -1; let scroll = 0;
+let clip = nil; let dlg = nil; let msg = ""; let msgc = "";
+let hist = []; let hpos = -1; let path_text = "/"; let path_foc = false; let inp_text = ""; let inp_foc = false;
+let ROWH = 26; let TBH = 40; let SBW = 150; let SB = 24;
+let lastclick = {t: -9999, idx: -1}; let press = nil; let ctxm = nil; let dirty = true; let drag_on = false;
+let NAVS = [["/", "根目录", "home"], ["/Documents", "文档", "doc"], ["/Demo", "示例资源", "scene"], ["/Programs", "程序", "code"], ["/Snapshots", "快照", "snap"], ["/Flights", "飞行记录", "helicopter"], ["/System", "系统", "cpu"], ["/Apps", "应用", "gear"]];
+
+fn file_icon(e) {
+  if (e.type == "d") { return "folder"; }
+  let x = extname(e.name);
+  if (x == ".ns") { return "code"; } if (x == ".scene") { return "scene"; } if (x == ".sheet") { return "sheet"; }
+  if (x == ".flt") { return "helicopter"; } if (x == ".snap") { return "snap"; } if (x == ".txt" || x == ".md") { return "doc"; }
+  return "file";
+}
+fn type_name(e) {
+  if (e.type == "d") { return "文件夹"; }
+  let x = extname(e.name);
+  if (x == ".ns") { return "NS 程序"; } if (x == ".scene") { return "三维场景"; } if (x == ".sheet") { return "工作簿"; } if (x == ".flt") { return "飞行记录"; }
+  if (x == ".snap") { return "快照"; } if (x == ".nsc") { return "编译缓存"; } if (x == ".md") { return "文档"; } if (x == ".txt") { return "文本"; } if (x == ".json") { return "数据"; }
+  return "文件";
+}
+// 排序规则：文件夹在前，其余按名称（不区分大小写）升序。想换排序方式就改这里。
+fn sort_entries(list) {
+  for (let i = 0; i < len(list); i += 1) { list[i].k = (list[i].type == "d" ? "0" : "1") + lower(list[i].name); }
+  return sortby(list, "k");
+}
+fn visible(e) { return true; }
+
+fn setmsg(s, c) { msg = s; msgc = c; dirty = true; }
+fn reload() {
+  let r = listdir(cwd);
+  if (iserr(r)) { setmsg("无法打开 " + cwd + "：" + str(r.err), TH.err); entries = []; return nil; }
+  let out = [];
+  for (let i = 0; i < len(r); i += 1) { if (visible(r[i])) { push(out, r[i]); } }
+  entries = sort_entries(out);
+  let ns = {};
+  for (let i = 0; i < len(entries); i += 1) { let p = fullpath(entries[i].name); if (has(sel, p)) { ns[p] = true; } }
+  sel = ns; path_text = cwd; dirty = true;
+  wm_title(WIN, "文件管理器 · " + cwd);
+}
+fn fullpath(name) { return joinpath(cwd, name); }
+fn goto(p, nohist) {
+  let st = stat(p);
+  if (iserr(st) || st.type != "d") { setmsg("路径不存在或不是文件夹：" + p, TH.err); return false; }
+  cwd = p; scroll = 0; sel = {}; anchor = -1;
+  if (nohist != true) { hist = slice(hist, 0, hpos + 1); push(hist, p); hpos = len(hist) - 1; }
+  reload(); setmsg("", ""); return true;
+}
+fn go_up() { if (cwd != "/") { goto(dirname(cwd), false); } }
+fn go_back() { if (hpos > 0) { hpos -= 1; goto(hist[hpos], true); } }
+fn go_fwd() { if (hpos < len(hist) - 1) { hpos += 1; goto(hist[hpos], true); } }
+fn sel_list() {
+  let out = [];
+  for (let i = 0; i < len(entries); i += 1) { let p = fullpath(entries[i].name); if (has(sel, p)) { push(out, p); } }
+  return out;
+}
+fn open_entry(e) {
+  let p = fullpath(e.name);
+  if (e.type == "d") { goto(p, false); return nil; }
+  let x = extname(e.name);
+  if (x == ".scene" || x == ".flt") { wm_send({t: "launch", app: "player", args: {path: p}}); return nil; }
+  if (x == ".snap") { setmsg("快照文件请在「进程与系统管理」里恢复或分叉", TH.warn); return nil; }
+  wm_send({t: "launch", app: "editor", args: {path: p, reuse: p}});
+}
+fn free_name(dir, name) {
+  if (iserr(stat(joinpath(dir, name)))) { return name; }
+  let x = extname(name); let base = substr(name, 0, len(name) - len(x));
+  let k = 2;
+  while (!iserr(stat(joinpath(dir, base + " (" + k + ")" + x)))) { k += 1; }
+  return base + " (" + k + ")" + x;
+}
+fn do_new(kind, name) {
+  name = trim(name);
+  if (name == "" || contains(name, "/")) { setmsg("名称无效", TH.err); return nil; }
+  let p = fullpath(name);
+  if (!iserr(stat(p))) { setmsg("已存在同名项目：" + name, TH.err); return nil; }
+  let r = true;
+  if (kind == "d") { r = mkdir(p); } else { r = writefile(p, ""); }
+  if (iserr(r)) { setmsg("创建失败：" + str(r.msg == nil ? r.err : r.msg), TH.err); return nil; }
+  reload(); setmsg("已创建 " + name, TH.ok); sel = {}; sel[p] = true;
+}
+fn do_rename(oldp, newname) {
+  newname = trim(newname);
+  if (newname == "" || contains(newname, "/")) { setmsg("名称无效", TH.err); return nil; }
+  let np = joinpath(dirname(oldp), newname);
+  if (np == oldp) { return nil; }
+  if (!iserr(stat(np))) { setmsg("已存在同名项目：" + newname, TH.err); return nil; }
+  let r = rename(oldp, np);
+  if (iserr(r)) { setmsg("重命名失败：" + str(r.err), TH.err); return nil; }
+  sel = {}; sel[np] = true; reload(); setmsg("已重命名为 " + newname, TH.ok);
+}
+fn do_copy() { let l = sel_list(); if (len(l) == 0) { setmsg("请先选择要复制的项目", TH.warn); return nil; } clip = {paths: l}; setmsg("已复制 " + len(l) + " 项，到目标文件夹后点「粘贴」", TH.ok); }
+fn do_paste() {
+  if (clip == nil) { setmsg("剪贴板是空的", TH.warn); return nil; }
+  let n = 0;
+  for (let i = 0; i < len(clip.paths); i += 1) {
+    let src = clip.paths[i]; let nm = free_name(cwd, basename(src));
+    let r = copyfile(src, joinpath(cwd, nm));
+    if (iserr(r)) { setmsg("粘贴失败：" + str(r.msg == nil ? r.err : r.msg), TH.err); reload(); return nil; }
+    n += 1;
+  }
+  reload(); setmsg("已粘贴 " + n + " 项", TH.ok);
+}
+fn do_delete() {
+  let l = sel_list(); let n = 0;
+  for (let i = 0; i < len(l); i += 1) { let r = rm(l[i]); if (!iserr(r)) { n += 1; } }
+  sel = {}; anchor = -1; reload(); setmsg("已删除 " + n + " 项", TH.ok);
+}
+fn ask(kind, title, text, def) { dlg = {kind: kind, title: title, text: text}; inp_text = def == nil ? "" : def; inp_foc = (kind == "newfile" || kind == "newdir" || kind == "rename"); dirty = true; }
+fn dlg_ok() {
+  let d = dlg; dlg = nil; inp_foc = false; dirty = true;
+  if (d == nil) { return nil; }
+  if (d.kind == "newfile") { do_new("f", inp_text); }
+  else if (d.kind == "newdir") { do_new("d", inp_text); }
+  else if (d.kind == "rename") { do_rename(d.path, inp_text); }
+  else if (d.kind == "delete") { do_delete(); }
+  else if (d.kind == "overwrite") { apply_drop(d.pending, true); }
+}
+fn dlg_cancel() { if (dlg != nil && dlg.kind == "overwrite") { setmsg("已取消放置，未覆盖任何文件", TH.warn); } dlg = nil; inp_foc = false; dirty = true; }
+
+// ---------------------------------------------------------------- 接收来自其他系统/文件管理器的投放
+fn handle_drop(m) {
+  let files = m.files; let exist = [];
+  for (let i = 0; i < len(files); i += 1) { if (!iserr(stat(joinpath(m.dir, files[i].rel)))) { push(exist, files[i].rel); } }
+  let pending = {dir: m.dir, files: files, src: m.src};
+  if (len(exist) > 0) { ask("overwrite", "存在同名文件", "目标 " + m.dir + " 中已有 " + len(exist) + " 个同名项目（" + exist[0] + (len(exist) > 1 ? " 等" : "") + "），覆盖吗？", nil); dlg.pending = pending; return nil; }
+  apply_drop(pending, false);
+}
+fn apply_drop(pd, over) {
+  let n = 0;
+  for (let i = 0; i < len(pd.files); i += 1) {
+    let f = pd.files[i]; let p = joinpath(pd.dir, f.rel);
+    let r = true;
+    if (f.isdir) { r = mkdir(p); } else { r = writefile(p, f.data); }
+    if (iserr(r)) { let why = str(r.msg == nil ? r.err : r.msg); setmsg("传递失败：" + why, TH.err); wm_send({t: "notify", text: "文件传递失败：" + why}); reload(); return nil; }
+    n += 1;
+  }
+  reload(); setmsg("已从 " + pd.src + " 收到 " + n + " 个文件，已存入 " + pd.dir, TH.ok);
+  wm_send({t: "notify", text: "已收到 " + n + " 个文件 → " + pd.dir});
+}
+
+// ---------------------------------------------------------------- 绘制
+fn list_h() { return H - TBH - SB - 26; }
+fn render() {
+  ui_begin();
+  R(0, 0, W, H, TH.bg, 0);
+  // 工具栏
+  R(0, 0, W, TBH, "#ffffff", 0); R(0, TBH - 1, W, 1, TH.line, 0);
+  ICBTN("files-back", "后退", 6, 6, 28, 28, "back", "back", nil, "t", false);
+  ICBTN("files-forward", "前进", 36, 6, 28, 28, "fwd", "fwd", nil, "t", false);
+  ICBTN("files-up", "上一级", 66, 6, 28, 28, "up", "up", nil, "t", false);
+  let pw = W - 98 - 6 - 8 * 32 - 4;
+  INPUT("files-path", "路径", 100, 6, max(80, pw), 28, path_text, "输入路径后回车", path_foc, {mono: true});
+  let bx = 100 + max(80, pw) + 6;
+  ICBTN("files-new-file", "新建文件", bx, 6, 28, 28, "newfile", "newfile", nil, "t", false);
+  ICBTN("files-new-folder", "新建文件夹", bx + 32, 6, 28, 28, "newfolder", "newdir", nil, "t", false);
+  ICBTN("files-open", "打开", bx + 64, 6, 28, 28, "play", "open", nil, "t", false);
+  ICBTN("files-copy", "复制", bx + 96, 6, 28, 28, "copy", "copy", nil, "t", false);
+  ICBTN("files-paste", "粘贴", bx + 128, 6, 28, 28, "paste", "paste", nil, "t", false);
+  ICBTN("files-rename", "重命名", bx + 160, 6, 28, 28, "rename", "rename", nil, "t", false);
+  ICBTN("files-delete", "删除", bx + 192, 6, 28, 28, "trash", "delete", nil, "t", false);
+  ICBTN("files-import", "从本机导入", bx + 224, 6, 28, 28, "upload", "import", nil, "t", false);
+  // 侧栏
+  R(0, TBH, SBW, H - TBH - SB, "#eef1f8", 0); R(SBW - 1, TBH, 1, H - TBH - SB, TH.line, 0);
+  for (let i = 0; i < len(NAVS); i += 1) {
+    let n = NAVS[i]; let y = TBH + 8 + i * 30; let on = (cwd == n[0]);
+    push(O, {t: "r", x: 6, y: y, w: SBW - 12, h: 28, f: on ? TH.sel : "rgba(0,0,0,0)", rad: 6, id: "files-nav", lb: n[1], cur: "pointer", da: {"file-path": n[0]}});
+    IC(14, y + 6, 16, n[2], on ? TH.accd : TH.dim); T(38, y + 7, n[1], 13, on ? TH.accd : TH.text);
+    HIT(6, y, SBW - 12, 28, "nav", n[0]);
+  }
+  // 列表头
+  let lx = SBW; let lw = W - SBW; let ly = TBH;
+  R(lx, ly, lw, 26, "#eef1f8", 0); R(lx, ly + 25, lw, 1, TH.line, 0);
+  T(lx + 40, ly + 6, "名称", 12, TH.dim); T(lx + lw - 300, ly + 6, "类型", 12, TH.dim); T(lx + lw - 200, ly + 6, "大小", 12, TH.dim); T(lx + lw - 110, ly + 6, "修改时间", 12, TH.dim);
+  // 列表
+  let vis = floor(list_h() / ROWH); let rows = [];
+  let top = ly + 26;
+  let maxs = max(0, len(entries) - vis);
+  scroll = clamp(scroll, 0, maxs);
+  let lst = {t: "g", x: lx, y: top, w: lw, h: list_h(), clip: true, id: "files-list", lb: "文件列表", da: {"file-path": cwd, "drop-path": cwd, "drop-pid": pid(), "drop-label": myid_label()}, ch: []};
+  push(lst.ch, {t: "r", x: 0, y: 0, w: lw, h: list_h(), f: "#ffffff"});
+  for (let i = 0; i < vis && i + scroll < len(entries); i += 1) {
+    let e = entries[i + scroll]; let p = fullpath(e.name); let on = has(sel, p); let y = i * ROWH;
+    let it = {t: "g", x: 0, y: y, w: lw, h: ROWH, id: "files-item", lb: e.name, da: {"file-path": p, "file-type": e.type, "selected": on ? "1" : "0", "drop-path": (e.type == "d" ? p : cwd), "drop-pid": pid(), "drop-label": myid_label()}, ch: []};
+    push(it.ch, {t: "r", x: 0, y: 0, w: lw, h: ROWH, f: on ? TH.sel : (i % 2 == 1 ? "#fafbfe" : "#ffffff")});
+    push(it.ch, {t: "i", x: 12, y: 5, sz: 16, n: file_icon(e), c: e.type == "d" ? "#d9992b" : TH.accd});
+    push(it.ch, {t: "t", x: 38, y: 6, w: lw - 350, s: e.name, sz: 13, c: TH.text, ell: true});
+    push(it.ch, {t: "t", x: lw - 300, y: 6, s: type_name(e), sz: 12, c: TH.dim});
+    push(it.ch, {t: "t", x: lw - 200, y: 6, s: e.type == "d" ? "" : fmt_size(e.size), sz: 12, c: TH.dim});
+    push(it.ch, {t: "t", x: lw - 110, y: 6, s: fmt_time(e.mtime), sz: 12, c: TH.dim});
+    push(lst.ch, it);
+  }
+  if (len(entries) == 0) { push(lst.ch, {t: "t", x: 0, y: 40, w: lw, s: "此文件夹为空", sz: 13, c: TH.dim, al: "c"}); }
+  push(O, lst);
+  HIT(lx, top, lw - 8, list_h(), "list", nil);
+  SCROLLBAR(lx + lw - 8, top + 2, list_h() - 4, len(entries), vis, scroll);
+  // 状态栏
+  let sy = H - SB;
+  R(0, sy, W, SB, "#eef1f8", 0); R(0, sy, W, 1, TH.line, 0);
+  let ns = len(sel_list());
+  T(10, sy + 5, len(entries) + " 项" + (ns > 0 ? "，已选 " + ns + " 项" : ""), 12, TH.dim);
+  if (msg != "") { TW(150, sy + 5, W - 160, msg, 12, msgc); }
+  render_ctx(); render_dlg();
+  present(O);
+}
+fn myid_label() { return sysid() + ":" + cwd; }
+fn render_ctx() {
+  if (ctxm == nil) { return nil; }
+  let items = ctxm.items; let w = 150; let h = 8 + len(items) * 28;
+  let x = min(ctxm.x, W - w - 4); let y = min(ctxm.y, H - h - 4);
+  push(O, {t: "r", x: x, y: y, w: w, h: h, f: "#ffffff", s: "#c9d1e3", rad: 8, sh: 3, id: "files-menu", lb: "右键菜单"});
+  for (let i = 0; i < len(items); i += 1) {
+    let yy = y + 4 + i * 28;
+    push(O, {t: "r", x: x + 4, y: yy, w: w - 8, h: 26, f: ctxm.hov == i ? TH.hover : "rgba(0,0,0,0)", rad: 5, cur: "pointer", id: "files-menu-item", lb: items[i][0]});
+    T(x + 14, yy + 6, items[i][0], 13, items[i][2] ? TH.err : TH.text); HIT(x + 4, yy, w - 8, 26, "ctx", items[i][1]);
+  }
+}
+fn render_dlg() {
+  if (dlg == nil) { return nil; }
+  R(0, 0, W, H, "rgba(15,20,40,0.45)", 0); HIT(0, 0, W, H, "none", nil);
+  let w = min(420, W - 30); let h = 150; if (dlg.kind == "newfile" || dlg.kind == "newdir" || dlg.kind == "rename") { h = 170; }
+  let x = floor((W - w) / 2); let y = floor((H - h) / 2);
+  push(O, {t: "r", x: x, y: y, w: w, h: h, f: "#ffffff", s: TH.line, rad: 10, sh: 3, id: "files-dialog", lb: dlg.title});
+  TB(x + 18, y + 14, dlg.title, 14, TH.text);
+  if (dlg.kind == "newfile" || dlg.kind == "newdir" || dlg.kind == "rename") {
+    TW(x + 18, y + 40, w - 36, dlg.text, 12, TH.dim);
+    INPUT("files-dialog-input", "名称", x + 18, y + 64, w - 36, 30, inp_text, "", inp_foc, nil);
+  } else { push(O, {t: "t", x: x + 18, y: y + 42, w: w - 36, h: 60, s: dlg.text, sz: 13, c: TH.text, pre: false}); }
+  BTN("files-dialog-ok", x + w - 190, y + h - 46, 80, 30, dlg.kind == "delete" ? "删除" : (dlg.kind == "overwrite" ? "覆盖" : "确定"), "dlg_ok", nil, dlg.kind == "delete" ? "d" : "p", false);
+  BTN("files-dialog-cancel", x + w - 100, y + h - 46, 80, 30, "取消", "dlg_cancel", nil, "g", false);
+}
+
+// ---------------------------------------------------------------- 输入
+fn row_at(x, y) {
+  let top = TBH + 26;
+  if (x < SBW || y < top || y >= top + list_h()) { return -1; }
+  let i = floor((y - top) / ROWH) + scroll;
+  if (i >= len(entries)) { return -1; }
+  return i;
+}
+fn select_row(i, ev) {
+  let p = fullpath(entries[i].name);
+  if (ev.shift && anchor >= 0) {
+    sel = {}; let a = min(anchor, i); let b = max(anchor, i);
+    for (let k = a; k <= b; k += 1) { sel[fullpath(entries[k].name)] = true; }
+  } else if (ev.ctrl) { if (has(sel, p)) { del(sel, p); } else { sel[p] = true; } anchor = i; }
+  else { if (!has(sel, p)) { sel = {}; sel[p] = true; } anchor = i; }
+  dirty = true;
+}
+fn act(a, arg, ev) {
+  if (a == "back") { go_back(); } else if (a == "fwd") { go_fwd(); } else if (a == "up") { go_up(); }
+  else if (a == "nav") { goto(arg, false); }
+  else if (a == "newfile") { ask("newfile", "新建文件", "在 " + cwd + " 中新建文本文件", "新建文件.txt"); }
+  else if (a == "newdir") { ask("newdir", "新建文件夹", "在 " + cwd + " 中新建文件夹", "新建文件夹"); }
+  else if (a == "open") { let l = sel_list(); if (len(l) == 0) { setmsg("请先选择要打开的项目", TH.warn); } else { for (let i = 0; i < len(entries); i += 1) { if (fullpath(entries[i].name) == l[0]) { open_entry(entries[i]); } } } }
+  else if (a == "copy") { do_copy(); } else if (a == "paste") { do_paste(); }
+  else if (a == "rename") { let l = sel_list(); if (len(l) != 1) { setmsg("请只选择一个项目再重命名", TH.warn); } else { ask("rename", "重命名", "新名称：", basename(l[0])); dlg.path = l[0]; } }
+  else if (a == "delete") { let l = sel_list(); if (len(l) == 0) { setmsg("请先选择要删除的项目", TH.warn); } else { ask("delete", "确认删除", "将永久删除选中的 " + len(l) + " 项（含文件夹内全部内容），无法恢复。", nil); } }
+  else if (a == "import") { sys("hostfile", "import", cwd); setmsg("请在弹出的对话框中选择本机文件…", TH.dim); }
+  else if (a == "dlg_ok") { dlg_ok(); } else if (a == "dlg_cancel") { dlg_cancel(); }
+  else if (a == "ctx") { ctxm = nil; if (arg == "open") { act("open", nil, ev); } else if (arg == "rename") { act("rename", nil, ev); } else if (arg == "copy") { do_copy(); } else if (arg == "paste") { do_paste(); } else if (arg == "delete") { act("delete", nil, ev); } else if (arg == "newfile") { act("newfile", nil, ev); } else if (arg == "newdir") { act("newdir", nil, ev); } else if (arg == "export") { do_export(); } }
+  dirty = true;
+}
+fn do_export() {
+  let l = sel_list();
+  if (len(l) != 1) { setmsg("请只选择一个文件再导出", TH.warn); return nil; }
+  let d = readfile(l[0]);
+  if (iserr(d)) { setmsg("只能导出文件", TH.warn); return nil; }
+  sys("hostfile", "export", basename(l[0]), d); setmsg("请在弹出的对话框中选择保存位置…", TH.dim);
+}
+fn start_drag() {
+  let l = sel_list(); if (len(l) == 0) { return nil; }
+  drag_on = true;
+  sys("filedrag", {paths: l, label: (len(l) == 1 ? basename(l[0]) : len(l) + " 个项目"), src: sysid()});
+}
+fn on_ev(ev) {
+  let k = ev.k;
+  if (k == "text") {
+    if (ev.id == "files-path") { path_text = ev.v; if (ev.enter) { goto(normp(ev.v), false); path_foc = false; } }
+    else if (ev.id == "files-dialog-input") { inp_text = ev.v; if (ev.enter) { dlg_ok(); } if (ev.esc) { dlg_cancel(); } }
+    dirty = true; return nil;
+  }
+  if (k == "uifocus") { if (ev.id == "files-path") { path_foc = ev.v; } else if (ev.id == "files-dialog-input") { inp_foc = ev.v; } return nil; }
+  if (k == "dragend") { drag_on = false; press = nil; dirty = true; return nil; }
+  if (k == "down") {
+    wm_send({t: "focusme", win: WIN});
+    let h = hit_at(ev.x, ev.y);
+    if (ctxm != nil) { if (h != nil && h.act == "ctx") { act("ctx", h.arg, ev); } ctxm = nil; dirty = true; return nil; }
+    if (dlg != nil) { if (h != nil) { act(h.act, h.arg, ev); } return nil; }
+    path_foc = false;
+    if (h != nil && h.act != "list") { act(h.act, h.arg, ev); return nil; }
+    let i = row_at(ev.x, ev.y);
+    if (ev.btn == 2) {
+      if (i >= 0) { select_row(i, ev); ctxm = {x: ev.x, y: ev.y, hov: -1, items: [["打开", "open", false], ["复制", "copy", false], ["粘贴", "paste", false], ["重命名", "rename", false], ["导出到本机", "export", false], ["删除", "delete", true]]}; }
+      else { ctxm = {x: ev.x, y: ev.y, hov: -1, items: [["新建文件", "newfile", false], ["新建文件夹", "newdir", false], ["粘贴", "paste", false]]}; }
+      dirty = true; return nil;
+    }
+    if (i >= 0) {
+      select_row(i, ev);
+      let t = now();
+      if (lastclick.idx == i && t - lastclick.t < 450 && !ev.ctrl && !ev.shift) { open_entry(entries[i]); lastclick = {t: -9999, idx: -1}; press = nil; }
+      else { lastclick = {t: t, idx: i}; press = {x: ev.x, y: ev.y}; }
+    } else if (ev.x >= SBW && ev.y >= TBH + 26 && ev.y < TBH + 26 + list_h()) { sel = {}; anchor = -1; dirty = true; }
+    return nil;
+  }
+  if (k == "move") {
+    if (ctxm != nil) { let items = ctxm.items; let i = floor((ev.y - min(ctxm.y, H - (8 + len(items) * 28) - 4) - 4) / 28); if (i != ctxm.hov) { ctxm.hov = i; dirty = true; } }
+    if (press != nil && ev.btn == 1 && !drag_on) { let dx = ev.x - press.x; let dy = ev.y - press.y; if (dx * dx + dy * dy > 49) { start_drag(); press = nil; } }
+    return nil;
+  }
+  if (k == "up") { press = nil; return nil; }
+  if (k == "wheel") { scroll += (ev.dy > 0 ? 3 : -3); dirty = true; return nil; }
+  if (k == "key" && ev.dn) {
+    if (dlg != nil) { if (ev.key == "Escape") { dlg_cancel(); } return nil; }
+    if (ev.key == "Delete") { act("delete", nil, ev); }
+    else if (ev.key == "F2") { act("rename", nil, ev); }
+    else if (ev.key == "Enter") { act("open", nil, ev); }
+    else if (ev.key == "Backspace") { go_up(); }
+    else if (ev.key == "Escape") { ctxm = nil; sel = {}; dirty = true; }
+    else if (ev.ctrl && (ev.key == "c" || ev.key == "C")) { do_copy(); }
+    else if (ev.ctrl && (ev.key == "v" || ev.key == "V")) { do_paste(); }
+    else if (ev.ctrl && (ev.key == "a" || ev.key == "A")) { sel = {}; for (let i = 0; i < len(entries); i += 1) { sel[fullpath(entries[i].name)] = true; } dirty = true; }
+    else if (ev.key == "ArrowDown" || ev.key == "ArrowUp") {
+      let cur = anchor; if (ev.key == "ArrowDown") { cur += 1; } else { cur -= 1; }
+      cur = clamp(cur, 0, len(entries) - 1);
+      if (len(entries) > 0) { sel = {}; sel[fullpath(entries[cur].name)] = true; anchor = cur; if (cur < scroll) { scroll = cur; } if (cur >= scroll + floor(list_h() / ROWH)) { scroll = cur - floor(list_h() / ROWH) + 1; } dirty = true; }
+    }
+  }
+}
+fn normp(p) {
+  let parts = split(p, "/"); let out = [];
+  for (let i = 0; i < len(parts); i += 1) { if (parts[i] != "" && parts[i] != ".") { if (parts[i] == "..") { if (len(out) > 0) { pop(out); } } else { push(out, parts[i]); } } }
+  return "/" + join(out, "/");
+}
+fn handle(m) {
+  let t = m.t;
+  if (t == "ev") { on_ev(m.ev); }
+  else if (t == "resize") { W = m.w; H = m.h; dirty = true; }
+  else if (t == "focus") { FOCUS = m.v; }
+  else if (t == "close") { present(nil); exit(0); }
+  else if (t == "drop") { handle_drop(m); }
+  else if (t == "hostfile") {
+    if (m.op == "import" && m.ok) {
+      let name = free_name(cwd, m.name); let r = writefile(joinpath(cwd, name), m.data);
+      if (iserr(r)) { setmsg("导入失败：" + str(r.msg == nil ? r.err : r.msg), TH.err); } else { reload(); setmsg("已从本机导入 " + name, TH.ok); }
+    } else if (m.op == "export") { if (m.ok) { setmsg("已保存到本机：" + m.path, TH.ok); } else if (m.canceled != true) { setmsg("导出失败", TH.err); } }
+    else if (m.op == "import" && m.canceled != true) { setmsg("导入失败", TH.err); }
+    dirty = true;
+  }
+  else if (t == "restored") { reload(); }
+}
+fn main() {
+  let a = app_args(); WIN = a.win; W = a.w; H = a.h; ui_theme(a.accent);
+  let start = "/Documents"; if (has(a, "path") && a.path != nil) { start = a.path; }
+  hist = []; hpos = -1;
+  if (!goto(start, false)) { goto("/", false); }
+  render(); dirty = false;
+  while (true) {
+    let m = recv(400);
+    let n = 0;
+    while (m != nil && n < 80) { handle(m); n += 1; m = recvnb(); }
+    if (dirty) { render(); dirty = false; }
+  }
+}

@@ -1,0 +1,89 @@
+// 飞控程序（普通程序文件，可在编辑器里查看和修改）。
+// 直升机是不稳定的被控对象：没有控制输入机体就会失去姿态。保持飞行的就是这个进程——
+// 它按固定周期读取带时间戳的传感器值，计算后写入总距与舵面；写入的控制量保持到下一次写入，
+// 错过的周期不会补发。被调度得越慢，控制周期越长，机体就越容易抖动、发散直至坠毁。
+//
+// 飞控接口（系统调用）：
+//   sys("sensors")  -> 传感器映射：
+//        t        该样本所属的飞行时刻（秒）          p[3]   位置（x 向前，y 向上，z 向右，米）
+//        v[3]     世界系速度                        roll / pitch / yaw  姿态（弧度）
+//        w[3]     机体角速度                        om     旋翼转速（0~1）
+//        agl      离地高度（米）                     hd     目标航向（弧度，hdset=1 时有效）
+//        hdset    操作员是否设定了目标航向           padB   第二个停机坪 [x, z, 高度]
+//        wind[2]  风速（米/秒，仅用于显示）           contacts 接触点数量
+//   sys("actuate", 总距, 纵向周期变距, 横向周期变距, 脚蹬)   写入控制量（总距 0~1，其余 -1~1）
+// 想写自己的飞控：新建一个 .ns 程序，按上面的接口读传感器、写控制量，然后在排演面板的
+// 「飞控程序」栏填写它的路径，点「开始排演」即可。
+include "/Lib/std.ns";
+
+let KPA = 1.9;   // 姿态比例增益
+let KDA = 0.62;  // 姿态阻尼增益
+let KPV = 0.55;  // 速度环
+let MODE = "wait";
+let ALT = 7;     // 巡航高度
+let VMAX = 13;   // 最大水平速度
+let trim_c = 0.5;
+
+fn wrap(a) { while (a > 3.14159265) { a -= 6.2831853; } while (a < -3.14159265) { a += 6.2831853; } return a; }
+
+fn main() {
+  let a = args();
+  if (type(a) == "map") { if (has(a, "alt")) { ALT = a.alt; } if (has(a, "vmax")) { VMAX = a.vmax; } }
+  let s = sys("sensors");
+  while (type(s) != "map" || s.t == nil) { sleep(30); s = sys("sensors"); }
+  let pad = s.padB;
+  let home = [s.p[0], s.p[2]];
+  let tx = home[0]; let tz = home[1]; let tgt_alt = 0;
+  let yaw_t = s.yaw;
+  let landed = false; let lastt = s.t; let zint = 0;
+  while (true) {
+    s = sys("sensors");
+    if (type(s) == "map" && s.t != nil) {
+      let dt = s.t - lastt; if (dt < 0.001) { dt = 0.016; } lastt = s.t;
+      // ---- 任务状态机
+      if (MODE == "wait" && s.om > 0.93) { MODE = "takeoff"; tgt_alt = ALT; }
+      if (MODE == "takeoff" && s.agl > ALT - 1.5) { MODE = "cruise"; tx = pad[0]; tz = pad[1]; }
+      let dx = tx - s.p[0]; let dz = tz - s.p[2]; let dist = sqrt(dx * dx + dz * dz);
+      if (MODE == "cruise" && dist < 4) { MODE = "land"; }
+      if (MODE == "land") { tgt_alt = max(0, tgt_alt - 0.9 * dt); if (s.agl < 0.25 && s.contacts > 0) { MODE = "landed"; } }
+      // ---- 高度/总距
+      let c = 0.0;
+      if (MODE == "wait") { c = 0.2; }
+      else if (MODE == "landed") { c = 0.12; }
+      else {
+        let climb = clamp(1.1 * (tgt_alt - s.agl), -1.8, 2.6);
+        if (MODE == "takeoff" || MODE == "cruise") { climb = clamp(1.0 * (tgt_alt - s.agl), -1.5, 2.2); }
+        c = trim_c + 0.11 * (climb - s.v[1]) + 0.02 * (tgt_alt - s.agl);
+        c = clamp(c, 0.16, 0.95);
+      }
+      // ---- 水平：位置 -> 期望速度 -> 期望加速度 -> 期望倾角
+      let vdx = 0.0; let vdz = 0.0;
+      if (MODE == "cruise" || MODE == "land" || MODE == "takeoff") {
+        let gain = (MODE == "takeoff") ? 0.4 : 0.5;
+        vdx = gain * dx; vdz = gain * dz;
+        let lim = VMAX; if (MODE == "land") { lim = 1.6; vdx = 0.5 * dx; vdz = 0.5 * dz; }
+        let vm = sqrt(vdx * vdx + vdz * vdz);
+        if (vm > lim) { vdx = vdx * lim / vm; vdz = vdz * lim / vm; }
+        if (MODE == "takeoff" && s.agl < 2.2) { vdx = 0; vdz = 0; }
+      }
+      let adx = KPV * (vdx - s.v[0]); let adz = KPV * (vdz - s.v[2]);
+      let cy = cos(s.yaw); let sy = sin(s.yaw);
+      let tilt_f = (adx * cy - adz * sy) / 9.81;      // 期望向前倾角
+      let tilt_r = (adx * sy + adz * cy) / 9.81;      // 期望向右倾角
+      tilt_f = clamp(tilt_f, -0.36, 0.36); tilt_r = clamp(tilt_r, -0.36, 0.36);
+      if (MODE == "wait" || MODE == "landed") { tilt_f = 0; tilt_r = 0; }
+      // ---- 姿态环
+      let ca = KPA * (tilt_f + s.pitch) + KDA * s.w[2];
+      let cb = KPA * (tilt_r - s.roll) - KDA * s.w[0];
+      ca = clamp(ca, -1, 1); cb = clamp(cb, -1, 1);
+      // ---- 偏航：朝向飞行方向（或操作员设定的航向）
+      if (s.hdset == 1) { yaw_t = s.hd; } else if ((MODE == "cruise" || MODE == "land") && dist > 6) { yaw_t = atan2(-dz, dx); }
+      let rtrim = 4.2 * (0.2 + 0.8 * c) / 9.0;
+      let rp = rtrim + 0.9 * wrap(yaw_t - s.yaw) - 1.1 * s.w[1];
+      rp = clamp(rp, -1, 1);
+      if (MODE == "wait") { rp = 0; ca = 0; cb = 0; }
+      sys("actuate", c, ca, cb, rp);
+    }
+    sleep(10);
+  }
+}

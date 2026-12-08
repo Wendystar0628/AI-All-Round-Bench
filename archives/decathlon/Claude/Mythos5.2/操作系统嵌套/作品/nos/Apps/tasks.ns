@@ -1,0 +1,275 @@
+// 进程与系统管理（程序）：本系统的进程表、预算与配额，以及直属子系统的创建与管理。
+include "/Lib/ui.ns";
+
+let W = 700; let H = 440; let WIN = ""; let FOCUS = false; let DEPTH = 1; let MYID = "";
+let tab = "proc"; let procs = []; let kst = nil; let kids = []; let snaps = []; let dirty = true;
+let inputs = {}; let focus_key = ""; let scroll = 0; let msg = ""; let msgc = ""; let dlg = nil; let sel_pid = 0; let lastref = -9999;
+let CAPDLG = nil;
+
+fn setmsg(s, c) { msg = s; msgc = c; dirty = true; }
+fn refresh() {
+  let p = sys("procs"); if (type(p) == "arr") { procs = p; }
+  let k = sys("kstat"); if (type(k) == "map") { kst = k; }
+  let c = sys("syslist"); if (type(c) == "arr") { kids = c; }
+  if (tab == "sys") { let s = sys("snaplist"); if (type(s) == "arr") { snaps = s; } }
+  dirty = true;
+}
+fn val_of(key, dflt) { if (key == focus_key && has(inputs, key)) { return inputs[key]; } return str(dflt); }
+fn field(key, id, x, y, w, label, dflt, da) {
+  T(x, y - 14, label, 11, TH.dim);
+  let o = {key: key, mono: true};
+  if (da != nil) { o.da = da; }
+  INPUT(id, label, x, y, w, 26, val_of(key, dflt), "", focus_key == key, o);
+}
+fn kernel_label(p) { return p.kind == "sys" ? "子系统承载" : (p.kind == "job" ? "编译作业" : "程序"); }
+fn state_cls(s) { if (startswith(s, "wait")) { return TH.accd; } if (s == "ready") { return TH.ok; } if (s == "susp") { return TH.warn; } if (s == "err") { return TH.err; } return TH.dim; }
+fn state_txt(s) {
+  if (s == "ready") { return "就绪/运行"; } if (s == "susp") { return "挂起"; } if (s == "done") { return "已结束"; } if (s == "err") { return "异常"; }
+  if (startswith(s, "wait:")) { let w = substr(s, 5); if (w == "msg") { return "等待消息"; } if (w == "sleep") { return "等待时间"; } if (w == "job") { return "等待编译"; } return "等待"; }
+  return s;
+}
+
+fn render_tabs() {
+  R(0, 0, W, 34, "#e8ecf6", 0);
+  let names = [["proc", "进程"], ["sys", "子系统与快照"], ["res", "预算与配额"]];
+  for (let i = 0; i < 3; i += 1) {
+    let on = tab == names[i][0]; let x = 8 + i * 118;
+    push(O, {t: "r", x: x, y: 6, w: 112, h: 28, f: on ? TH.bg : "rgba(0,0,0,0)", rad: 7, id: "tasks-tab-" + names[i][0], lb: names[i][1], cur: "pointer"});
+    TC(x, 12, 112, names[i][1], 13, on ? TH.text : TH.dim); HIT(x, 6, 112, 28, "tab", names[i][0]);
+  }
+}
+fn render_summary(y) {
+  if (kst == nil) { return y; }
+  let cw = floor((W - 40) / 4);
+  let cards = [["总预算 / 步", fmt_num(kst.grant > 0 ? (kst.budget > 0 ? min(kst.grant, kst.budget) : kst.grant) : kst.budget) + " 指令"], ["本步已用", fmt_num(kst.tspent)], ["内核自身 / 用户程序", fmt_num(kst.kself) + " / " + fmt_num(kst.ptotal)], ["内存 / 存储", fmt_size(kst.mem) + " · " + fmt_size(kst.stor == nil ? 0 : kst.stor.used)]];
+  for (let i = 0; i < 4; i += 1) {
+    let x = 8 + i * (cw + 8);
+    RS(x, y, cw, 46, "#ffffff", TH.line, 8); T(x + 10, y + 6, cards[i][0], 11, TH.dim); TW(x + 10, y + 22, cw - 16, cards[i][1], 14, TH.text);
+  }
+  return y + 54;
+}
+fn col(x, w, title, key) { return {x: x, w: w, t: title, k: key}; }
+fn render_proc() {
+  let y = render_summary(42);
+  let wide = W >= 760;
+  let cols = [col(8, 44, "PID", "pid"), col(56, 150, "名称", "name"), col(210, 92, "状态", "state"), col(306, 76, "累计工作量", "used"), col(386, 62, "本步用量", "tused")];
+  let x = 452;
+  if (wide) { cols = concat(cols, [col(x, 112, "内核 / 内部", "inner"), col(x + 116, 66, "剩余工作", "rem"), col(x + 186, 64, "内存", "mem")]); x += 254; }
+  else { cols = concat(cols, [col(x, 64, "内存", "mem")]); x += 68; }
+  R(8, y, W - 16, 24, "#eef1f8", 5);
+  for (let i = 0; i < len(cols); i += 1) { T(cols[i].x, y + 5, cols[i].t, 12, TH.dim); }
+  T(W - 150, y + 5, "操作", 12, TH.dim);
+  y += 26;
+  let rows = h_rows(y);
+  let rmax = floor((H - y - 30) / 26);
+  scroll = clamp(scroll, 0, max(0, len(procs) - rmax));
+  let total_in = 0;
+  for (let i = 0; i < rmax && i + scroll < len(procs); i += 1) {
+    let p = procs[i + scroll]; let yy = y + i * 26; let on = (sel_pid == p.pid);
+    push(O, {t: "r", x: 8, y: yy, w: W - 16, h: 25, f: on ? TH.sel : (i % 2 == 0 ? "#ffffff" : "#fafbfe"), id: "tasks-row", lb: p.name, da: {"pid": str(p.pid)}});
+    HIT(8, yy, W - 16, 25, "row", p.pid);
+    for (let c = 0; c < len(cols); c += 1) {
+      let k = cols[c].k; let v = "";
+      if (k == "pid") { v = str(p.pid); } else if (k == "name") { v = (p.dead ? "✝ " : "") + p.name; } else if (k == "state") { v = state_txt(p.state); }
+      else if (k == "used") { v = fmt_num(p.used); } else if (k == "tused") { v = fmt_num(p.tused); } else if (k == "mem") { v = fmt_size(p.mem); }
+      else if (k == "rem") { v = p.rem > 0 ? fmt_num(p.rem) : "—"; }
+      else if (k == "inner") { if (p.kind == "sys" && has(p, "kself")) { v = fmt_num(p.kself) + " / " + fmt_num(p.kinner); } }
+      let colr = (k == "state") ? state_cls(p.state) : TH.text;
+      if (k == "name" && p.err != nil) { colr = TH.err; }
+      if (v != "") { TW(cols[c].x, yy + 5, cols[c].w, v, 12, colr); }
+    }
+    if (p.kind == "sys" && wide && !has(p, "kself")) { TW(452, yy + 5, 112, "子系统 " + str(p.sys), 12, TH.dim); }
+    if (!p.dead && p.kind != "sys") {
+      let ax = W - 138;
+      ICBTN("task-suspend", p.state == "susp" ? "继续" : "挂起", ax, yy, 26, 25, p.state == "susp" ? "play" : "pause", p.state == "susp" ? "resume" : "suspend", p.pid, "t", false); DA({"pid": str(p.pid)});
+      ICBTN("task-kill", "结束", ax + 30, yy, 26, 25, "close", "kill", p.pid, "t", false); DA({"pid": str(p.pid)});
+      ICBTN("task-cap", "额度（每逻辑步指令上限）", ax + 60, yy, 26, 25, "gear", "cap", p.pid, "t", false); DA({"pid": str(p.pid)});
+      T(ax + 92, yy + 6, p.cap > 0 ? "≤" + fmt_num(p.cap) : "不限", 11, TH.dim);
+    }
+    if (p.kind == "sys") { T(W - 138, yy + 6, "额度 " + fmt_num(p.cap), 11, TH.dim); }
+  }
+  SCROLLBAR(W - 10, y, rmax * 26, len(procs), rmax, scroll);
+  // 选中进程的输出/错误
+  let sp = nil;
+  for (let i = 0; i < len(procs); i += 1) { if (procs[i].pid == sel_pid) { sp = procs[i]; } }
+  let sy = H - 24;
+  R(0, sy, W, 24, "#eef1f8", 0); R(0, sy, W, 1, TH.line, 0);
+  if (sp != nil && sp.err != nil) { TW(10, sy + 5, W - 20, "错误：" + str(sp.err), 12, TH.err); }
+  else if (sp != nil) { let o = sys("getout", sp.pid); if (type(o) == "arr" && len(o) > 0) { TW(10, sy + 5, W - 20, "输出：" + o[len(o) - 1], 12, TH.dim); } else { TW(10, sy + 5, W - 20, sp.name + "  ·  路径 " + str(sp.path) + "  ·  队列 " + sp.qlen + " 条消息", 12, TH.dim); } }
+  else { T(10, sy + 5, "共 " + len(procs) + " 个进程（含最近结束的）  ·  点击一行查看输出与错误", 12, TH.dim); }
+  if (CAPDLG != nil) { render_capdlg(); }
+}
+fn h_rows(y) { return y; }
+fn render_capdlg() {
+  R(0, 0, W, H, "rgba(15,20,40,0.45)", 0); HIT(0, 0, W, H, "none", nil);
+  let w = min(380, W - 30); let h = 150; let x = floor((W - w) / 2); let y = floor((H - h) / 2);
+  push(O, {t: "r", x: x, y: y, w: w, h: h, f: "#ffffff", s: TH.line, rad: 10, sh: 3, id: "tasks-dialog", lb: "进程额度"});
+  TB(x + 18, y + 14, "进程额度（每逻辑步最多可用的指令数）", 13, TH.text);
+  TW(x + 18, y + 40, w - 36, "额度是上限，不是额外预算；0 表示不限。", 12, TH.dim);
+  INPUT("tasks-cap-input", "额度", x + 18, y + 64, w - 36, 28, val_of("cap", CAPDLG.v), "", focus_key == "cap", {key: "cap", mono: true});
+  BTN("tasks-cap-ok", x + w - 190, y + h - 44, 80, 30, "确定", "capok", nil, "p", false);
+  BTN("tasks-cap-cancel", x + w - 100, y + h - 44, 80, 30, "取消", "capcancel", nil, "g", false);
+}
+fn state_name(s) { if (s == "running") { return "运行中"; } if (s == "paused") { return "已暂停"; } if (s == "starting") { return "启动中"; } if (s == "error") { return "内核错误"; } return s; }
+fn render_sys() {
+  let y = 42 - scroll;
+  BTN("system-new", 8, y, 120, 30, "＋ 新建子系统", "newsys", nil, "p", false);
+  TW(138, y + 8, W - 150, "子系统是本系统里的承载进程，由它的内核程序运行；可继续逐层创建。", 12, TH.dim);
+  y += 40;
+  for (let i = 0; i < len(kids); i += 1) {
+    let c = kids[i]; let id = c.id; let ch = 118;
+    RS(8, y, W - 16, ch, "#ffffff", TH.line, 10);
+    push(O, {t: "r", x: 16, y: y + 8, w: 70, h: 22, f: TH.acc, rad: 6, id: "system-chip", lb: "系统 " + id, da: {"target-system-id": id}}); TC(16, y + 12, 70, id, 11, "#ffffff");
+    TB(94, y + 10, c.name, 13, TH.text);
+    let sc = c.state == "running" ? TH.ok : c.state == "paused" ? TH.warn : c.state == "error" ? TH.err : TH.dim;
+    R(W - 250, y + 14, 8, 8, sc, 4); T(W - 236, y + 10, state_name(c.state), 12, sc); T(W - 160, y + 10, "虚拟时间 " + fmt_time(c.clock), 12, TH.dim);
+    let bx = 16; let by = y + 38;
+    BTN("system-open", bx, by, 84, 26, "打开窗口", "open", id, "g", false); DA({"target-system-id": id}); bx += 90;
+    if (c.state == "paused") { BTN("system-resume", bx, by, 56, 26, "继续", "sresume", id, "p", false); DA({"target-system-id": id}); }
+    else { BTN("system-pause", bx, by, 56, 26, "暂停", "spause", id, "g", false); DA({"target-system-id": id}); }
+    bx += 62; BTN("system-step", bx, by, 56, 26, "单步", "step", id, "g", false); DA({"target-system-id": id}); bx += 62;
+    BTN("system-restart", bx, by, 56, 26, "重启", "restart", id, "g", false); DA({"target-system-id": id}); bx += 62;
+    BTN("kernel-open", bx, by, 84, 26, "内核源文件", "kernel", id, "g", false); DA({"target-system-id": id}); bx += 90;
+    BTN("system-snapshot", bx, by, 56, 26, "快照", "snap", id, "g", false); DA({"target-system-id": id}); bx += 62;
+    BTN("system-close", bx, by, 56, 26, "关闭", "close", id, "d", false); DA({"target-system-id": id});
+    let fy = y + 90;
+    field("rate:" + id, "system-rate", 16, fy, 60, "速率", c.rate, {"target-system-id": id});
+    field("grant:" + id, "tasks-grant", 90, fy, 96, "拨付上限/步", c.grant, {"target-system-id": id});
+    field("memq:" + id, "tasks-memory", 200, fy, 100, "内存配额", c.memq, {"target-system-id": id});
+    field("storq:" + id, "tasks-storage", 314, fy, 100, "存储配额", c.storq, {"target-system-id": id});
+    T(430, fy + 6, "承载消耗 " + fmt_num(c.used), 12, TH.dim);
+    if (c.state == "error") { push(O, {t: "t", x: 430, y: fy - 14, w: W - 450, h: 40, s: str(c.kerr), sz: 11, c: TH.err, id: "kernel-error", lb: "内核错误", da: {"target-system-id": id}}); }
+    y += ch + 8;
+  }
+  if (len(kids) == 0) { TC(0, y + 20, W, "还没有直属子系统，点击「新建子系统」创建。", 13, TH.dim); y += 60; }
+  TB(8, y + 4, "快照（保存为本系统文件 /Snapshots）", 13, TH.text);
+  BTN("snapshot-import", W - 130, y, 118, 26, "从本机导入", "snapimport", nil, "g", false);
+  y += 36;
+  if (len(snaps) == 0) { TW(8, y, W - 16, "暂无快照。快照保存整棵子树在同一逻辑时点的全部运行状态，可恢复到原实例，也可分叉出独立的新子树。", 12, TH.dim); y += 24; }
+  for (let i = 0; i < len(snaps); i += 1) {
+    let s = snaps[i]; let nm = s.name; let parts = split(nm, "-"); let sid = (len(parts) >= 2) ? parts[0] + "-" + parts[1] : "";
+    RS(8, y, W - 16, 30, "#ffffff", TH.line, 6);
+    IC(16, y + 7, 16, "snap", TH.accd); TW(38, y + 8, W - 380, nm, 12, TH.text); T(W - 330, y + 8, fmt_size(s.size), 12, TH.dim);
+    BTN("snapshot-restore", W - 270, y + 2, 56, 26, "恢复", "restore", s.path, "g", false); DA({"target-system-id": sid});
+    BTN("snapshot-fork", W - 210, y + 2, 56, 26, "分叉", "fork", s.path, "g", false); DA({"target-system-id": sid});
+    BTN("snapshot-export", W - 150, y + 2, 84, 26, "保存到本机", "snapexp", s.path, "g", false);
+    ICBTN("snapshot-delete", "删除快照", W - 62, y + 2, 26, 26, "trash", "snapdel", s.path, "t", false);
+    y += 34;
+  }
+  if (msg != "") { push(O, {t: "r", x: 0, y: H - 24, w: W, h: 24, f: "#eef1f8"}); TW(10, H - 19, W - 20, msg, 12, msgc); }
+  content_h = y + scroll;
+}
+let content_h = 0;
+fn render_res() {
+  let y = render_summary(42) + 6;
+  let k = kst; if (k == nil) { return nil; }
+  RS(8, y, W - 16, 160, "#ffffff", TH.line, 10);
+  TB(20, y + 10, "本系统的预算与配额", 13, TH.text);
+  field("budget", "tasks-budget", 20, y + 52, 130, "总预算上限 / 逻辑步（0 = 不另设）", k.budget, nil);
+  field("memq", "tasks-memory", 200, y + 52, 130, "内存配额（字节）", k.memq, nil);
+  field("storq", "tasks-storage", 380, y + 52, 130, "存储配额（字节）", k.storq, nil);
+  TW(20, y + 74, W - 40, "实际可用预算 = min(父系统拨付的 " + fmt_num(k.grant) + "，本系统设置)；调快时间速率或增加实例都不会增加预算。", 12, TH.dim);
+  let u = k.stor; let used = u == nil ? 0 : u.used;
+  T(20, y + 100, "内存占用 " + fmt_size(k.mem) + " / " + fmt_size(k.memq), 12, TH.text); R(20, y + 118, W - 56, 8, "#e4e8f3", 4); R(20, y + 118, max(2, floor((W - 56) * min(1, k.mem / max(1, k.memq)))), 8, TH.acc, 4);
+  T(20, y + 132, "存储占用 " + fmt_size(used) + " / " + fmt_size(k.storq) + "（含后代 " + fmt_size(u == nil ? 0 : u.sub) + "）", 12, TH.text);
+  R(20, y + 148, W - 56, 8, "#e4e8f3", 4); R(20, y + 148, max(2, floor((W - 56) * min(1, used / max(1, k.storq)))), 8, TH.ok, 4);
+  y += 176;
+  RS(8, y, W - 16, 96, "#ffffff", TH.line, 10);
+  TB(20, y + 10, "调度参数", 13, TH.text);
+  field("quantum", "tasks-quantum", 20, y + 52, 110, "进程时间片（指令）", k.quantum, nil);
+  field("pmem", "tasks-procmem", 160, y + 52, 130, "单进程内存上限（字节）", k.pmem, nil);
+  TW(310, y + 40, W - 330, "时间片越小切换越频繁；内核按轮转为每个可运行进程分配时间片，受各自额度与本步总预算约束。", 12, TH.dim);
+  if (msg != "") { push(O, {t: "r", x: 0, y: H - 24, w: W, h: 24, f: "#eef1f8"}); TW(10, H - 19, W - 20, msg, 12, msgc); }
+}
+fn render() {
+  ui_begin();
+  R(0, 0, W, H, TH.bg, 0);
+  if (tab == "proc") { render_proc(); } else if (tab == "sys") { render_sys(); } else { render_res(); }
+  render_tabs();
+  if (dlg != nil) { confirm_overlay(); }
+  present(O);
+}
+fn apply_input(key) {
+  if (!has(inputs, key)) { return nil; }
+  let v = num(inputs[key]); if (v == nil) { setmsg("请输入数字", TH.err); return nil; }
+  let parts = split(key, ":"); let k = parts[0]; let id = len(parts) > 1 ? parts[1] : "";
+  let r = true;
+  if (k == "rate") { r = sys("sysctl", "rate", id, v); } else if (k == "grant") { r = sys("sysctl", "grant", id, v); }
+  else if (k == "memq" && id != "") { r = sys("sysctl", "memq", id, v); } else if (k == "storq" && id != "") { r = sys("sysctl", "storq", id, v); }
+  else if (k == "budget") { r = sys("setcfg", "budget", v); } else if (k == "memq") { r = sys("setcfg", "memq", v); } else if (k == "storq") { r = sys("setcfg", "storq", v); }
+  else if (k == "quantum") { r = sys("setcfg", "quantum", v); } else if (k == "pmem") { r = sys("setcfg", "pmem", v); }
+  else if (k == "cap") { r = sys("setcap", CAPDLG == nil ? 0 : CAPDLG.pid, v); }
+  if (iserr(r)) { setmsg("设置失败：" + str(r.msg == nil ? r.err : r.msg), TH.err); } else { setmsg("已设置 " + k + " = " + fmt_num(v), TH.ok); }
+  del(inputs, key); refresh();
+}
+fn act(a, arg) {
+  if (a == "tab") { tab = arg; scroll = 0; msg = ""; refresh(); }
+  else if (a == "row") { sel_pid = arg; }
+  else if (a == "suspend") { sys("suspend", arg); refresh(); } else if (a == "resume") { sys("resume", arg); refresh(); }
+  else if (a == "kill") { let r = sys("kill", arg); if (iserr(r)) { setmsg("结束失败：" + str(r.err), TH.err); } refresh(); }
+  else if (a == "cap") { let cur = 0; for (let i = 0; i < len(procs); i += 1) { if (procs[i].pid == arg) { cur = procs[i].cap; } } CAPDLG = {pid: arg, v: cur}; focus_key = "cap"; }
+  else if (a == "capok") { apply_input("cap"); CAPDLG = nil; focus_key = ""; } else if (a == "capcancel") { CAPDLG = nil; focus_key = ""; del(inputs, "cap"); }
+  else if (a == "newsys") { let r = sys("sysnew", {}); if (iserr(r)) { setmsg("创建失败：" + str(r.msg == nil ? r.err : r.msg), TH.err); } else { setmsg("已创建子系统 " + r + "，正在启动", TH.ok); wm_send({t: "launch", app: "sysview", args: {sys: r, reuse: "sysview:" + r}}); } refresh(); }
+  else if (a == "open") { wm_send({t: "launch", app: "sysview", args: {sys: arg, reuse: "sysview:" + arg}}); }
+  else if (a == "spause") { sys("sysctl", "pause", arg, nil); refresh(); }
+  else if (a == "sresume") { sys("sysctl", "resume", arg, nil); refresh(); }
+  else if (a == "step") { let r = sys("sysctl", "step", arg, nil); if (iserr(r)) { setmsg(str(r.msg == nil ? r.err : r.msg), TH.warn); } refresh(); }
+  else if (a == "restart") { sys("sysctl", "restart", arg, nil); setmsg("已重启 " + arg, TH.ok); refresh(); }
+  else if (a == "kernel") { wm_send({t: "launch", app: "editor", args: {path: "/System/Kernels/" + arg + ".kernel.ns", reuse: "/System/Kernels/" + arg + ".kernel.ns"}}); }
+  else if (a == "snap") { let r = sys("sysctl", "snapshot", arg, nil); if (iserr(r)) { setmsg("快照失败：" + str(r.msg == nil ? r.err : r.msg), TH.err); } else { setmsg("快照已保存：" + r, TH.ok); wm_send({t: "notify", text: "快照已保存 " + r}); } refresh(); }
+  else if (a == "close") { dlg = {id: arg}; }
+  else if (a == "restore") { let id = snap_owner(arg); let r = sys("sysctl", "restore", id, arg); if (iserr(r)) { setmsg("恢复失败：" + str(r.msg == nil ? r.err : r.msg), TH.err); } else { setmsg("已恢复 " + id + " 到快照时刻", TH.ok); wm_send({t: "notify", text: id + " 已恢复到快照时刻"}); } refresh(); }
+  else if (a == "fork") { let id = snap_owner(arg); let r = sys("sysctl", "fork", id, arg); if (iserr(r)) { setmsg("分叉失败：" + str(r.msg == nil ? r.err : r.msg), TH.err); } else { setmsg("已分叉出新实例 " + r, TH.ok); wm_send({t: "launch", app: "sysview", args: {sys: r, reuse: "sysview:" + r}}); } refresh(); }
+  else if (a == "snapexp") { let d = readfile(arg); if (!iserr(d)) { sys("hostfile", "export", basename(arg), d); setmsg("请在弹出的对话框中选择保存位置…", TH.dim); } }
+  else if (a == "snapimport") { sys("hostfile", "import", "/Snapshots"); setmsg("请在弹出的对话框中选择快照文件…", TH.dim); }
+  else if (a == "snapdel") { rm(arg); refresh(); }
+  else if (a == "cdel") { sys("sysctl", "close", dlg.id, nil); dlg = nil; refresh(); } else if (a == "ccancel") { dlg = nil; }
+  dirty = true;
+}
+fn snap_owner(path) { let b = basename(path); let parts = split(b, "-"); return parts[0] + "-" + parts[1]; }
+fn on_ev(ev) {
+  let k = ev.k;
+  if (k == "text") { inputs[ev.id] = ev.v; focus_key = ev.id; if (ev.enter) { apply_input(ev.id); } if (ev.esc) { del(inputs, ev.id); focus_key = ""; } dirty = true; return nil; }
+  if (k == "uifocus") { if (ev.v) { focus_key = ev.id; wm_send({t: "focusme", win: WIN}); } else { if (focus_key == ev.id && ev.id != "cap") { apply_input(ev.id); focus_key = ""; } } return nil; }
+  if (k == "down") {
+    wm_send({t: "focusme", win: WIN});
+    let h = hit_at(ev.x, ev.y);
+    if (h != nil) { act(h.act, h.arg); }
+    return nil;
+  }
+  if (k == "wheel") { scroll = max(0, scroll + (ev.dy > 0 ? 3 : -3) * (tab == "sys" ? 20 : 1)); if (tab == "sys") { scroll = min(scroll, max(0, content_h - H + 30)); } dirty = true; return nil; }
+}
+fn handle(m) {
+  let t = m.t;
+  if (t == "ev") { on_ev(m.ev); }
+  else if (t == "resize") { W = m.w; H = m.h; dirty = true; }
+  else if (t == "focus") { FOCUS = m.v; }
+  else if (t == "close") { present(nil); exit(0); }
+  else if (t == "hostfile") {
+    if (m.op == "import" && m.ok) { let nm = m.name; if (!endswith(nm, ".snap")) { nm = nm + ".snap"; } let r = writefile("/Snapshots/" + nm, m.data); if (iserr(r)) { setmsg("导入失败：" + str(r.msg == nil ? r.err : r.msg), TH.err); } else { setmsg("已导入快照 " + nm, TH.ok); refresh(); } }
+    else if (m.op == "export" && m.ok) { setmsg("已保存到本机：" + m.path, TH.ok); }
+  }
+  else if (t == "restored") { refresh(); }
+}
+fn main() {
+  let a = app_args(); WIN = a.win; W = a.w; H = a.h; DEPTH = a.depth; MYID = a.sysid; ui_theme(a.accent);
+  refresh(); render(); dirty = false;
+  while (true) {
+    let m = recv(500);
+    let n = 0;
+    while (m != nil && n < 80) { handle(m); n += 1; m = recvnb(); }
+    let t = now();
+    if (focus_key == "" || t - lastref > 1500) { if (t - lastref > 450) { lastref = t; if (focus_key == "") { refresh(); } } }
+    if (dlg != nil && false) { }
+    if (dirty) { render(); dirty = false; }
+  }
+}
+fn confirm_overlay() {
+  R(0, 0, W, H, "rgba(15,20,40,0.45)", 0); HIT(0, 0, W, H, "none", nil);
+  let w = min(400, W - 30); let h = 140; let x = floor((W - w) / 2); let y = floor((H - h) / 2);
+  push(O, {t: "r", x: x, y: y, w: w, h: h, f: "#ffffff", s: TH.line, rad: 10, sh: 3, id: "tasks-confirm", lb: "确认关闭"});
+  TB(x + 18, y + 14, "关闭 " + dlg.id + "？", 14, TH.text);
+  push(O, {t: "t", x: x + 18, y: y + 44, w: w - 36, h: 40, s: "将停止它的整棵子树（包括所有后代系统）；已保存的快照仍可重新打开。", sz: 13, c: TH.text});
+  BTN("tasks-confirm-ok", x + w - 190, y + h - 44, 80, 30, "关闭", "cdel", nil, "d", false);
+  BTN("tasks-confirm-cancel", x + w - 100, y + h - 44, 80, 30, "取消", "ccancel", nil, "g", false);
+}

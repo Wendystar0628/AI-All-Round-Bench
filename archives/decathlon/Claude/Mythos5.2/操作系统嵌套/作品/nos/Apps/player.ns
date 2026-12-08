@@ -1,0 +1,370 @@
+// 三维场景播放器（程序）：从本系统文件系统打开独立的场景资源（nos-scene/1）或飞行记录（nos-flight/1），
+// 播放位置由时序进程(seq)按系统时间推进，飞行场景进程(fscene)演化状态，环境特效进程(fx)生成烟尘与火光，
+// 三者经消息协作；本进程是界面与协调者，也负责飞行排演、记录保存与窗口投送。
+include "/Lib/ui.ns";
+
+let W = 800; let H = 500; let WIN = ""; let FOCUS = false; let DEPTH = 1; let MYID = "";
+let KEY = ""; let SEQ = 0; let FSC = 0; let FXP = 0;
+let path = ""; let path_text = "/Demo/helicopter-24.scene"; let path_foc = false; let title = ""; let loaded = false; let loading = false;
+let st = "stopped"; let pos = 0.0; let dur = 15.0; let rate = 1.0; let looping = false; let rate_text = "1"; let rate_foc = false;
+let frame_t = 0.0; let done_f = 0; let last_done = nil; let cam_mode = "show"; let cam_az = 2.4; let cam_el = 0.28; let cam_d = 16.0;
+let sel_text = "点击三维视图中的部件查看名称与损坏状态"; let msg = ""; let msgc = ""; let dirty = true;
+let TOP = 42; let BOT = 50; let drag = nil; let seeking = false; let press = nil;
+let rpanel = false; let reh = {on: false, wind: 0.0, wdir: 0.0, heading: 0.0, ctrl: "/Programs/flight/fcs.ns", ctrl_foc: false, saving: "", status: "", pid: 0};
+let rscroll = 0; let panel_rect = {x: 0, y: 0, w: 0, h: 0}; let rec_name = ""; let rec_foc = false; let proj_menu = false; let proj = nil; let anc = []; let proj_hits = []; let main_hits = [];
+let pw = 0; let ph = 0; let pub_n = 0; let last_pub = ""; let scene_ok = false; let ranges = {};
+let PARTN = {fuselage: "机身", cockpit: "座舱玻璃", belly: "机腹", cowl: "发动机罩", exhaust: "排气管", doorL: "左舱门", doorR: "右舱门", boom: "尾梁", fin: "垂尾", tailrotor: "尾桨", skidL: "左起落架", skidR: "右起落架", mast: "旋翼桅杆", hub: "旋翼桨毂", antenna: "天线", light: "探照灯",
+  blade0: "主旋翼叶片 1", blade1: "主旋翼叶片 2", blade2: "主旋翼叶片 3", blade3: "主旋翼叶片 4"};
+let PARTHP = {fuselage: 400, cockpit: 60, doorL: 40, doorR: 40, boom: 70, fin: 50, skidL: 100, skidR: 100, tailrotor: 30, antenna: 10, blade0: 40, blade1: 40, blade2: 40, blade3: 40};
+
+fn setmsg(s, c) { msg = s; msgc = c; dirty = true; }
+fn view_rect() { return {x: 0, y: TOP, w: W, h: H - TOP - BOT}; }
+fn tfmt(t) { let m = floor(t / 60); let s = t - m * 60; return pad2(m) + ":" + (s < 10 ? "0" : "") + fmt(s, 2); }
+fn state_text() {
+  if (!loaded) { return loading ? "正在载入…" : "未载入场景"; }
+  if (reh.on) { return "排演中"; }
+  if (st == "playing") { return "播放中"; } if (st == "paused") { return "已暂停"; } if (st == "ended") { return "已播完（停在末帧）"; } return "已停止";
+}
+
+// ---------------------------------------------------------------- 进程协作
+fn spawn_peers() {
+  if (SEQ != 0) { return true; }
+  KEY = "s" + pid();
+  let a = {key: KEY, player: pid()};
+  let s = spawn("/Apps/seq.ns", {dur: dur}, {notify: true, name: "播放器·时序"});
+  let f = spawn("/Apps/fscene.ns", a, {notify: true, name: "播放器·飞行场景"});
+  let x = spawn("/Apps/fx.ns", a, {notify: true, name: "播放器·环境特效"});
+  if (iserr(s) || iserr(f) || iserr(x)) { setmsg("无法启动播放进程：" + str(iserr(s) ? s.msg : (iserr(f) ? f.msg : x.msg)), TH.err); return false; }
+  SEQ = s; FSC = f; FXP = x;
+  let pe = {t: "peers", player: pid(), seq: SEQ, fscene: FSC, fx: FXP};
+  send(SEQ, pe); send(FSC, pe); send(FXP, pe);
+  return true;
+}
+fn open_scene(p) {
+  p = trim(p);
+  if (p == "") { setmsg("请填写场景文件路径", TH.warn); return nil; }
+  if (!spawn_peers()) { return nil; }
+  path = p; loading = true; loaded = false; reh.on = false;
+  send(SEQ, {t: "live", on: false}); send(SEQ, {t: "stop"});
+  send(FSC, {t: "load", path: p});
+  setmsg("正在读取 " + p + " …", TH.dim); dirty = true;
+}
+fn cam_send() { send(FSC, {t: "cam", cfg: {mode: cam_mode, az: cam_az, el: cam_el, d: cam_d}}); }
+fn seq_cmd(c) { if (SEQ != 0) { send(SEQ, c); } }
+
+// ---------------------------------------------------------------- 绘制
+fn slider_track(id, lb, x, y, w, frac, col, da) {
+  push(O, {t: "r", x: x, y: y + 8, w: w, h: 6, f: "#d9deeb", rad: 3});
+  push(O, {t: "r", x: x, y: y + 8, w: max(2, floor(w * clamp(frac, 0, 1))), h: 6, f: col, rad: 3});
+  let o = {t: "r", x: x - 2, y: y, w: w + 4, h: 22, f: "rgba(0,0,0,0)", id: id, lb: lb, cur: "pointer"}; if (da != nil) { o.da = da; } push(O, o);
+  push(O, {t: "r", x: x + floor(w * clamp(frac, 0, 1)) - 7, y: y + 4, w: 14, h: 14, f: "#ffffff", s: col, sw: 2, rad: 7});
+}
+fn build_ui() {
+  R(0, 0, W, H, TH.bg, 0);
+  // 工具栏
+  R(0, 0, W, TOP, "#ffffff", 0); R(0, TOP - 1, W, 1, TH.line, 0);
+  let x = 6;
+  BTN("player-open", x, 7, 54, 28, "打开", "open", nil, "g", false); x += 58;
+  let pwid = clamp(W - 6 - 54 - 4 - (32 * 5 + 56 + 32 * 3 + 32 * 2 + 40), 90, 260);
+  INPUT("player-path", "场景文件路径", x, 7, pwid, 28, path_text, "/Demo/helicopter-24.scene", path_foc, {mono: true, sz: 12}); x += pwid + 6;
+  ICBTN("player-play", "播放", x, 7, 32, 28, "play", "play", nil, st == "playing" ? "p" : "g", false); x += 34;
+  ICBTN("player-pause", "暂停", x, 7, 32, 28, "pause", "pause", nil, st == "paused" ? "p" : "g", false); x += 34;
+  ICBTN("player-stop", "停止并回到开头", x, 7, 32, 28, "stop", "stop", nil, "g", false); x += 34;
+  ICBTN("player-replay", "重播", x, 7, 32, 28, "reload", "replay", nil, "g", false); x += 34;
+  ICBTN("player-step", "逐帧前进（1/60 秒）", x, 7, 32, 28, "step", "step", nil, "g", false); x += 34;
+  ICBTN("player-loop", "循环", x, 7, 32, 28, "loop", "loop", nil, looping ? "p" : "g", looping); x += 36;
+  T(x, 14, "速率", 12, TH.dim); x += 30;
+  INPUT("player-rate", "播放速率", x, 7, 44, 28, rate_text, "1", rate_foc, {mono: true, sz: 12, key: "rate"}); x += 50;
+  let cams = [["show", "演出镜头", "camera"], ["follow", "跟随镜头", "target"], ["free", "自由环绕", "scene"]];
+  for (let i = 0; i < 3; i += 1) { ICBTN("player-camera", cams[i][1], x, 7, 30, 28, cams[i][2], "cam", cams[i][0], cam_mode == cams[i][0] ? "p" : "g", cam_mode == cams[i][0]); DA({"value": cams[i][0]}); x += 32; }
+  x += 4;
+  ICBTN("window-project", "把本窗口投送到祖先桌面", x, 7, 32, 28, "cast", "projmenu", nil, proj != nil ? "p" : "g", proj != nil); x += 34;
+  ICBTN("rehearsal-toggle", "飞行排演", x, 7, 32, 28, "helicopter", "rpanel", nil, rpanel ? "p" : "g", rpanel);
+  // 三维视图
+  let v = view_rect();
+  push(O, {t: "v3", x: v.x, y: v.y, w: v.w, h: v.h, key: KEY, id: "player-view", lb: "三维视图", da: {"scene": path}});
+  HIT(v.x, v.y, v.w, v.h, "view", nil);
+  if (!loaded) {
+    R(v.x, v.y, v.w, v.h, "#10162a", 0);
+    TC(v.x, v.y + floor(v.h / 2) - 24, v.w, loading ? "正在载入场景…" : "三维场景播放器", 20, "#e7ecff");
+    TC(v.x, v.y + floor(v.h / 2) + 8, v.w, loading ? path : "输入场景文件路径后点「打开」（默认演出：/Demo/helicopter-24.scene）", 13, "#97a6d4");
+  }
+  // 视图叠加：标题、读数、选择结果
+  if (loaded) {
+    push(O, {t: "r", x: 10, y: v.y + 8, w: min(v.w - 20, 360), h: 24, f: "rgba(10,14,30,0.55)", rad: 6});
+    TW(18, v.y + 13, min(v.w - 36, 344), title + (reh.on ? "  ·  排演中" : ""), 12, "#ffffff");
+    let sw = min(v.w - 20, max(240, textwidth(sel_text, 12) + 24));
+    push(O, {t: "r", x: 10, y: v.y + v.h - 34, w: sw, h: 26, f: "rgba(10,14,30,0.62)", rad: 6, id: "player-selection", lb: sel_text});
+    TW(20, v.y + v.h - 28, sw - 20, sel_text, 12, "#ffffff");
+    if (last_done != nil && cam_mode == "free") { TR(W - 260, v.y + 12, 250, "拖动旋转 · 滚轮缩放", 11, "rgba(255,255,255,0.8)"); }
+  }
+  if (reh.on && last_done != nil) {
+    let d = last_done; let sp = sqrt(d.v[0] * d.v[0] + d.v[2] * d.v[2]);
+    push(O, {t: "r", x: W - 190, y: v.y + 8, w: 180, h: 60, f: "rgba(10,14,30,0.6)", rad: 6});
+    T(W - 180, v.y + 12, "高度 " + fmt(d.p[1], 1) + " m   地速 " + fmt(sp, 1) + " m/s", 11, "#ffffff");
+    T(W - 180, v.y + 28, "旋翼 " + floor(d.om * 100) + "%   控制周期 " + (reh.ctlp == nil ? "-" : fmt(reh.ctlp * 1000, 0) + " ms"), 11, "#ffffff");
+    T(W - 180, v.y + 44, "总距 " + fmt(d.ctl[0], 2) + "  风 " + fmt(sqrt(d.wind[0] * d.wind[0] + d.wind[1] * d.wind[1]), 1) + " m/s", 11, "#ffffff");
+  }
+  // 传输条
+  let by = H - BOT;
+  R(0, by, W, BOT, "#ffffff", 0); R(0, by, W, 1, TH.line, 0);
+  let frac = dur > 0 ? pos / dur : 0; if (reh.on) { frac = 1; }
+  let sw2 = W - 24 - 190;
+  slider_track("player-seek", "进度条", 12, by + 6, max(60, sw2), frac, TH.acc, nil); HIT(10, by + 4, max(60, sw2) + 4, 26, "seek", nil);
+  push(O, {t: "t", x: W - 190, y: by + 9, w: 180, h: 18, s: tfmt(pos) + " / " + (reh.on ? "--:--" : tfmt(dur)), sz: 13, c: TH.text, al: "r", mono: true, id: "player-time", lb: "时间 " + fmt(pos, 2) + " 秒"});
+  T(12, by + 32, state_text() + "  ·  " + fmt(rate, 2) + "×  ·  60 帧/秒  ·  当前画面 " + fmt(frame_t, 2) + " s", 11, TH.dim);
+  if (msg != "") { TR(W - 560, by + 32, 548, msg, 11, msgc); }
+  if (rpanel) { build_rpanel(v); }
+  if (proj_menu) { build_projmenu(); }
+}
+fn build_rpanel(v) {
+  let pw2 = 252; let x = W - pw2 - 8; let y = v.y + 72; let h = min(v.h - 90, 410); if (reh.on) { y = v.y + 76; }
+  if (v.h < 480) { y = v.y + 6; h = v.h - 12; if (reh.on) { y = v.y + 70; h = v.h - 76; } }
+  let hit0 = len(HITS); let saved = O; O = []; let y0 = y; rscroll = clamp(rscroll, 0, max(0, 410 - h));
+  y = y0 - rscroll;
+  push(O, {t: "r", x: x, y: y, w: pw2, h: h, f: "rgba(255,255,255,0.97)", s: TH.line, rad: 10, sh: 2, id: "rehearsal-panel", lb: "飞行排演面板"});
+  TB(x + 12, y + 10, "飞行排演", 14, TH.text);
+  T(x + 12, y + 34, "飞控程序（可在编辑器里修改）", 11, TH.dim);
+  INPUT("rehearsal-controller", "飞控程序路径", x + 12, y + 50, pw2 - 24, 26, reh.ctrl, "/Programs/flight/fcs.ns", reh.ctrl_foc, {mono: true, sz: 11, key: "ctrl"});
+  if (reh.on) { BTN("rehearsal-start", x + 12, y + 84, 110, 28, "重新开始", "rstart", nil, "g", false); BTN("rehearsal-stop", x + 128, y + 84, 112, 28, "结束并保存记录", "rstop", nil, "p", false); }
+  else { BTN("rehearsal-start", x + 12, y + 84, pw2 - 24, 30, "▶ 开始排演（起飞 → 降落到 B 坪）", "rstart", nil, "p", false); }
+  let yy = y + 126;
+  T(x + 12, yy, "风速  " + fmt(reh.wind, 1) + " m/s    风向  " + floor(reh.wdir) + "°", 12, TH.text);
+  slider_track("rehearsal-wind", "风速（立即影响飞行）", x + 12, yy + 18, pw2 - 24, reh.wind / 14, TH.acc, {"value": fmt(reh.wind, 1)});
+  HIT(x + 10, yy + 18, pw2 - 20, 22, "wind", {x: x + 12, w: pw2 - 24});
+  let dirs = [["东", 0], ["北", 90], ["西", 180], ["南", 270]];
+  for (let i = 0; i < 4; i += 1) { BTN(nil, x + 12 + i * 58, yy + 46, 54, 24, dirs[i][0], "wdir", dirs[i][1], abs(reh.wdir - dirs[i][1]) < 1 ? "p" : "g", false); }
+  yy += 84;
+  T(x + 12, yy, "目标航向  " + floor(reh.heading) + "°（也可在地面上点选）", 12, TH.text);
+  slider_track("rehearsal-heading", "目标航向", x + 12, yy + 18, pw2 - 24, reh.heading / 360, TH.ok, {"value": str(floor(reh.heading))});
+  HIT(x + 10, yy + 18, pw2 - 20, 22, "heading", {x: x + 12, w: pw2 - 24});
+  yy += 52;
+  T(x + 12, yy, "故障触发（改变旋翼与机体后续运动）", 12, TH.text);
+  let fl = [["tail", "尾桨失效"], ["engine", "发动机熄火"], ["blade", "叶片损失"], ["jam", "操纵卡滞"]];
+  for (let i = 0; i < 4; i += 1) { BTN("rehearsal-fault", x + 12 + (i % 2) * 120, yy + 20 + floor(i / 2) * 32, 114, 28, fl[i][1], "fault", fl[i][0], "d", false); DA({"value": fl[i][0]}); }
+  yy += 90;
+  if (!reh.on) { T(x + 12, yy, "记录：" + (rec_name == "" ? "（排演结束后保存）" : rec_name), 11, TH.dim); }
+  else { T(x + 12, yy, "排演由飞控进程保持飞行；调低拨付/运行持续计算会让它发散", 11, TH.dim); }
+  if (reh.status != "") { TW(x + 12, y + h - 22, pw2 - 24, reh.status, 11, TH.accd); }
+  if (!reh.on && loaded && path != "") {
+    BTN("rehearsal-continue", x + 12, y + 358, pw2 - 24, 26, "从当前位置续演（另存为新记录）", "rcontinue", nil, "g", false);
+  }
+  let content = O; O = saved;
+  push(O, {t: "g", x: x, y: y0, w: pw2, h: h, clip: true, ch: [{t: "g", x: 0 - x, y: 0 - y0, ch: content}]});
+  panel_rect = {x: x, y: y0, w: pw2, h: h};
+  let keep = []; for (let i = 0; i < hit0; i += 1) { push(keep, HITS[i]); }
+  for (let i = hit0; i < len(HITS); i += 1) {
+    let q = HITS[i]; let nx = max(q.x, x); let ny = max(q.y, y0); let ex = min(q.x + q.w, x + pw2); let ey = min(q.y + q.h, y0 + h);
+    if (ex > nx && ey > ny) { q.x = nx; q.y = ny; q.w = ex - nx; q.h = ey - ny; push(keep, q); }
+  }
+  let k2 = keep; HITS = []; for (let i = 0; i < hit0; i += 1) { push(HITS, k2[i]); } push(HITS, {x: x, y: y0, w: pw2, h: h, act: "none", arg: nil}); for (let i = hit0; i < len(k2); i += 1) { push(HITS, k2[i]); }
+}
+fn build_projmenu() {
+  let w = 250; let n = len(anc); let h = 44 + n * 32; let x = W - w - 100; let y = TOP + 4;
+  push(O, {t: "r", x: x, y: y, w: w, h: h, f: "#ffffff", s: TH.line, rad: 10, sh: 3, id: "project-menu", lb: "选择投送目标"});
+  TB(x + 12, y + 10, "投送到哪个祖先桌面？", 13, TH.text);
+  for (let i = 0; i < n; i += 1) {
+    let a = anc[i]; let lab = (a == "outer" ? "根系统 outer（第 0 层）" : a);
+    push(O, {t: "r", x: x + 8, y: y + 36 + i * 32, w: w - 16, h: 28, f: (proj != nil && proj.target == a) ? TH.sel : TH.panel, s: TH.line, rad: 6, id: "project-target", lb: "投送到 " + a, cur: "pointer", da: {"target-system-id": a}});
+    T(x + 18, y + 43 + i * 32, lab, 13, TH.text); HIT(x + 8, y + 36 + i * 32, w - 16, 28, "ptarget", a);
+  }
+  if (n == 0) { T(x + 12, y + 40, "没有可用的祖先桌面", 12, TH.dim); }
+  push(HITS, {x: 0, y: 0, w: W, h: H, act: "pclose", arg: nil});
+  // 让菜单项的命中优先：把背景放在最前（先找到的是后加入的），所以菜单项需再次加入
+  for (let i = 0; i < n; i += 1) { HIT(x + 8, y + 36 + i * 32, w - 16, 28, "ptarget", anc[i]); }
+}
+fn render() {
+  ui_begin(); build_ui(); main_hits = HITS;
+  present(O);
+  if (proj != nil && pw > 40 && ph > 40) { render_proj(); }
+}
+fn render_proj() {
+  let sw = W; let sh = H;
+  W = pw; H = ph; ui_begin(); let sp = proj_menu; proj_menu = false; build_ui(); proj_menu = sp;
+  proj_hits = HITS; present(O, "proj");
+  W = sw; H = sh; HITS = main_hits;
+}
+
+// ---------------------------------------------------------------- 输入
+fn seek_from(x, trackx, trackw) { let f = clamp((x - trackx) / trackw, 0, 1); seq_cmd({t: "seek", pos: f * dur}); }
+fn track_w() { return max(60, W - 24 - 190); }
+fn act(a, arg, ev) {
+  if (a == "open") { open_scene(path_text); }
+  else if (a == "play") { if (loaded) { seq_cmd({t: "play"}); } } else if (a == "pause") { seq_cmd({t: "pause"}); }
+  else if (a == "stop") { seq_cmd({t: "stop"}); } else if (a == "replay") { if (loaded) { seq_cmd({t: "replay"}); } }
+  else if (a == "step") { seq_cmd({t: "step"}); }
+  else if (a == "loop") { looping = !looping; seq_cmd({t: "loop", on: looping}); }
+  else if (a == "cam") { cam_mode = arg; cam_send(); }
+  else if (a == "rpanel") { rpanel = !rpanel; }
+  else if (a == "projmenu") { anc = sys("ancestors"); if (type(anc) != "arr") { anc = []; } proj_menu = !proj_menu; }
+  else if (a == "pclose") { proj_menu = false; }
+  else if (a == "ptarget") { proj_open(arg); proj_menu = false; }
+  else if (a == "rstart") { rehearse_begin(nil); }
+  else if (a == "rstop") { send(FSC, {t: "rehearse_stop"}); }
+  else if (a == "rcontinue") { rehearse_continue(); }
+  else if (a == "wdir") { reh.wdir = arg; wind_apply(); }
+  else if (a == "fault") { send(FSC, {t: "input", kind: "fault", fault: arg}); reh.status = "已触发：" + arg; }
+  dirty = true;
+}
+fn wind_apply() {
+  let r = reh.wdir * 3.14159265 / 180.0;
+  send(FSC, {t: "input", kind: "wind", a: reh.wind * cos(r), b: -reh.wind * sin(r)});
+}
+fn rehearse_begin(from) {
+  if (!loaded) { setmsg("请先打开场景", TH.warn); return nil; }
+  let r = reh.wdir * 3.14159265 / 180.0;
+  reh.on = true; reh.status = "排演开始：飞控程序负责起飞与降落"; rec_name = "";
+  send(SEQ, {t: "live", on: true});
+  send(FSC, {t: "rehearse", controller: reh.ctrl, wind: [reh.wind * cos(r), -reh.wind * sin(r)]});
+  seq_cmd({t: "play"});
+}
+fn rehearse_continue() {
+  if (!loaded || last_done == nil) { return nil; }
+  let r = reh.wdir * 3.14159265 / 180.0;
+  reh.on = true; rec_name = ""; reh.status = "从 " + fmt(frame_t, 2) + " s 继续排演；原记录保持不变";
+  send(SEQ, {t: "live", on: true, pos0: frame_t});
+  send(FSC, {t: "continue", controller: reh.ctrl, wind: [0.0, 0.0]});
+  seq_cmd({t: "play"});
+}
+fn proj_open(target) {
+  let r = sys("proj", "open", {target: target, srcwin: WIN, appid: "player", title: "三维场景播放器", sid: "p" + pid() + ".proj", w: W, h: H});
+  if (iserr(r)) { setmsg("投送失败：" + str(r.msg == nil ? r.err : r.msg), TH.err); return nil; }
+  proj = {target: target}; pw = W; ph = H; setmsg("已投送到 " + target + "；源窗口继续保留", TH.ok);
+}
+fn do_pick(x, y) {
+  if (last_done == nil) { return nil; }
+  let v = view_rect(); let r = sys("scene", "pick", KEY, {x: x - v.x, y: y - v.y, w: v.w, h: v.h, cam: last_done.cam});
+  if (type(r) != "map") { return nil; }
+  if (r.part != nil) {
+    let nm = PARTN[r.part]; if (nm == nil) { nm = r.part; }
+    let hp = last_done.hp[r.part]; let mx = PARTHP[r.part]; let att = last_done.att[r.part];
+    if (att == 0) { sel_text = nm + "：已脱落"; }
+    else if (hp != nil && mx != nil) { let dm = floor(100 * (1 - hp / mx)); sel_text = nm + "：" + (dm <= 0 ? "完好" : "损坏 " + dm + "%"); }
+    else { sel_text = nm + "：完好"; }
+  } else if (r.ground != nil) {
+    if (reh.on) {
+      let dx = r.ground[0] - last_done.p[0]; let dz = r.ground[1] - last_done.p[2];
+      let yaw = atan2(-dz, dx); reh.heading = (yaw * 180.0 / 3.14159265 + 360) % 360;
+      send(FSC, {t: "input", kind: "heading", a: yaw}); sel_text = "已把目标航向设为 " + floor(reh.heading) + "°（朝向点选的地面位置）";
+    } else { sel_text = "地面点 (" + fmt(r.ground[0], 1) + ", " + fmt(r.ground[1], 1) + ")；排演中点击地面可设目标航向"; }
+  } else { sel_text = "未点中部件"; }
+  dirty = true;
+}
+fn on_ev(ev) {
+  let k = ev.k; let v = view_rect();
+  if (k == "text") {
+    if (ev.id == "player-path") { path_text = ev.v; if (ev.enter) { open_scene(path_text); } }
+    else if (ev.id == "rate") { rate_text = ev.v; if (ev.enter) { let r = num(rate_text); if (r != nil) { rate = clamp(r, 0.1, 4.0); seq_cmd({t: "rate", rate: rate}); } rate_foc = false; } }
+    else if (ev.id == "ctrl") { reh.ctrl = ev.v; }
+    dirty = true; return nil;
+  }
+  if (k == "uifocus") {
+    if (ev.id == "player-path") { path_foc = ev.v; } else if (ev.id == "rate") { rate_foc = ev.v; if (!ev.v) { let r = num(rate_text); if (r != nil) { rate = clamp(r, 0.1, 4.0); seq_cmd({t: "rate", rate: rate}); } } } else if (ev.id == "ctrl") { reh.ctrl_foc = ev.v; }
+    if (ev.v) { wm_send({t: "focusme", win: WIN}); }
+    return nil;
+  }
+  if (k == "down") {
+    wm_send({t: "focusme", win: WIN});
+    let h = hit_at(ev.x, ev.y);
+    if (proj_menu) { if (h != nil) { act(h.act, h.arg, ev); } else { proj_menu = false; dirty = true; } return nil; }
+    if (h != nil && h.act == "seek") { seeking = true; seek_from(ev.x, 12, track_w()); return nil; }
+    if (h != nil && h.act == "wind") { drag = {kind: "wind", x: h.arg.x, w: h.arg.w}; reh.wind = clamp((ev.x - h.arg.x) / h.arg.w, 0, 1) * 14; dirty = true; return nil; }
+    if (h != nil && h.act == "heading") { drag = {kind: "heading", x: h.arg.x, w: h.arg.w}; reh.heading = clamp((ev.x - h.arg.x) / h.arg.w, 0, 1) * 360; dirty = true; return nil; }
+    if (h != nil && h.act == "view") { press = {x: ev.x, y: ev.y, moved: false, az: cam_az, el: cam_el}; return nil; }
+    if (h != nil) { act(h.act, h.arg, ev); }
+    return nil;
+  }
+  if (k == "move") {
+    if (seeking) { seek_from(ev.x, 12, track_w()); return nil; }
+    if (drag != nil) {
+      let f = clamp((ev.x - drag.x) / drag.w, 0, 1);
+      if (drag.kind == "wind") { reh.wind = f * 14; } else { reh.heading = f * 360; }
+      dirty = true; return nil;
+    }
+    if (press != nil && ev.btn == 1) {
+      let dx = ev.x - press.x; let dy = ev.y - press.y;
+      if (dx * dx + dy * dy > 16) { press.moved = true; }
+      if (press.moved && cam_mode == "free") { cam_az = press.az - dx * 0.01; cam_el = clamp(press.el + dy * 0.008, -0.2, 1.4); cam_send(); dirty = true; }
+    }
+    return nil;
+  }
+  if (k == "up") {
+    if (seeking) { seeking = false; return nil; }
+    if (drag != nil) {
+      if (drag.kind == "wind") { wind_apply(); } else { send(FSC, {t: "input", kind: "heading", a: reh.heading * 3.14159265 / 180.0}); }
+      drag = nil; dirty = true; return nil;
+    }
+    if (press != nil) { if (!press.moved && loaded) { do_pick(ev.x, ev.y); } press = nil; }
+    return nil;
+  }
+  if (k == "wheel") {
+    if (rpanel && ev.x >= panel_rect.x && ev.x < panel_rect.x + panel_rect.w && ev.y >= panel_rect.y && ev.y < panel_rect.y + panel_rect.h) { rscroll = max(0, rscroll + (ev.dy > 0 ? 40 : -40)); dirty = true; return nil; }
+    if (cam_mode == "free" && ev.y >= TOP && ev.y < H - BOT) { cam_d = clamp(cam_d * (ev.dy > 0 ? 1.1 : 0.9), 5, 90); cam_send(); dirty = true; }
+    return nil;
+  }
+  if (k == "key" && ev.dn) {
+    if (ev.key == " ") { if (st == "playing") { seq_cmd({t: "pause"}); } else { seq_cmd({t: "play"}); } }
+    else if (ev.key == "ArrowRight") { seq_cmd({t: "step"}); }
+    else if (ev.key == "Home") { seq_cmd({t: "stop"}); }
+  }
+}
+fn publish() {
+  let s = state_text(); let key = s + floor(pos * 10) + path + frame_t;
+  pub_n += 1;
+  if (key != last_pub || pub_n % 30 == 0) {
+    last_pub = key;
+    sys("meta", "players", WIN, {windowId: WIN, systemId: MYID, state: reh.on ? "rehearsing" : st, position: pos, duration: dur, rate: rate, scene: path, frameTime: frame_t, loaded: loaded, loop: looping, camera: cam_mode, rehearsal: reh.on, crashed: (last_done != nil ? last_done.crash : false), altitude: (last_done != nil ? last_done.p[1] : 0), rotor: (last_done != nil ? last_done.om : 0)});
+  }
+}
+fn handle(m) {
+  let t = m.t;
+  if (t == "ev") { on_ev(m.ev); }
+  else if (t == "resize") { W = m.w; H = m.h; dirty = true; }
+  else if (t == "focus") { FOCUS = m.v; }
+  else if (t == "close") { shutdown(); }
+  else if (t == "pos") { pos = m.pos; st = m.st; rate = m.rate; looping = m.loop; dur = m.dur; if (!rate_foc) { rate_text = str(rate); } dirty = true; }
+  else if (t == "loaded") {
+    loading = false;
+    if (m.ok) { loaded = true; title = m.title; dur = m.duration; path_text = m.path; setmsg("已载入 " + m.title + "（" + fmt(dur, 1) + " 秒）", TH.ok); seq_cmd({t: "dur", dur: dur}); cam_send(); }
+    else { loaded = false; setmsg(m.err, TH.err); }
+    dirty = true;
+  }
+  else if (t == "done") { frame_t = m.pos; done_f = m.f; last_done = m; if (m.crash && false) { sel_text = sel_text; } dirty = true; }
+  else if (t == "rehearsal") { if (!m.ok) { reh.on = false; reh.status = m.err; setmsg(m.err, TH.err); } else { reh.pid = m.pid; } dirty = true; }
+  else if (t == "rehearsal_end") {
+    reh.on = false; send(SEQ, {t: "live", on: false}); dur = m.duration; seq_cmd({t: "dur", dur: dur}); seq_cmd({t: "pause"});
+    let nm = "/Flights/排演-" + floor(now() / 1000) + ".flt"; send(FSC, {t: "save", path: nm}); rec_name = nm; reh.status = "排演已结束，正在保存记录…"; dirty = true;
+  }
+  else if (t == "saved") { if (m.ok) { reh.status = "记录已保存：" + m.path + "；之后可用「打开」回放并跳转"; rec_name = m.path; path_text = m.path; setmsg("飞行记录已保存 " + m.path, TH.ok); wm_send({t: "notify", text: "飞行记录已保存：" + m.path}); } else { reh.status = "保存失败：" + m.err; setmsg("保存失败：" + m.err, TH.err); } dirty = true; }
+  else if (t == "proj_sz") { if (proj != nil) { pw = m.w; ph = m.h; dirty = true; } }
+  else if (t == "proj_ev") { if (proj != nil && pw > 0) { proj_event(m.ev); } }
+  else if (t == "proj_closed") { proj = nil; pw = 0; ph = 0; sys("present", nil, "proj"); setmsg("投送窗口已关闭；源应用继续运行，可再次投送", TH.dim); dirty = true; }
+  else if (t == "restored") { dirty = true; sys("proj", "sync", {target: proj != nil ? proj.target : nil, srcwin: WIN, appid: "player", title: "三维场景播放器", sid: "p" + pid() + ".proj", w: W, h: H}); }
+  else if (t == "exit") { }
+}
+fn proj_event(ev) {
+  let sw = W; let sh = H; let sm = main_hits;
+  W = pw; H = ph; HITS = proj_hits; on_ev(ev);
+  W = sw; H = sh; main_hits = sm; HITS = sm;
+  dirty = true;
+}
+fn shutdown() {
+  if (proj != nil) { sys("proj", "close", {target: proj.target, srcwin: WIN}); }
+  if (SEQ != 0) { send(SEQ, {t: "close"}); } if (FSC != 0) { send(FSC, {t: "close"}); } if (FXP != 0) { send(FXP, {t: "close"}); }
+  sys("scene", "unload", KEY); sys("meta", "players", WIN, nil); present(nil); present(nil, "proj");
+  exit(0);
+}
+fn main() {
+  let a = app_args(); WIN = a.win; W = a.w; H = a.h; DEPTH = a.depth; MYID = a.sysid; ui_theme(a.accent);
+  KEY = "s" + pid();
+  if (has(a, "path") && a.path != nil) { path_text = a.path; }
+  render(); dirty = false;
+  if (has(a, "path") && a.path != nil) { open_scene(a.path); }
+  while (true) {
+    let m = recv(250);
+    let n = 0;
+    while (m != nil && n < 100) { handle(m); n += 1; m = recvnb(); }
+    publish();
+    if (dirty) { render(); dirty = false; }
+  }
+}

@@ -1,0 +1,59 @@
+// 环境特效进程：由飞行场景发来的机体状态，按场景时刻生成烟尘、下洗尘土、火焰、火花等发射器，
+// 再通过显示接口提交给显示设备。显示设备只按提交的发射器与时刻画出粒子，不推进任何状态。
+include "/Lib/std.ns";
+
+let KEY = ""; let PLAYER = 0;
+let want = -1; let have = nil;
+let seedn = 7;
+
+fn emit_for(v) {
+  let em = []; let p = v.p; let t = v.t;
+  let agl = p[1] - 1.0;
+  if (has(v, "gh")) { agl = p[1] - 0.93 - v.gh; }
+  // 下洗：贴近地面且旋翼转速高时卷起尘土，强度随离地高度衰减
+  if (agl < 14 && v.om > 0.3) {
+    let k = v.om * v.om * (1 - agl / 14);
+    if (k > 0.04) { push(em, {k: "dust", p: [p[0], p[1] - agl, p[2]], t0: t - 3.0, t1: t + 1.0, i: min(1, k * 1.2), r: agl * 0.4, seed: 11}); }
+  }
+  // 故障征兆：先冒白烟，尾桨失效后冒黑烟
+  if (v.warn == 1 && v.att.boom == 1 && v.crash == nil) {
+    let tl = qrot(v.q, [-4.4, 0.9, 0]); let tp = [p[0] + tl[0], p[1] + tl[1], p[2] + tl[2]];
+    push(em, {k: "warn", p: tp, v: v.v, t0: t - 4.0, t1: t + 1.0, i: 1, r: 0, seed: 21});
+  }
+  if (v.tailFail == 1 && v.crash == nil && v.att.boom == 1) { let tl2 = qrot(v.q, [-3.4, 0.6, 0]); push(em, {k: "smoke", p: [p[0] + tl2[0], p[1] + tl2[1], p[2] + tl2[2]], v: v.v, t0: t - 4.0, t1: t + 1.0, i: 0.8, dark: false, r: 0, seed: 31}); }
+  if (v.engFail == 1 && v.crash == nil) { let tl3 = qrot(v.q, [-1.2, 1.0, 0.2]); push(em, {k: "smoke", p: [p[0] + tl3[0], p[1] + tl3[1], p[2] + tl3[2]], v: v.v, t0: t - 4.0, t1: t + 1.0, i: 1.2, dark: true, r: 0, seed: 41}); }
+  // 撞击：闪光、火花、尘土爆发；随后起火冒烟
+  if (v.crash != nil) {
+    let c = v.crash; let cp = c.p;
+    push(em, {k: "flash", p: [cp[0], cp[1] + 0.8, cp[2]], t0: c.t, i: 1, r: 0, seed: 51});
+    push(em, {k: "spark", p: [cp[0], cp[1] + 0.4, cp[2]], t0: c.t, i: 1, r: 0, seed: 52});
+    push(em, {k: "burst", p: [cp[0], cp[1] - 0.3, cp[2]], t0: c.t, i: 1, r: 1, seed: 53});
+  }
+  if (v.fire != nil) {
+    // 火与烟跟随残骸当前位置（残骸撞击后还会滑动、翻滚几秒），粒子序号仍以起火时刻为基准，保证稳定不闪烁
+    let fp = [p[0], p[1] - 0.3, p[2]]; let t0f = v.fire.t0;
+    push(em, {k: "fire", p: [fp[0], fp[1] + 0.2, fp[2]], t0: t0f, t1: t0f + 5.5, i: 1, r: 0, seed: 61});
+    push(em, {k: "smoke", p: [fp[0], fp[1] + 1.0, fp[2]], t0: t0f, i: 2.2, dark: true, r: 0, seed: 62});
+  }
+  return em;
+}
+fn submit() {
+  if (have == nil || have.f != want) { return nil; }
+  let em = emit_for(have.v);
+  sys("scene", "state", KEY, "fx", have.f, {em: em, pos: have.pos});
+  send(PLAYER, {t: "fxdone", f: have.f, pos: have.pos});
+  have = nil;
+}
+fn main() {
+  let a = args(); KEY = a.key; PLAYER = a.player;
+  while (true) {
+    let m = recv(-1);
+    while (m != nil) {
+      if (m.t == "at") { want = m.f; }
+      else if (m.t == "body") { have = m; if (m.f > want) { want = m.f; } }
+      else if (m.t == "close") { exit(0); }
+      m = recvnb();
+    }
+    submit();
+  }
+}

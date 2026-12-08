@@ -1,0 +1,55 @@
+// 时序进程：按所属系统的虚拟时间推进播放位置，并用消息驱动飞行场景进程与环境特效进程更新。
+// 播放位置只由这里根据系统时间推进（暂停时不推进，继续时不补跑暂停期间的动画）。
+include "/Lib/std.ns";
+
+let FPS = 60;
+let st = "stopped";        // stopped / playing / paused / ended
+let pos = 0.0; let dur = 15.0; let rate = 1.0; let looping = false;
+let live = false; let t0 = 0.0;        // 排演：位置 = 系统时间 - 起点
+let PLAYER = 0; let FSC = 0; let FXP = 0;
+let last = 0.0; let sent_f = -1; let force = true;
+
+fn frame_of(p) { return floor(p * FPS + 0.5); }
+fn broadcast() {
+  let f = frame_of(pos);
+  if (FSC != 0) { send(FSC, {t: "at", f: f, pos: pos}); }
+  if (FXP != 0) { send(FXP, {t: "at", f: f, pos: pos}); }
+  if (PLAYER != 0) { send(PLAYER, {t: "pos", f: f, pos: pos, st: st, rate: rate, loop: looping, dur: dur}); }
+  sent_f = f; force = false;
+}
+fn clampp() { if (pos < 0) { pos = 0.0; } if (!live && pos > dur) { pos = dur; } }
+fn cmd(m) {
+  let t = m.t;
+  if (t == "peers") { PLAYER = m.player; FSC = m.fscene; FXP = m.fx; force = true; }
+  else if (t == "dur") { dur = m.dur; if (pos > dur) { pos = dur; } force = true; }
+  else if (t == "play") { if (st == "ended" || (st == "stopped" && pos >= dur)) { pos = 0.0; } st = "playing"; last = now(); force = true; }
+  else if (t == "pause") { if (st == "playing") { st = "paused"; } force = true; }
+  else if (t == "stop") { st = "stopped"; pos = 0.0; force = true; }
+  else if (t == "replay") { pos = 0.0; st = "playing"; last = now(); force = true; }
+  else if (t == "step") { st = "paused"; pos += 1.0 / FPS; clampp(); force = true; }
+  else if (t == "seek") { pos = m.pos; clampp(); if (st == "ended" && pos < dur) { st = "paused"; } force = true; }
+  else if (t == "rate") { rate = clamp(m.rate, 0.1, 4.0); force = true; }
+  else if (t == "loop") { looping = m.on; force = true; }
+  else if (t == "live") { live = m.on; if (live) { let p0 = 0.0; if (has(m, "pos0") && m.pos0 != nil) { p0 = m.pos0; } t0 = now() - p0 * 1000.0; pos = p0; st = "playing"; dur = 1000000.0; } else { live = false; } force = true; }
+  else if (t == "close") { exit(0); }
+}
+fn main() {
+  let a = args();
+  if (type(a) == "map") { if (has(a, "dur")) { dur = a.dur; } }
+  last = now();
+  while (true) {
+    let m = recv(10);
+    while (m != nil) { cmd(m); m = recvnb(); }
+    let t = now(); let dt = t - last; last = t;
+    if (dt > 100) { dt = 100.0; }
+    if (live && st == "playing") { pos = (t - t0) / 1000.0; }
+    else if (st == "playing") {
+      pos += dt / 1000.0 * rate;
+      if (pos >= dur) {
+        if (looping) { pos = pos - dur; } else { pos = dur; st = "ended"; }
+      }
+      clampp();
+    }
+    if (force || frame_of(pos) != sent_f) { broadcast(); }
+  }
+}

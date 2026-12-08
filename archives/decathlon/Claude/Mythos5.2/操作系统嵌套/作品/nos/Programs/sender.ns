@@ -1,0 +1,17 @@
+// 消息发送：向名为 receiver 的进程依次发送若干条消息。
+// 修改 TEXT 和 COUNT 后保存再运行，接收方收到的内容随之改变。
+include "/Lib/std.ns";
+let TEXT = "你好，来自发送程序";
+let COUNT = 5;
+fn main() {
+  let target = lookup("receiver");
+  if (iserr(target)) { print("找不到 receiver 进程，请先运行消息接收程序"); return 0; }
+  for (let i = 1; i <= COUNT; i += 1) {
+    let r = send(target, {text: TEXT + " #" + i});
+    if (iserr(r)) { print("发送失败：" + r.msg); return 0; }
+    print("已发送第 " + i + " 条");
+    sleep(200);
+  }
+  send(target, {text: "quit"});
+  return COUNT;
+}

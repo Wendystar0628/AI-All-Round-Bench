@@ -1,0 +1,163 @@
+// 文本与程序编辑器（程序）。可编辑、保存、编译并运行 NS 程序，也能打开直属子系统的内核源文件。
+include "/Lib/ui.ns";
+
+let W = 700; let H = 440; let WIN = ""; let FOCUS = false;
+let path = ""; let buf = ""; let saved = ""; let fname = ""; let fname_foc = false; let text_foc = true;
+let ss = 0; let se = 0; let status = ""; let statc = ""; let dirty = true;
+let out = []; let runpid = 0; let runname = ""; let outshown = 0; let showout = true;
+let dlg = nil; let pending = nil; let ctxd = false;
+let TBH = 42; let OUTH = 112; let SB = 24;
+
+fn is_dirty() { return buf != saved; }
+fn setstat(s, c) { status = s; statc = c; dirty = true; }
+fn title_now() {
+  let n = path == "" ? "未命名" : basename(path);
+  wm_title(WIN, "编辑器 · " + n + (is_dirty() ? " ●" : ""));
+}
+fn load(p) {
+  let d = readfile(p);
+  if (iserr(d)) { setstat("无法打开 " + p + "：" + str(d.err), TH.err); return false; }
+  path = p; fname = p; buf = d; saved = d; ss = 0; se = 0; setstat("已打开 " + p + "（" + len(d) + " 字符）", TH.ok); title_now(); return true;
+}
+fn save_file() {
+  let p = trim(fname);
+  if (p == "") { setstat("请先在文件名栏填写路径", TH.warn); return false; }
+  if (substr(p, 0, 1) != "/") { p = "/Documents/" + p; }
+  let r = writefile(p, buf);
+  if (iserr(r)) { setstat("保存失败：" + str(r.msg == nil ? r.err : r.msg), TH.err); return false; }
+  path = p; fname = p; saved = buf; setstat("已保存 " + p, TH.ok); title_now(); return true;
+}
+fn new_file() { path = ""; fname = ""; buf = ""; saved = ""; ss = 0; se = 0; out = []; setstat("新建空白文档", TH.dim); title_now(); }
+// 有未保存修改时先询问：保存 / 放弃 / 取消
+fn guard(next) {
+  if (!is_dirty()) { next_do(next); return nil; }
+  dlg = {title: "有未保存的修改", text: "是否保存对 " + (path == "" ? "未命名文档" : basename(path)) + " 的修改？"}; pending = next; dirty = true;
+}
+fn next_do(n) {
+  if (n.k == "new") { new_file(); }
+  else if (n.k == "open") { load(n.path); }
+  else if (n.k == "close") { present(nil); exit(0); }
+}
+fn dlg_do(a) {
+  let n = pending; dlg = nil; pending = nil; dirty = true;
+  if (a == "save") { if (save_file()) { next_do(n); } else if (n.k == "close") { wm_send({t: "closeabort", win: WIN}); } }
+  else if (a == "discard") { saved = buf; next_do(n); }
+  else { if (n.k == "close") { wm_send({t: "closeabort", win: WIN}); } }
+}
+fn run_prog() {
+  let p = trim(fname);
+  if (p == "" || !endswith(p, ".ns")) { setstat("只有 .ns 程序可以运行", TH.warn); return nil; }
+  if (is_dirty() && !save_file()) { return nil; }
+  out = []; showout = true;
+  let r = spawn(path, nil, {notify: true});
+  if (iserr(r)) { push(out, "启动失败：" + str(r.msg == nil ? r.err : r.msg)); setstat("运行失败", TH.err); return nil; }
+  runpid = r; runname = basename(path); push(out, "▶ 已启动 " + runname + "（进程 " + r + "）"); outshown = 0; setstat("正在运行 " + runname, TH.ok); dirty = true;
+}
+fn do_compile() {
+  let p = trim(fname);
+  if (p == "" || !endswith(p, ".ns")) { setstat("只有 .ns 程序可以编译", TH.warn); return nil; }
+  if (is_dirty() && !save_file()) { return nil; }
+  showout = true; push(out, "… 编译 " + path); dirty = true; render();
+  let r = sys("compile", path);
+  if (iserr(r)) { push(out, "✗ 编译失败：" + str(r.msg == nil ? r.err : r.msg)); setstat("编译失败", TH.err); }
+  else { push(out, "✓ 编译成功，已写入 " + path + "c"); setstat("编译成功", TH.ok); }
+  dirty = true;
+}
+fn poll_out() {
+  if (runpid == 0) { return nil; }
+  let o = sys("getout", runpid);
+  if (type(o) == "arr") { while (outshown < len(o)) { push(out, o[outshown]); outshown += 1; } }
+  if (len(out) > 200) { out = slice(out, len(out) - 200); }
+}
+fn cursor_pos() {
+  let pre = substr(buf, 0, ss); let parts = split(pre, "\n");
+  return {line: len(parts), col: len(parts[len(parts) - 1]) + 1};
+}
+fn render() {
+  ui_begin();
+  R(0, 0, W, H, TH.bg, 0);
+  R(0, 0, W, TBH, "#ffffff", 0); R(0, TBH - 1, W, 1, TH.line, 0);
+  BTN("editor-new", 8, 7, 56, 28, "新建", "new", nil, "g", false);
+  BTN("editor-open", 68, 7, 56, 28, "打开", "open", nil, "g", false);
+  BTN("editor-save", 128, 7, 56, 28, "保存", "save", nil, is_dirty() ? "p" : "g", false);
+  let fw = W - 8 - 60 * 3 - 12 - 130 - 24;
+  INPUT("editor-filename", "文件名", 192, 7, max(100, fw), 28, fname, "文件路径，如 /Documents/笔记.txt", fname_foc, {mono: true});
+  let rx = 192 + max(100, fw) + 8;
+  BTN("editor-run", rx, 7, 56, 28, "▶ 运行", "run", nil, "p", false);
+  BTN("editor-compile", rx + 60, 7, 56, 28, "编译", "compile", nil, "g", false);
+  let oh = showout ? OUTH : 0;
+  let ty = TBH; let th = H - TBH - SB - oh;
+  INPUT("editor-text", "编辑区", 0, ty, W, th, buf, "在这里输入文本或 NS 程序…", text_foc, {mono: true, ml: true, rad: 0, sz: 13, s: "rgba(0,0,0,0)", ss: ss, se: se});
+  if (showout) {
+    let oy = H - SB - OUTH;
+    R(0, oy, W, OUTH, "#10162a", 0); R(0, oy, W, 22, "#1b2440", 0);
+    T(10, oy + 4, "输出 / 错误", 12, "#9fb0d8");
+    BTN("editor-out-clear", W - 64, oy + 2, 56, 18, "清空", "clearout", nil, "t", false);
+    let lines = floor((OUTH - 26) / 16); let start = max(0, len(out) - lines);
+    for (let i = start; i < len(out); i += 1) { TM(10, oy + 26 + (i - start) * 16, trunc_text(out[i], W - 24, 12), 12, (startswith(out[i], "✗") ? "#ff8a8a" : startswith(out[i], "✓") ? "#8affb0" : "#d6e0ff")); }
+  }
+  let sy = H - SB;
+  R(0, sy, W, SB, "#eef1f8", 0); R(0, sy, W, 1, TH.line, 0);
+  let cp = cursor_pos();
+  T(10, sy + 5, "第 " + cp.line + " 行，第 " + cp.col + " 列  ·  " + len(buf) + " 字符" + (is_dirty() ? "  ·  ● 未保存" : "  ·  已保存"), 12, is_dirty() ? TH.warn : TH.dim);
+  if (status != "") { TR(W - 420, sy + 5, 410, status, 12, statc); }
+  if (dlg != nil) {
+    R(0, 0, W, H, "rgba(15,20,40,0.45)", 0); HIT(0, 0, W, H, "none", nil);
+    let w = min(400, W - 30); let h = 140; let x = floor((W - w) / 2); let y = floor((H - h) / 2);
+    push(O, {t: "r", x: x, y: y, w: w, h: h, f: "#ffffff", s: TH.line, rad: 10, sh: 3, id: "editor-dialog", lb: dlg.title});
+    TB(x + 18, y + 14, dlg.title, 14, TH.text); TW(x + 18, y + 44, w - 36, dlg.text, 13, TH.text);
+    BTN("editor-dlg-save", x + 14, y + h - 46, 110, 30, "保存", "dsave", nil, "p", false);
+    BTN("editor-dlg-discard", x + 130, y + h - 46, 130, 30, "放弃修改", "ddiscard", nil, "d", false);
+    BTN("editor-dlg-cancel", x + w - 100, y + h - 46, 86, 30, "取消", "dcancel", nil, "g", false);
+  }
+  present(O);
+}
+fn act(a) {
+  if (a == "new") { guard({k: "new"}); }
+  else if (a == "open") { let p = trim(fname); if (p == "") { setstat("请在文件名栏填写要打开的路径", TH.warn); } else { guard({k: "open", path: p}); } }
+  else if (a == "save") { save_file(); }
+  else if (a == "run") { run_prog(); } else if (a == "compile") { do_compile(); }
+  else if (a == "clearout") { out = []; }
+  else if (a == "dsave") { dlg_do("save"); } else if (a == "ddiscard") { dlg_do("discard"); } else if (a == "dcancel") { dlg_do("cancel"); }
+  dirty = true;
+}
+fn on_ev(ev) {
+  let k = ev.k;
+  if (k == "text") {
+    if (ev.id == "editor-text") { buf = ev.v; ss = ev.ss; se = ev.se; text_foc = true; if (ev.save) { save_file(); } title_now(); }
+    else if (ev.id == "editor-filename") { fname = ev.v; if (ev.enter) { act("open"); } }
+    dirty = true; return nil;
+  }
+  if (k == "uifocus") { if (ev.id == "editor-text") { text_foc = ev.v; } else if (ev.id == "editor-filename") { fname_foc = ev.v; } if (ev.v) { wm_send({t: "focusme", win: WIN}); } return nil; }
+  if (k == "down") {
+    wm_send({t: "focusme", win: WIN});
+    let h = hit_at(ev.x, ev.y);
+    if (h != nil) { act(h.act); }
+    return nil;
+  }
+  if (k == "key" && ev.dn && ev.ctrl && (ev.key == "s" || ev.key == "S")) { save_file(); dirty = true; }
+}
+fn handle(m) {
+  let t = m.t;
+  if (t == "ev") { on_ev(m.ev); }
+  else if (t == "resize") { W = m.w; H = m.h; dirty = true; }
+  else if (t == "focus") { FOCUS = m.v; }
+  else if (t == "close") { guard({k: "close"}); }
+  else if (t == "exit") {
+    if (m.pid == runpid) { poll_out(); if (m.st == "done") { push(out, "■ " + runname + " 已结束，返回值 " + json(m.info)); setstat(runname + " 已结束", TH.dim); } else { push(out, "✗ " + runname + " 异常结束：" + str(m.info)); setstat(runname + " 异常结束", TH.err); } runpid = 0; dirty = true; }
+  }
+  else if (t == "restored") { dirty = true; }
+}
+fn main() {
+  let a = app_args(); WIN = a.win; W = a.w; H = a.h; ui_theme(a.accent);
+  if (has(a, "path") && a.path != nil) { load(a.path); } else { setstat("新建空白文档", TH.dim); }
+  render(); dirty = false;
+  while (true) {
+    let to = runpid != 0 ? 250 : 500;
+    let m = recv(to);
+    let n = 0;
+    while (m != nil && n < 60) { handle(m); n += 1; m = recvnb(); }
+    if (runpid != 0) { let before = len(out); poll_out(); if (len(out) != before) { dirty = true; } }
+    if (dirty) { render(); dirty = false; }
+  }
+}

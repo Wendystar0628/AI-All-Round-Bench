@@ -1,0 +1,16 @@
+// 消息接收：以名字 receiver 注册，循环等待消息，并把收到的内容打印出来。
+// 收到内容为 "quit" 的消息时退出。
+include "/Lib/std.ns";
+fn main() {
+  register("receiver");
+  print("接收程序已就绪（进程号 " + pid() + "），等待消息…");
+  let count = 0;
+  while (true) {
+    let m = recv(-1);
+    count += 1;
+    print("收到第 " + count + " 条消息，来自进程 " + m.from + "：" + m.text);
+    if (m.text == "quit") { break; }
+  }
+  print("共收到 " + count + " 条，退出。");
+  return count;
+}

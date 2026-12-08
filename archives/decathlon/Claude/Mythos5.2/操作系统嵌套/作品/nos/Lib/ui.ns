@@ -1,0 +1,108 @@
+// 界面库：立即模式的二维图形构建器。程序每次重绘就重新生成一张“显示列表” O，
+// 再用 present(O) 提交给系统。可点击区域登记在 HITS 里，由程序自己做命中判断。
+include "/Lib/std.ns";
+
+let TH = {bg: "#f4f6fb", panel: "#ffffff", line: "#d6dcea", text: "#1b2233", dim: "#667188", acc: "#3b82f6", accd: "#2563eb", acct: "#ffffff",
+          hover: "#e6edfb", sel: "#d5e3ff", warn: "#c27803", err: "#d93636", ok: "#15803d", dark: "#151b2d", dark2: "#1f2842", glass: "#232b45"};
+let O = [];
+let HITS = [];
+let SCOPE_WIN = "";
+
+fn ui_theme(accent) {
+  TH.acc = accent;
+  return TH;
+}
+fn ui_begin() { O = []; HITS = []; }
+fn ui_ops() { return O; }
+
+fn R(x, y, w, h, f, rad) { push(O, {t: "r", x: x, y: y, w: w, h: h, f: f, rad: rad}); }
+fn RS(x, y, w, h, f, s, rad) { push(O, {t: "r", x: x, y: y, w: w, h: h, f: f, s: s, rad: rad}); }
+fn RID(id, lb, x, y, w, h, f, s, rad) { push(O, {t: "r", x: x, y: y, w: w, h: h, f: f, s: s, rad: rad, id: id, lb: lb}); }
+fn T(x, y, s, sz, c) { push(O, {t: "t", x: x, y: y, s: s, sz: sz, c: c}); }
+fn TW(x, y, w, s, sz, c) { push(O, {t: "t", x: x, y: y, w: w, s: s, sz: sz, c: c, ell: true}); }
+fn TC(x, y, w, s, sz, c) { push(O, {t: "t", x: x, y: y, w: w, s: s, sz: sz, c: c, al: "c", ell: true}); }
+fn TR(x, y, w, s, sz, c) { push(O, {t: "t", x: x, y: y, w: w, s: s, sz: sz, c: c, al: "r", ell: true}); }
+fn TB(x, y, s, sz, c) { push(O, {t: "t", x: x, y: y, s: s, sz: sz, c: c, b: true}); }
+fn TM(x, y, s, sz, c) { push(O, {t: "t", x: x, y: y, s: s, sz: sz, c: c, mono: true}); }
+fn LN(x1, y1, x2, y2, c, sw) { push(O, {t: "l", x1: x1, y1: y1, x2: x2, y2: y2, c: c, sw: sw}); }
+fn IC(x, y, sz, name, c) { push(O, {t: "i", x: x, y: y, sz: sz, n: name, c: c}); }
+fn PATH(d, f, s, sw) { push(O, {t: "p", d: d, f: f, s: s, sw: sw}); }
+fn HIT(x, y, w, h, act, arg) { push(HITS, {x: x, y: y, w: w, h: h, act: act, arg: arg}); }
+fn hit_at(x, y) {
+  for (let i = len(HITS) - 1; i >= 0; i -= 1) {
+    let h = HITS[i];
+    if (x >= h.x && y >= h.y && x < h.x + h.w && y < h.y + h.h) { return h; }
+  }
+  return nil;
+}
+// 按钮：style = "p" 主要 / "g" 次要 / "d" 危险 / "t" 透明
+fn BTN(id, x, y, w, h, label, act, arg, style, on) {
+  let f = TH.panel; let s = TH.line; let c = TH.text;
+  if (style == "p") { f = TH.acc; s = TH.accd; c = TH.acct; }
+  else if (style == "d") { f = "#fdecec"; s = "#f1b4b4"; c = TH.err; }
+  else if (style == "t") { f = "rgba(0,0,0,0)"; s = "rgba(0,0,0,0)"; }
+  if (on == true) { f = TH.sel; s = TH.acc; c = TH.accd; }
+  let o = {t: "r", x: x, y: y, w: w, h: h, f: f, s: s, rad: 6, cur: "pointer"};
+  if (id != nil) { o.id = id; o.lb = label; }
+  push(O, o);
+  TC(x, y + floor((h - 14) / 2) - 1, w, label, 13, c);
+  HIT(x, y, w, h, act, arg);
+}
+fn ICBTN(id, lb, x, y, w, h, icon, act, arg, style, on) {
+  let f = TH.panel; let s = TH.line; let c = TH.text;
+  if (style == "p") { f = TH.acc; s = TH.accd; c = TH.acct; }
+  else if (style == "t") { f = "rgba(0,0,0,0)"; s = "rgba(0,0,0,0)"; }
+  if (on == true) { f = TH.sel; s = TH.acc; c = TH.accd; }
+  let o = {t: "r", x: x, y: y, w: w, h: h, f: f, s: s, rad: 6, cur: "pointer"};
+  if (id != nil) { o.id = id; o.lb = lb; }
+  push(O, o);
+  IC(x + floor((w - 16) / 2), y + floor((h - 16) / 2), 16, icon, c);
+  HIT(x, y, w, h, act, arg);
+}
+// 文本输入框（真实输入控件由显示设备托管，程序通过 text 事件取得内容）
+fn INPUT(id, lb, x, y, w, h, v, ph, focus, opts) {
+  let o = {t: "in", x: x, y: y, w: w, h: h, v: v, ph: ph, foc: focus, id: id, lb: lb, sz: 13, c: TH.text, f: "#ffffff", s: TH.line};
+  if (opts != nil) { let k = keys(opts); for (let i = 0; i < len(k); i += 1) { o[k[i]] = opts[k[i]]; } }
+  push(O, o);
+}
+fn GROUP(x, y, w, h, ch, clip) { push(O, {t: "g", x: x, y: y, w: w, h: h, ch: ch, clip: clip}); }
+// 滚动条（只是展示）
+fn SCROLLBAR(x, y, h, total, view, pos) {
+  if (total <= view) { return nil; }
+  let th = max(24, floor(h * view / total));
+  let ty = y + floor((h - th) * pos / (total - view));
+  R(x, y, 6, h, "rgba(0,0,0,0.05)", 3);
+  R(x, ty, 6, th, "rgba(0,0,0,0.28)", 3);
+}
+fn fmt_size(n) {
+  if (n == nil) { return ""; }
+  if (n < 1024) { return n + " B"; }
+  if (n < 1048576) { return fmt(n / 1024, 1) + " KB"; }
+  return fmt(n / 1048576, 2) + " MB";
+}
+fn fmt_num(n) {
+  if (n == nil) { return "-"; }
+  if (n >= 1000000) { return fmt(n / 1000000, 2) + "M"; }
+  if (n >= 10000) { return fmt(n / 1000, 1) + "k"; }
+  return str(floor(n));
+}
+fn fmt_time(ms) {
+  let s = floor(ms / 1000); let m = floor(s / 60); let h = floor(m / 60);
+  let ss = s % 60; let mm = m % 60;
+  return pad2(h) + ":" + pad2(mm) + ":" + pad2(ss);
+}
+fn pad2(n) { if (n < 10) { return "0" + n; } return "" + n; }
+fn trunc_text(s, w, sz) {
+  if (textwidth(s, sz) <= w) { return s; }
+  let n = len(s);
+  while (n > 1 && textwidth(substr(s, 0, n) + "…", sz) > w) { n -= 1; }
+  return substr(s, 0, n) + "…";
+}
+// 给最近绘制的矩形加上自定义数据属性（如 target-system-id）
+fn DA(da) { let i = len(O) - 1; while (i >= 0 && O[i].t != "r") { i -= 1; } if (i >= 0) { O[i].da = da; } }
+// 应用启动参数
+fn app_args() { let a = args(); if (type(a) != "map") { a = {}; } return a; }
+// 与窗口管理程序通信的小封装
+fn wm_send(m) { let w = lookup("wm"); if (iserr(w)) { return nil; } return send(w, m); }
+fn wm_title(win, title) { wm_send({t: "title", win: win, title: title}); }
+fn wm_close(win) { wm_send({t: "closereq", win: win}); }
