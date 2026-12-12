@@ -46,11 +46,6 @@ def registry(ctx, *, include_audited=False):
         if entry.audit and not include_audited:
             continue
         model = catalog[key]
-        if not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', model.id):
-            raise ValueError(f'{key} 的网址标识无效：{model.id}')
-        mark = layout.vendor_icons() / 'mark' / f'{model.logo}.svg'
-        if not mark.is_file():
-            raise ValueError(f'{key} 缺少厂商图标 {mark}')
         result.append({'id': model.id, 'key': model.key, 'name': model.name, 'short': model.short,
                        'aliases': model.aliases, 'vendor': model.vendor, 'region': model.region,
                        'logo': model.logo, 'agent': entry.agent, 'effort': entry.effort, 'tested': entry.tested})

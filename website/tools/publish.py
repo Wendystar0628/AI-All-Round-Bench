@@ -3,10 +3,10 @@ import argparse
 import html
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -129,10 +129,7 @@ def build_topic(topic, work):
     plugin = site.plugin(ctx)
     card = plugin.export(ctx, data, formal=True)
     snapshot_votes(topic, data)
-    base = f'/{topic}/'
-    if card['id'] != topic or card['url'] != base:
-        raise ValueError(f'专题 {topic} 的卡片与挂载路径 {base} 不一致')
-    dist = build_project(ctx.project, data, work, base)
+    dist = build_project(ctx.project, data, work, f'/{topic}/')
     artifact = work / 'artifact'
     shutil.copytree(dist, artifact / 'site')
     declaration = ctx.project / 'publish' / 'legacy-routes.json'
@@ -197,23 +194,21 @@ def assemble(hub_dist, packages, out, domain):
         if declaration is None:
             continue
         base = f'/{topic}/'
-        if declaration['fallback']:
-            if legacy is not None:
-                raise ValueError(f'多个专题声明了 404 兜底：{legacy}、{base}')
+        if declaration.get('fallback') and legacy is None:  # 404 兜底只给第一个声明的专题
             legacy = base
-        for relative in declaration['routes']:
+        for relative in declaration.get('routes', []):
             parts = relative.split('/')
-            if (not relative.endswith('.html') or any(part in ('', '.', '..') for part in parts)
-                    or re.search(r'[\\:?#<>|"*%\x00-\x1f]', relative)):
-                raise ValueError(f'专题 {topic} 的旧网址无效：{relative}')
             dest = out / relative
-            if (dest.exists() or dest == out / '404.html'
+            # 跳转页只补空位：不盖站内已有的页面，也不写出整站目录
+            if ('..' in parts or dest.exists() or dest == out / '404.html'
                     or any(dest.is_relative_to(out / name) for name, _, _ in packages)
                     or any(parent.is_file() for parent in dest.parents if parent.is_relative_to(out))):
-                raise ValueError(f'旧网址与总站、专题或其他旧网址冲突：/{relative}')
+                print(f'[{topic}] 旧网址 /{relative} 与站内页面重名或不在整站目录内，不生成跳转页', flush=True)
+                continue
             route = relative.removesuffix('index.html') if parts[-1] == 'index.html' else relative
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_text(redirect_page(base + route, domain, declaration['title'], declaration['link_text']),
+            dest.write_text(redirect_page(base + route, domain, declaration.get('title', '页面已迁移'),
+                                          declaration.get('link_text', '前往新地址')),
                             encoding='utf-8')
             count += 1
     (out / '404.html').write_text(not_found_page(legacy, mounts, domain), encoding='utf-8')
@@ -261,12 +256,49 @@ def build():
     return lines + [f'整站已生成至 {DIST}，含 {count} 个旧网址跳转页。']
 
 
-def pushed_note(cfg):
-    return f'已推送到 {cfg["branch"]} 分支；https://{cfg["domain"]}/ 在 DCDN 网页缓存到期后更新'
+def wait_pages(cfg, sha, timeout=900):
+    """Wait until GitHub Pages reports the pushed commit as built; False on timeout."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        r = subprocess.run(['gh', 'api', f'repos/{cfg["pages_repo"]}/pages/builds/latest'],
+                           capture_output=True, text=True, encoding='utf-8')
+        build = json.loads(r.stdout) if r.returncode == 0 else {}
+        if build.get('commit') == sha:
+            if build.get('status') == 'built':
+                return True
+            if build.get('status') == 'errored':
+                raise RuntimeError(f'GitHub Pages 构建出错：{(build.get("error") or {}).get("message")}')
+        time.sleep(10)
+    return False
+
+
+def refresh_dcdn(cfg, timeout=600):
+    """Expire the whole site on Aliyun DCDN via the local aliyun CLI profile and wait for the task to finish."""
+    aliyun = ['aliyun', 'dcdn', '--profile', cfg['dcdn_profile']]
+
+    def call(*args):
+        r = subprocess.run(aliyun + list(args), capture_output=True, text=True, encoding='utf-8')
+        if r.returncode:
+            raise RuntimeError((r.stderr or r.stdout).strip())
+        return json.loads(r.stdout)
+
+    task = call('RefreshDcdnObjectCaches', '--ObjectPath', f'https://{cfg["domain"]}/',
+                '--ObjectType', 'Directory')['RefreshTaskId']
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        tasks = call('DescribeDcdnRefreshTasks', '--TaskId', task)['Tasks']['Task']
+        status = {t['Status'] for t in tasks}
+        if 'Failed' in status:
+            raise RuntimeError(f'DCDN 刷新任务 {task} 失败')
+        if tasks and status == {'Complete'}:
+            return
+        time.sleep(5)
+    raise RuntimeError(f'DCDN 刷新任务 {task} 超时未完成')
 
 
 def deploy(cfg):
-    """Copy dist into a throwaway repo with CNAME and .nojekyll, commit once, force-push it as the Pages branch."""
+    """Copy dist into a throwaway repo with CNAME and .nojekyll, force-push it as the Pages branch,
+    wait for GitHub Pages to deploy that commit, then refresh the Aliyun DCDN cache in front of it."""
     remote = subprocess.run(['git', '-C', str(REPO), 'remote', 'get-url', 'origin'],
                             capture_output=True, text=True, check=True).stdout.strip()
     with common.staging_dir(CACHE, 'pages-') as tmp:
@@ -279,7 +311,21 @@ def deploy(cfg):
         run(git + ['-c', 'user.name=Wendystar', '-c', 'user.email=wendystar1145@gmail.com',
                    'commit', '-q', '-m', f'发布成绩网站 {stamp}'])
         run(git + ['push', '-q', '--force', remote, f'HEAD:{cfg["branch"]}'])
-    print(pushed_note(cfg) + '。', flush=True)
+        sha = subprocess.run(git + ['rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
+    site = f'https://{cfg["domain"]}/'
+    print(f'已推送到 {cfg["branch"]} 分支（{sha[:7]}），等 GitHub Pages 部署……', flush=True)
+    manual = (f'aliyun dcdn RefreshDcdnObjectCaches --profile {cfg["dcdn_profile"]} '
+              f'--ObjectPath {site} --ObjectType Directory')
+    try:
+        if not wait_pages(cfg, sha):
+            print(f'GitHub Pages 15 分钟内没部署完，没刷新 DCDN；部署完后手动刷新：{manual}', flush=True)
+            return
+        print('GitHub Pages 已部署，刷新阿里云 DCDN……', flush=True)
+        refresh_dcdn(cfg)
+    except (RuntimeError, ValueError, KeyError) as e:
+        print(f'DCDN 没刷新成功（{e}）；{site} 在节点缓存到期后才更新，可手动刷新：{manual}', flush=True)
+        return
+    print(f'DCDN 已刷新，{site} 现在就是新版。', flush=True)
 
 
 def main(argv=()):

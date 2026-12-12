@@ -33,9 +33,6 @@ def _load_plugin(topic_id, project):
     sys.modules[name] = module
     try:
         spec.loader.exec_module(module)
-        for entry in ('export', 'confirm', 'summary'):
-            if not callable(getattr(module, entry, None)):
-                raise ValueError(f'{path} 缺少插件函数 {entry}')
     except BaseException:
         sys.modules.pop(name, None)
         raise

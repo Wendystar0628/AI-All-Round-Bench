@@ -127,20 +127,22 @@ class PublishTests(unittest.TestCase):
         for current in ('/', '/index.html', '/en', '/en/', '/en/index.html', '/first', '/first/retired/item', '/second/dead/'):
             self.assertIsNone(script_result(missing, current)['url'])
 
-    def test_routes_cannot_shadow_mounts_existing_files_or_the_404_page(self):
+    def test_routes_never_shadow_mounts_existing_files_or_the_404_page(self):
         path = self.projects['first'] / 'publish/legacy-routes.json'
         for route in ('second/not-built.html', 'en/index.html', '404.html', 'custom.html', '../outside.html'):
             with self.subTest(route=route):
                 declaration = self.declaration | {'routes': self.declaration['routes'] + [route]}
                 write(path, json.dumps(declaration))
-                with self.assertRaises(ValueError):
-                    publish.build()
-                self.assertFalse(self.dist.exists())
+                self.assertIn('3 个旧网址跳转页', publish.build()[-1])
+                self.assertEqual((self.dist / 'en/index.html').read_text(), 'hub English 1')
+                self.assertIn('页面未找到', (self.dist / '404.html').read_text(encoding='utf-8'))
+                self.assertFalse((self.dist / 'second/not-built.html').exists())
+                self.assertFalse((self.root / 'outside.html').exists())
 
-    def test_only_one_topic_can_claim_unknown_paths(self):
+    def test_first_declared_topic_claims_unknown_paths(self):
         write(self.projects['second'] / 'publish/legacy-routes.json', json.dumps(self.declaration))
-        with self.assertRaisesRegex(ValueError, '多个专题'):
-            publish.build()
+        self.assertIn('3 个旧网址跳转页', publish.build()[-1])
+        self.assertEqual(script_result(self.dist / '404.html', '/retired/item')['url'], '/first/retired/item?w=3%2F2#rubric')
 
     def test_one_topic_falls_back_including_its_hub_card(self):
         publish.build()

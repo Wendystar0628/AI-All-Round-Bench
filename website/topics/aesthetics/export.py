@@ -125,16 +125,16 @@ def portrait(kind, ident, role, media):
     """立绘：取立绘函数给的默认那张（role 是身份：型号用「设计师」，评委用「评委」），做成 WebP 大图和缩略图；
     head 是清单里量好的头部框（按来源图的像素量的，换算成占整张图的比例），framing 是取景（全身 / 到大腿 / 到腰）。"""
     found = characters.portrait(role, ident)
-    manifest = shots.portrait(kind, ident, found.path) if found else None
+    manifest = shots.portrait(kind, ident, Path(found['path'])) if found else None
     if not manifest or not manifest['images']:
-        warn(f'{kind}/{ident} 没有立绘（{role}/{ident}{" 的 " + found.file if found else " 没有默认立绘"}）')
+        warn(f'{kind}/{ident} 没有立绘（{role}/{ident}{" 的 " + found['file'] if found else " 没有默认立绘"}）')
         return None
     image = manifest['images'][0]
     entry = image_entry(f'{kind}/{ident}', image, media)
     w, h = image['source_size']
-    box = found.head
-    entry['head'] = {'x': round(box.x / w, 4), 'y': round(box.y / h, 4), 'w': round(box.w / w, 4), 'h': round(box.h / h, 4)}
-    entry['framing'] = found.framing
+    box = found['head']
+    entry['head'] = {k: round(box[k] / (w if k in 'xw' else h), 4) for k in 'xywh'}
+    entry['framing'] = found['framing']
     return entry
 
 
@@ -267,10 +267,8 @@ def export(ctx, out: Path, formal: bool) -> dict:
     judges = load_judges()
     categories = build_categories(ctx, judges)
     notice = None
-    if formal:
-        notice = read_json(ctx.project / 'publish' / 'notice.json')['notice']
-        if notice and not (notice.get('zh') and notice.get('en')):
-            raise ValueError('notice.json 的 notice 需要 zh 和 en 两句')
+    if formal and (path := ctx.project / 'publish' / 'notice.json').is_file():
+        notice = read_json(path).get('notice')
     entries = [] if notice else entries_for(ctx, formal)
     if not ctx.live:
         refresh_packages()

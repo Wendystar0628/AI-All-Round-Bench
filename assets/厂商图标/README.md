@@ -28,6 +28,7 @@
 | `minimax` | MiniMax | 粉橙 | MINIMAX |
 | `mistral` | Mistral AI，Mistral Large 系列 | 黄橙红渐变方块 | Mistral |
 | `wenxin` | 文心（百度），ERNIE 系列 | 蓝紫渐变 | 文心 |
+| `meta` | Meta，Muse 系列 | 品牌蓝渐变 | Meta |
 
 ## 用法
 

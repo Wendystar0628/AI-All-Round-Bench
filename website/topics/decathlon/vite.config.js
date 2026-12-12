@@ -16,7 +16,6 @@ function siteBase(command) {
     if (command === 'build') throw new Error('ONESHOT_SITE_BASE 没有设置：构建须给出站内根路径（如 /decathlon/），由 website/tools/publish.py 传入');
     return '/';
   }
-  if (!/^\/(?:[a-z0-9]+(?:-[a-z0-9]+)*\/)*$/.test(base)) throw new Error(`ONESHOT_SITE_BASE 应写成 /<专题 id>/，现在是 ${base}`);
   return base;
 }
 

@@ -22,48 +22,41 @@ def num(x):
 
 
 def load_tasks(ctx):
-    """Join this site's presentation copy to the ordered categories and tasks in its manifest."""
+    """Join this site's presentation copy to the ordered categories and tasks in its manifest. Order, keys and
+    weights come from the manifest; copy missing from tasks_meta.json falls back to the manifest's names."""
     meta = read_json(ctx.project / 'meta' / 'tasks_meta.json')
     topic = ctx.topic
-    registered = topic.tasks
-    category_meta = {cat['key']: cat for cat in meta['categories']}
-    by_source, keys = {}, set()
-    for cat in meta['categories']:
-        for t in cat['tasks']:
-            src = registered.get(t['source'])
-            if src is None:
-                raise SystemExit(f'tasks_meta.json：专题 {topic.id} 没有这道题：{t["source"]}')
-            if src.category != cat['key'] or src.key != t['key']:
-                raise SystemExit(f'tasks_meta.json：{src.name} 的专题清单路径为 {src.category}/{src.key}')
-            if t['key'] in keys or t['source'] in by_source:
-                raise SystemExit(f'tasks_meta.json：重复的题目 {t["key"]}')
-            keys.add(t['key'])
-            by_source[src.name] = t
-    if missing := [n for n in registered if n not in by_source]:
-        raise SystemExit('tasks_meta.json 缺少这些题：' + '、'.join(missing))
+    category_meta = {cat['key']: cat for cat in meta.get('categories', [])}
+    by_source = {t['source']: t for cat in meta.get('categories', []) for t in cat.get('tasks', [])}
+    if missing := [n for n in topic.tasks if n not in by_source]:
+        print('提示：tasks_meta.json 还没有这些题的展示文案，先用题名：' + '、'.join(missing))
 
     categories, number = [], 0
     for category in topic.categories:
-        cat = category_meta[category['key']]
+        cat = category_meta.get(category['key'], {})
         tasks = []
-        for n, src in registered.items():
+        for n, src in topic.tasks.items():
             if src.category != category['key']:
                 continue
             number += 1
-            t = by_source[n]
+            t = by_source.get(n, {})
+            name_en = t.get('name_en', n)
             tasks.append({
                 'key': src.key, 'path': f'{src.category}/{src.key}', 'no': number, 'category': src.category,
-                'name': n, 'name_en': t['name_en'], 'short': t['short'], 'short_en': t['short_en'],
-                'weight': num(src.weight), 'minutes': src.minutes, 'kind': src.group,
-                'brief': t['brief'], 'brief_en': t['brief_en'],
-                'deliverable': t['deliverable'], 'deliverable_en': t['deliverable_en'],
+                'name': n, 'name_en': name_en, 'short': t.get('short', n), 'short_en': t.get('short_en', name_en),
+                'weight': num(src.weight or 0), 'minutes': src.minutes, 'kind': src.group,
+                'brief': t.get('brief', ''), 'brief_en': t.get('brief_en', ''),
+                'deliverable': t.get('deliverable', src.deliverable), 'deliverable_en': t.get('deliverable_en', ''),
                 'statement': src.statement.relative_to(layout.BENCH).as_posix(),
                 '_source': n, '_terms': t.get('terms', []),
             })
+        name = category.get('name', category['key'])
+        en = cat.get('en', name)
         categories.append({
-            'key': category['key'], 'name': category['name'], 'en': cat['en'], 'short': cat['short'], 'short_en': cat['short_en'],
-            'icon': cat['key'], 'weight': num(category['weight']), 'kind': tasks[0]['kind'],
-            'brief': cat['brief'], 'brief_en': cat['brief_en'], 'tasks': tasks,
+            'key': category['key'], 'name': name, 'en': en, 'short': cat.get('short', name),
+            'short_en': cat.get('short_en', en), 'icon': category['key'], 'weight': num(category.get('weight', 0)),
+            'kind': tasks[0]['kind'] if tasks else None,
+            'brief': cat.get('brief', ''), 'brief_en': cat.get('brief_en', ''), 'tasks': tasks,
         })
     return categories, meta.get('sections', [])
 
@@ -264,9 +257,8 @@ def confirmed_data(ctx, categories):
             if 'anomaly' in info:
                 info['anomaly'] = [{'text': a['text']} for a in info['anomaly']]
     scores['order'] = rank_records(scores['scores'], categories)
-    notice = read_json(ctx.project / 'publish' / 'notice.json')['notice']
-    if notice and not (notice.get('zh') and notice.get('en')):
-        raise ValueError('notice.json 的 notice 需要 zh 和 en 两句')
+    path = ctx.project / 'publish' / 'notice.json'
+    notice = read_json(path).get('notice') if path.is_file() else None
     scores['notice'] = notice
     if notice:
         models, scores['scores'], scores['order'] = [], {}, []

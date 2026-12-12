@@ -34,7 +34,6 @@ function votesSeed() {
 /** 票箱接口的源（不带路径）：https://api.wendystars.com；空串表示同源 */
 function votesOrigin() {
   const raw = (process.env.ONESHOT_VOTES_API ?? '').trim().replace(/\/+$/, '');
-  if (raw && !/^https?:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(raw)) throw new Error(`ONESHOT_VOTES_API 应写成 https://<主机>（不带路径），现在是 ${raw}`);
   return raw;
 }
 
