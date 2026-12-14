@@ -64,9 +64,8 @@
 <script>
 const EN = document.documentElement.lang === 'en';
 const T = (zh, en) => EN ? en : zh;
-// A schematic on a 60-minute scale. Rules: test.json host defaults (call back while more than 60 s are left, stop after
-// 3 idle calls; before min_minutes at most host.wake_before_min_limit = 5), halfway reminders at half the full limit,
-// min_minutes submission, resume with the time left rounded up.
+// Timed Decathlon prompts are uncapped while more than 60 s remain.
+// Aesthetics keeps its separate pre-minimum cap of five.
 const LANES = [
   { name: T('只设最长时长', 'Maximum time only'), sub: [T('以 60 分钟为例', 'e.g. 60 minutes')], end: 60,
     turns: [[0, 21], [21, 38], [38, 59.4]], idle: [59.4, 60],
@@ -160,16 +159,16 @@ plot.style.height = `${y + 1}px`;
 
 const NOTES = [
   ['<span class="sw"><span class="star"></span></span>', T('叫回', 'Call back'),
-   T('星在条下方。一轮正常结束、剩余超过 1 分钟时，宿主几秒内发起下一轮；连续 3 次没有调用工具就不再叫回',
-     'Star under the bar: with over a minute left, the next round starts within seconds; stops after 3 calls with no tool use')],
+   T('星在条下方。十项全能限时题剩余超过 60 秒，每次正常停轮都叫回。不限次数，没用工具也一样。',
+     'Decathlon calls back after every normal turn with over 60 seconds left, even without tool use.')],
   ['<span class="sw"><span class="star"></span></span>', T('提醒', 'Reminder'),
    T('星在条上方。运行中在下一次调用工具时插入（Claude Code 经钩子，Codex 经 turn/steer）；每种只发一次',
      'Star over the bar: inserted at the next tool call (a hook in Claude Code, turn/steer in Codex); each kind once')],
   ['<i class="last"></i>', T('最后 1 分钟', 'Last minute'),
-   T('一轮结束后不再叫回，会话空闲（斜线纹）到时', 'No call back; the session idles (hatched) until time')],
+   T('正在作答可继续到截止，停轮后不再叫回。斜线表示空闲。', 'Active turns can run until the deadline. No new call back. Hatching shows idle time.')],
   ['<span class="sw"><span class="star"></span></span>', T('续做', 'Resume'),
-   T('剩余时间 = 本段限时 − 已用，向上取整到分钟；续做提示说明故障、进度已保留，重申规则，不报时间',
-     'Time left = stretch limit − time used, rounded up; the prompt names the failure and kept work, restates the rules, gives no time')],
+   T('把已用时间向上取整到分钟，从本段限时扣除。接回时说明故障和保留的进度，不报时间。',
+     'Round time used up to whole minutes, then subtract it from the budget. Resume with saved work.')],
 ];
 document.getElementById('notes').innerHTML = NOTES.map(([sw, b, s]) => `<div>${sw}<span><b>${b}</b>${s}</span></div>`).join('');
 </script>

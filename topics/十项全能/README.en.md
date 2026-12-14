@@ -464,7 +464,7 @@ The run flow, calls to continue and submission, failure handling, the isolated e
 ### Opening, Continuation and Reminders
 
 - **Opening prompt**: besides the platform's general opening prompt, open design tasks are also told that web works can be checked with the browser MCP and desktop projects through the debugging port, and to keep refining the work against the statement.
-- **Time**: every task has only a maximum time limit and no minimum. When a round ends normally with more than 1 minute left, the host starts the next round within seconds; the session is stopped as soon as time is up.
+- **Timed runs** have only a maximum duration. Whenever a turn ends normally with more than 60 seconds left, the host prompts the same session to continue within seconds. There is no limit on these prompts, even after repeated turns without tool use. No further continuation prompt is sent with 60 seconds or less remaining. An active turn can continue until the deadline.
 - **Standard-judged tasks**: receive no timed reminders midway; only the immediate continuation remains.
 
 <p align="center"><img src="assets/readme/test-timeline.png" width="100%" alt="Timeline of a run: opening prompt, immediate continuation, overall-progress hint, stop at time, and resuming with the remaining time after an interruption"></p>

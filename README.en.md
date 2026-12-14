@@ -117,7 +117,8 @@ The "规定" (rules) section of every statement states three of these: no subage
 - **Clock start**: the opening prompt is released, and timing starts, only once the job object, process protection and the agent's initialization are ready.
 - **Opening prompt**: says where the statement is, the work folder, the deliverable, the rules for staying in the folder and ending processes by PID, and asks the model to work on its own; a topic may add lines, as the AI Decathlon does to say that nobody answers questions and that grading is lenient about format, plus a few lines per task group.
 - **Ports**: tasks that need a local web server or a debugging port get dedicated ports per session from the platform, given in the opening prompt; statements never hard-code ports.
-- **Calls back and submission**: with a maximum time only, when a round ends normally with more than 1 minute left, the host calls the model back within seconds; after 5 calls back in a row with no tool call it stops calling back, and the run is stopped at time. With a minimum time as well, every round end before the cumulative minimum is called back, at most 5 times; once the minimum is reached or 5 calls back have been made, a normal round end submits, and the run is stopped at the maximum. AI Decathlon tasks have a maximum only; AI Aesthetics tasks also have a minimum.
+- **Timed AI Decathlon tasks** have only a maximum duration. Whenever a turn ends normally with more than 60 seconds left, the host prompts the agent to continue within seconds. There is no limit on these prompts, even after repeated turns without tool use. No new prompt is sent in the final 60 seconds. An active turn can continue until the deadline.
+- **AI Aesthetics tasks with a minimum duration** receive up to five continuation prompts before that minimum. Once the minimum is reached or five prompts have been sent, the next normal turn end submits the work. The maximum duration is a hard cutoff. The music video task has no time limit.
 - **Call-back wording and reminders**: what they say and which tasks get a halfway reminder are configured by the topic.
 - **Time information**: opening prompts, calls back, reminders and resume prompts never state the limit or the time left. The AI Decathlon's ray-tracing and circuit tasks are the exception: their statements state the 60-minute limit and provide `数据\time_left.py` to check time used and left.
 
@@ -134,7 +135,7 @@ The "规定" (rules) section of every statement states three of these: no subage
 
 | Situation | Handling |
 |---|---|
-| API error, quota exhausted, host crash | Close the session; time left = this stretch's limit − time used, rounded up to the minute; resume the original session with the time left, never retesting from scratch |
+| API error, quota exhausted, host crash | Close the session. Round elapsed time up to whole minutes and subtract it from the current budget. Resume the original session with the time left. |
 | First message after resuming | Says the session was interrupted and earlier progress is kept, and restates the opening rules, without giving the time left |
 | The original session cannot be resumed | Open a new session in the original work folder, telling it only about the failure and where the existing work is |
 | A third ordinary failure on the same task | No more time; recorded as an anomaly. Interruptions caused by the service being at capacity are logged separately and may still resume with the time left |
