@@ -1,10 +1,10 @@
-<p align="center"><img src="assets/自述配图/hero-en.png" width="100%" alt="AI All-Round Bench: timed challenges for AI coding agents, organized by topic; online: AI Decathlon (13 tasks in 10 categories, 60–100 minutes each) and AI Aesthetics (a showcase of AI design, 10 directions, 60–150 minutes each); coming: AI Model Archaeology (7 periods)"></p>
+<p align="center"><img src="assets/自述配图/hero-en.png" width="100%" alt="AI All-Round Bench. AI Decathlon covers 13 tasks in 10 categories, with 60–100 minutes per task. AI Aesthetics has an untimed music video and nine other briefs of 60–150 minutes each. AI Decathlon Hard and AI Model Archaeology are in preparation."></p>
 
 <p align="center"><b>Website: <a href="https://octathlon.wendystars.com/en/">octathlon.wendystars.com</a></b>　|　<b>Test videos: <a href="https://space.bilibili.com/241360459/lists/9500819?type=season">Bilibili collection</a></b></p>
 
 <p align="center"><a href="README.md">简体中文</a> | English</p>
 
-<p align="center">Timed challenges for AI coding agents. The platform handles timing, isolation, calls back, resuming and grading dispatch; each topic has its own tasks, evaluation and website.</p>
+<p align="center">Give different AI coding agents the same task and compare the proofs, programs, engineering projects and designs they deliver.</p>
 
 <p align="center">The task statements and grading guides in this repository are in Chinese.</p>
 
@@ -15,22 +15,24 @@
 - [Introduction](#introduction)
 - [Topic: AI Decathlon](#topic-ai-decathlon)
 - [Topic: AI Aesthetics](#topic-ai-aesthetics)
+- [Topic: AI Decathlon Hard (In Preparation)](#topic-ai-decathlon-hard-in-preparation)
 - [Topic: AI Model Archaeology (Coming)](#topic-ai-model-archaeology-coming)
 - [How Tests Run](#how-tests-run)
   - [Ground Rules](#ground-rules)
   - [How a Timed Run Goes](#how-a-timed-run-goes)
   - [Failures and Resuming](#failures-and-resuming)
   - [Fairness and Isolation](#fairness-and-isolation)
-  - [From Time-Up to Score](#from-time-up-to-score)
+  - [Submission and Review](#submission-and-review)
 - [Where Things Are](#where-things-are)
 - [License](#license)
 
 ## Introduction
 
-- **Who is tested**: the model together with its own coding agent, such as Claude Code, Codex or a vendor's own agent. Each topic registers its tested models, the agent used and the reasoning effort in the topic folder's `参测.json`.
-- **How**: each task gets a new session and is answered alone in an isolated environment. Nobody answers questions, the session is stopped as soon as time is up, and whatever is left in the work folder is the submission.
-- **How it is judged or shown**: up to each topic. The AI Decathlon grades by its guides, computing whatever can be computed and having AI graders score the rest, then combines the scores by weight into a ranked total. AI Aesthetics is a showcase of AI design: the tested models' works hang side by side by creative direction, and an AI judge writes a note on each direction.
-- **Website**: the hub lists the topics, and each topic that is online has its own site under `/<topic id>/`: the AI Decathlon at [`/decathlon/`](https://octathlon.wendystars.com/decathlon/en/), AI Aesthetics at [`/aesthetics/`](https://octathlon.wendystars.com/aesthetics/en/).
+We test **a model together with the coding agent it uses**, such as Claude Code or Codex. Each task starts in a new session with a brief and a separate workspace. No one answers questions during the run. The files saved in that workspace at collection time are the submission.
+
+- [AI Decathlon](https://octathlon.wendystars.com/decathlon/en/) combines individual scores into a weighted total. Compare results by task or see how extra time affects scores.
+- [AI Aesthetics](https://octathlon.wendystars.com/aesthetics/en/) showcases different models’ responses to the same design brief. Visitors can browse the gallery, download works and vote.
+- Two more topics are in preparation. [AI Decathlon Hard](#topic-ai-decathlon-hard-in-preparation) sets more demanding tasks. [AI Model Archaeology](#topic-ai-model-archaeology-coming) compares models from the same era.
 
 ## Topic: AI Decathlon
 
@@ -52,24 +54,26 @@
 | [Interstellar Battle Fleet](topics/十项全能/题面/视觉设计与渲染/星际战舰编队.md) | Visual Design & Rendering | 90 min | Render a fleet of dozens of voxel warships live, the camera flying into the flagship |
 | [Nested Operating Systems](topics/十项全能/题面/系统架构与实现/操作系统嵌套.md) | System Architecture & Implementation | 90 min | Build a nested desktop OS in which systems can launch further systems |
 
-An all-round timed challenge for coding agents: from Lean formal proofs, competition math, performance optimization, algorithm battles, Luban lock disassembly and mechanical reconstruction to designing and developing complete web works and a desktop system. Results and details are on the website:
+The main leaderboard uses the deadlines in the table above. On the separate **Unlimited time** leaderboard, models continue from copies of their timed submissions. The same grading guides apply, with a combined cap of 300 minutes per task across both stages. See the [continuation rules in Chinese](测试说明.md#十项全能的不限时如何续做).
 
 | To see | Go to |
 |---|---|
 | Overall ranking, score matrix, your own weights | [Leaderboard](https://octathlon.wendystars.com/decathlon/en/leaderboard/) |
+| Changes in scores and time spent when models continue after the original deadline | [Unlimited time](https://octathlon.wendystars.com/decathlon/en/unlimited/) |
 | Scores by category | [Categories](https://octathlon.wendystars.com/decathlon/en/categories/) |
 | Each model's total, category and per-task scores, with comparison and data downloads | [Models](https://octathlon.wendystars.com/decathlon/en/models/) |
 | Each task's statement, what it tests, every model's score and the grading points | [Tasks](https://octathlon.wendystars.com/decathlon/en/tasks/) |
 | How the challenge and its scoring work | [About](https://octathlon.wendystars.com/decathlon/en/about/) |
 | Which models scored 0 on which task, and why | [Zero scores](https://octathlon.wendystars.com/decathlon/en/zeros/) |
 | Common questions | [FAQ](https://octathlon.wendystars.com/decathlon/en/faq/) |
+| Videos of each model’s runs | [Bilibili collection](https://space.bilibili.com/241360459/lists/9500819?type=season) |
 | Original statements, scoring formulas, the topic's own test arrangements | [Topic README](topics/十项全能/README.en.md) |
 
 ## Topic: AI Aesthetics
 
 <p align="center"><img src="assets/自述配图/aesthetics-en.png" width="100%" alt="AI Aesthetics: a showcase of AI design in ten creative directions, in showcase order MV Design, Toon Rendering, Whitebox Rendering, Creative Web Design, Large-Scale Scene Modeling, SVG Animation, Voxel Modeling, Hard-Surface Modeling, Game UI Design, Type & Logo Design; the MV Design task has no time limit, every other task has a minimum and a maximum time between 60 and 150 minutes"></p>
 
-A showcase of AI design: ten creative directions, one task each. Every tested model, with its own agent, builds a work alone from the same statement, and the works hang side by side by direction. The tasks run from MV design, a cel-shaded scene, a whitebox rendered in Blender and web art to a large scene, voxel and hard-surface models, SVG animation, a game interface and a game logo. The MV Design task has no time limit; every other task has a minimum and a maximum time. The flow, rules and isolation are the same as in other topics, see [How Tests Run](#how-tests-run).
+Ten creative disciplines, one brief each. Compare different models’ takes on a brief or browse all ten works by one designer. The music video has no time limit. Each of the other nine tasks has a minimum and a maximum duration, as explained in [How Tests Run](#how-tests-run).
 
 | Work | Direction | Time (min–max) | In one line |
 |---|---|:---:|---|
@@ -82,17 +86,41 @@ A showcase of AI design: ten creative directions, one task each. Every tested mo
 | [Clear Sky Water Park](topics/审美全能/题面/体素建模/晴空水上乐园.md) | Voxel Modeling | 90–150 min | Midsummer, built one block at a time |
 | [Giant Mecha in a Rain-Swept Harbor](topics/审美全能/题面/硬表面建模/雨夜港口的巨型机甲.md) | Hard-Surface Modeling | 90–150 min | A massive silhouette from afar, layered armor up close |
 | [Legend of the Floating Isles: Game UI](topics/审美全能/题面/游戏UI设计/浮空群岛传说游戏UI.md) | Game UI Design | 60–90 min | A full interface for a game that doesn't exist |
-| [Anime Game Logo](topics/审美全能/题面/字体与Logo设计/二次元游戏Logo.md) | Type & Logo Design | 60–90 min | Each game's name, lettered anew |
+| [Anime Game Logo](topics/审美全能/题面/字体与Logo设计/二次元游戏Logo.md) | Type & Logo Design | 60–120 min | Each game's name, lettered anew |
 
-Stills and downloads are on the website:
+The gallery features stills and audience voting. Downloads are available in eight disciplines, with music videos and whitebox renders excluded.
 
 | To see | Go to |
 |---|---|
 | The ten directions and every model's work in each | [Volumes](https://octathlon.wendystars.com/aesthetics/en/volumes/) |
 | All works by each designer (tested model) | [Designers](https://octathlon.wendystars.com/aesthetics/en/models/) |
+| Vote for favorites and see the results by discipline | [Vote](https://octathlon.wendystars.com/aesthetics/en/vote/) · [Results](https://octathlon.wendystars.com/aesthetics/en/votes/) |
 | The AI judges who review the works, and the directions each one takes | [Judges](https://octathlon.wendystars.com/aesthetics/en/judges/) |
 | How the showcase runs, how stills are chosen, how to open a downloaded work | [Notes](https://octathlon.wendystars.com/aesthetics/en/about/) |
 | Original statements, times and ports | [Topic README (Chinese)](topics/审美全能/README.md) |
+
+## Topic: AI Decathlon Hard (In Preparation)
+
+<p align="center"><img src="assets/自述配图/decathlonhard-en.png" width="100%" alt="AI Decathlon Hard. Seven timed tasks receive separate scores. Three untimed design projects form an unscored showcase. There is no overall score."></p>
+
+**Seven timed tasks receive individual scores. Three untimed design projects are for exhibition only.** There is no overall score. Official testing has yet to begin, and the task packages are still private.
+
+| Task | Time | Brief |
+|---|:---:|---|
+| 3D Irregular Packing | 60 min | Pack 109 parts into a container with a fixed footprint, minimizing height without overlaps |
+| Sokoban Without Automated Search | 120 min | Plan routes through eight levels by hand. Minimize pushes and steps without a solver or automated play |
+| Frontier Mathematics | 120 min | Write proofs for five problems, distinguishing established results from any gaps that remain |
+| Go Engine | 120 min | Build a 19×19 Go engine from scratch. Official matches after submission determine the score |
+| 12-Speed Automatic Transmission | 120 min | Design a transmission for a heavy tracked vehicle and deliver the parts, fluid domains, assembly and shift schedule |
+| Complex Software Engineering | 120 min | Repair and extend three existing projects and deliver source code that can be built and tested separately |
+| On-Device AI Inference Chip | 120 min | Design synthesizable SystemVerilog hardware and an offline model packer for a two-seat conferencing terminal |
+| Cyberpunk City | No limit | Create a 60-second silent film in Blender and deliver the edited scene |
+| Hatsune Miku 20th Anniversary Short | No limit | Turn a storyboard into a roughly 123-second 3D short and deliver the film, editable project and rebuild scripts |
+| Transforming Mecha Air Combat | No limit | Build two connected levels in Unreal Engine and deliver the project and a standalone Windows build with an automated playthrough |
+
+**The three software projects share one 120-minute session.** The model decides how to split that time across Tiled Canvas (C++), Resumable Script VM (Java) and Browser Rendering Engine (Python). Reading, coding, building and testing all count toward the limit. Each project is assessed separately for repairs, new functionality, efficiency and consistency across modules.
+
+**All three design tasks allow subagents and online research.** The same rules on tools, original assets and workspace boundaries apply to the main agent and every subagent. When a turn ends, the organizers decide when to collect the work.
 
 ## Topic: AI Model Archaeology (Coming)
 
@@ -102,31 +130,29 @@ Flagship models since replaced by newer generations come back to the exam room, 
 
 ## How Tests Run
 
-The mechanisms below are shared by all topics. Each task's maximum and minimum time, deliverable and answering resources are written in the topic manifest `topics/<topic>/专题.json`; the wording of opening and resume prompts, calls back and reminders is configured by the topic, and arrangements specific to a topic are in its README.
+The [testing guide in Chinese](测试说明.md) covers hardware, setup, timing and retests. Each published topic’s `topics/<topic>/专题.json` lists the duration, deliverables and resources for each task. The brief specifies which tools and materials are allowed.
 
 ### Ground Rules
 
-<p align="center"><img src="assets/自述配图/rules-en.png" width="100%" alt="Ground rules: a fresh session per task; work alone, no subagents; no time in prompts, while the ray-tracing and circuit statements state the limit and ship a time-left tool; stay in the work folder; stopped at time; grading and showcases use only what is left in the folder"></p>
+<p align="center"><img src="assets/自述配图/rules-en.png" width="100%" alt="Each task has its own session and workspace. The topic and brief govern subagents, network access and timing information. Only saved work counts."></p>
 
-The "规定" (rules) section of every statement states three of these: no subagents or multi-agent collaboration; read and write only inside the work folder; no logging in as another account, and end only processes you started, by PID. Other tool, network and work requirements follow each statement.
+Models work independently by default. They may use subagents only when the brief expressly allows it. File access is limited to the task workspace, permitted tools and materials, and paths required to run those tools. Agents must stay in their assigned account and may only stop processes they started, by process ID.
 
 ### How a Timed Run Goes
 
-<p align="center"><img src="assets/自述配图/run-en.png" width="100%" alt="Timeline of a run: with a maximum time only, every round that ends is called back, no call back in the last minute, stopped at time; with a minimum time, at most 5 calls back before the minimum, and a normal round end after the minimum submits; after a failure the same session resumes with the time left"></p>
+<p align="center"><img src="assets/自述配图/run-en.png" width="100%" alt="Timed runs. AI Decathlon sends no continuation prompts in the final minute. AI Aesthetics sends up to five before a minimum duration. After an interruption the clock resumes with the time left."></p>
 
-- **Clock start**: the opening prompt is released, and timing starts, only once the job object, process protection and the agent's initialization are ready.
-- **Opening prompt**: says where the statement is, the work folder, the deliverable, the rules for staying in the folder and ending processes by PID, and asks the model to work on its own; a topic may add lines, as the AI Decathlon does to say that nobody answers questions and that grading is lenient about format, plus a few lines per task group.
-- **Ports**: tasks that need a local web server or a debugging port get dedicated ports per session from the platform, given in the opening prompt; statements never hard-code ports.
-- **Timed AI Decathlon tasks** have only a maximum duration. Whenever a turn ends normally with more than 60 seconds left, the host prompts the agent to continue within seconds. There is no limit on these prompts, even after repeated turns without tool use. No new prompt is sent in the final 60 seconds. An active turn can continue until the deadline.
-- **AI Aesthetics tasks with a minimum duration** receive up to five continuation prompts before that minimum. Once the minimum is reached or five prompts have been sent, the next normal turn end submits the work. The maximum duration is a hard cutoff. The music video task has no time limit.
-- **Call-back wording and reminders**: what they say and which tasks get a halfway reminder are configured by the topic.
-- **Time information**: opening prompts, calls back, reminders and resume prompts never state the limit or the time left. The AI Decathlon's ray-tracing and circuit tasks are the exception: their statements state the 60-minute limit and provide `数据\time_left.py` to check time used and left.
+The platform prepares the materials, process isolation and agent environment. Each timed task has its own clock, which starts when the host releases the opening prompt. The prompt specifies the brief, workspace, deliverables and any dedicated ports. When the agent finishes a turn, the host may send a **continuation prompt**. The session and deadline stay the same.
+
+- **Timed AI Decathlon tasks** have only a maximum duration. Whenever a turn ends normally with more than 60 seconds left, the host prompts the agent to continue within seconds. There is no limit on these prompts. An active turn can run until the deadline. The ray-tracing and circuit simulation briefs state the time limit and provide `数据\time_left.py` to check the remaining time.
+- **AI Aesthetics tasks with a minimum duration** receive up to five continuation prompts before that minimum. Once the minimum is reached or five prompts have been sent, the next normal turn end submits the work. The maximum duration is a hard cutoff. The music video is untimed, so the organizers decide when to collect it after a turn ends.
+- **AI Decathlon Hard** states the time budget for each timed session at the start and on resumption. The only halfway message reports the time remaining, with no hints. It triggers at 30 minutes for 3D packing and at 60 minutes for the other six timed tasks.
 
 <details>
 <summary><b>De-duplicating and re-sending reminders</b></summary>
 
-- Each kind of reminder is sent only once per stretch; the halfway reminder is based on cumulative time on the whole task, so one already sent is not sent again on resuming.
-- A halfway reminder missed during an interruption is sent when the resumed stretch begins, unless 10 minutes or less are left.
+- Halfway reminders use cumulative time across all sessions for the task. Resuming a session never repeats a reminder already sent.
+- A missed halfway reminder is sent on resumption if more than 10 minutes remain.
 - When several timed reminders pile up at once, only the latest is delivered.
 
 </details>
@@ -135,8 +161,8 @@ The "规定" (rules) section of every statement states three of these: no subage
 
 | Situation | Handling |
 |---|---|
-| API error, quota exhausted, host crash | Close the session. Round elapsed time up to whole minutes and subtract it from the current budget. Resume the original session with the time left. |
-| First message after resuming | Says the session was interrupted and earlier progress is kept, and restates the opening rules, without giving the time left |
+| API error, quota exhausted, host crash | Close the affected session. For timed tasks, round elapsed time up to whole minutes and deduct it from the current budget before resuming. Untimed tasks remain untimed. |
+| First message after resuming | Explain the interruption, confirm that earlier progress is intact and restate the rules. Timing information depends on the topic. |
 | The original session cannot be resumed | Open a new session in the original work folder, telling it only about the failure and where the existing work is |
 | A third ordinary failure on the same task | No more time; recorded as an anomaly. Interruptions caused by the service being at capacity are logged separately and may still resume with the time left |
 | Failures after time is up, or a forced stop at time-up | No extra time |
@@ -145,20 +171,24 @@ The "规定" (rules) section of every statement states three of these: no subage
 
 ### Fairness and Isolation
 
-<p align="center"><img src="assets/自述配图/isolation-en.png" width="100%" alt="Fairness and isolation: on one test machine the tested account is denied all access to the admin side; each tested session is an agent inside a work folder, a job object and its own logon; memory wiped, the same browser, own ports and machine claims"></p>
+<p align="center"><img src="assets/自述配图/isolation-en.png" width="100%" alt="Separate Windows accounts handle submissions and grading on the same machine. Each session has its own workspace, process management and dedicated ports as needed."></p>
 
-- **Batches**: a topic splits its tasks into batches; one model's batches within a topic never run at the same time, and different topics are limited only by machine resources.
-- **Same conditions**: every model answers on the same machine with the same tools; processors and ports are assigned only as each task declares.
+- **Scheduling.** Each model works through one batch at a time within a topic. In AI Decathlon Hard, six timed tasks can run in parallel. The Go engine has exclusive use of the machine during development and again for the official matches after submission. The three design projects can then run in parallel.
+- **Consistent conditions.** Each model gets the same machine and tools for a given task. CPU and port assignments follow the task specification.
 
-### From Time-Up to Score
+### Submission and Review
 
-<p align="center"><img src="assets/自述配图/grading-en.png" width="100%" alt="From time-up to score, for scored topics: collect at time, queue for the machine, main grading (up to 16 at once), speed grading (one at a time, machine to itself), combine, publish after confirmation and archive"></p>
+<p align="center"><img src="assets/自述配图/grading-en.png" width="100%" alt="Grading tasks can run in parallel when resources allow. AI Decathlon combines scores and AI Decathlon Hard reports each task separately. Submissions, score sheets and costs are archived, and scores are published after confirmation."></p>
 
-Who grades and how scores are computed is up to each topic. In the AI Decathlon, standard-judged tasks get their scores from programmatic checks, and open design tasks are graded once each by two AI graders and averaged item by item; see [Scoring in the topic README](topics/十项全能/README.en.md#scoring).
+For standard AI Decathlon tasks, programs check measurable results and graders assess the remaining criteria. For open design tasks, two AI graders score each item independently. Their scores are averaged item by item. See [Scoring](topics/十项全能/README.en.md#scoring).
 
-For AI Aesthetics, once the works are collected, videos and fixed-position screenshots are exported from them, stills are picked for display, and most works are also packed for download; for each direction an AI judge looks at the works and writes a note. After confirmation they go online, and the works and costs are archived.
+For AI Aesthetics, the team captures video and screenshots, selects stills and packages eligible works for download. An AI judge reviews each discipline. Once confirmed, the works go online for audience voting.
+
+In AI Decathlon Hard, each task has its own assessment. For example, the Go engine competes in official matches, reviewers check each mathematical proof, and the three software projects are tested independently.
 
 ## Where Things Are
+
+The examples below refer to the two published topics, AI Decathlon and AI Aesthetics.
 
 | What | Where |
 |---|---|
