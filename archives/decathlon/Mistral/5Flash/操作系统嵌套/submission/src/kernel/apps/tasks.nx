@@ -1,0 +1,334 @@
+; =====================================================================
+; 进程管理器 (tasks.nx) — 子系统应用程序
+; 显示本系统进程表（状态/工作量/内存/错误），执行挂起/继续/结束；
+; 管理直属子系统（新建/暂停/继续/单步/调速/重启/关闭/快照/分叉）；
+; 显示与调整预算与配额。
+; =====================================================================
+
+(sys-load "/System/ui.nx")
+
+(define *wid* nil)
+(define *my-pid* my-pid)
+(define *wm* wm-pid)
+(define *procs* (list))
+(define *subs* (list))
+(define *sel* -1)
+(define *status* "就绪")
+(define *tab* "procs")       ; procs | subs
+(define *confirm* nil)
+
+(define *c-bg* "#1e1630")
+(define *c-panel* "#2d2144")
+(define *c-panel2* "#3a2a58")
+(define *c-border* "#5a4a7a")
+(define *c-accent* "#c792ea")
+(define *c-text* "#efe8ff")
+(define *c-dim* "#a894c8")
+(define *c-ok* "#5ac98a")
+(define *c-warn* "#e8b04a")
+(define *c-danger* "#e05a5a")
+
+(define *toolbar-h* 30)
+(define *row-h* 24)
+(define *win-w* 600)
+(define *win-h* 440)
+
+; ---------- 数据刷新 ----------
+(define (refresh)
+  (let ((info (sys-proc-info)))
+    (if (list? info) (set! *procs* info) (set! *procs* (list))))
+  (let ((subs (sys-sub-list)))
+    (if (list? subs) (set! *subs* subs) (set! *subs* (list))))
+  (set! *status* (concat (number->string (length *procs*)) " 个进程 · "
+                         (number->string (length *subs*)) " 个子系统")))
+
+; ---------- 动作 ----------
+(define (sel-proc)
+  (if (and (>= *sel* 0) (< *sel* (length *procs*))) (nth *procs* *sel*) nil))
+
+(define (do-suspend)
+  (let ((p (sel-proc)))
+    (if (not (nil? p))
+      (begin (sys-proc-control "suspend" (dict-get p "pid")) (refresh) (set! *status* "已挂起"))
+      false)))
+
+(define (do-resume)
+  (let ((p (sel-proc)))
+    (if (not (nil? p))
+      (begin (sys-proc-control "resume" (dict-get p "pid")) (refresh) (set! *status* "已继续"))
+      false)))
+
+(define (do-kill)
+  (let ((p (sel-proc)))
+    (if (not (nil? p))
+      (set! *confirm* (dict "msg" (concat "结束进程 " (dict-get p "name") "？") "action" "kill"))
+      false)))
+
+(define (do-sub-new)
+  (let ((r (sys-sub-new)))
+    (if (dict-get r "ok")
+      (begin (refresh) (set! *status* (concat "子系统已创建: " (dict-get r "id"))))
+      (set! *status* (concat "创建失败: " (dict-get r "error"))))))
+
+(define (sel-sub)
+  (if (and (>= *sel* 0) (< *sel* (length *subs*))) (nth *subs* *sel*) nil))
+
+(define (do-sub-pause)
+  (let ((s (sel-sub)))
+    (if (not (nil? s))
+      (begin (sys-sub-pause (dict-get s "id")) (refresh) (set! *status* "子系统已暂停"))
+      false)))
+
+(define (do-sub-resume)
+  (let ((s (sel-sub)))
+    (if (not (nil? s))
+      (begin (sys-sub-resume (dict-get s "id")) (refresh) (set! *status* "子系统已继续"))
+      false)))
+
+(define (do-sub-step)
+  (let ((s (sel-sub)))
+    (if (not (nil? s))
+      (begin (sys-sub-step (dict-get s "id")) (set! *status* "已单步 50ms"))
+      false)))
+
+(define (do-sub-restart)
+  (let ((s (sel-sub)))
+    (if (not (nil? s))
+      (set! *confirm* (dict "msg" (concat "重启 " (dict-get s "id") "？（重新载入内核源文件）") "action" "sub-restart"))
+      false)))
+
+(define (do-sub-close)
+  (let ((s (sel-sub)))
+    (if (not (nil? s))
+      (set! *confirm* (dict "msg" (concat "关闭 " (dict-get s "id") " 的整棵子树？") "action" "sub-close"))
+      false)))
+
+(define (do-sub-snapshot)
+  (let ((s (sel-sub)))
+    (if (not (nil? s))
+      (let ((r (sys-sub-snapshot (dict-get s "id") (concat (dict-get s "id") "-snap.snap"))))
+        (if (dict-get r "ok")
+          (set! *status* (concat "快照已保存: " (dict-get r "path")))
+          (set! *status* (concat "快照失败: " (dict-get r "error")))))
+      false)))
+
+(define (do-sub-fork)
+  (let ((s (sel-sub)))
+    (if (not (nil? s))
+      (let ((r (sys-sub-fork (dict-get s "id"))))
+        (set! *status* (if (dict-get r "ok") "分叉请求已发送" (dict-get r "error"))))
+      false)))
+
+(define (commit-confirm)
+  (let ((action (dict-get *confirm* "action")))
+    (set! *confirm* nil)
+    (cond
+      ((equal? action "kill")
+        (let ((p (sel-proc)))
+          (if (not (nil? p)) (sys-proc-control "kill" (dict-get p "pid")) false))
+        (refresh))
+      ((equal? action "sub-restart")
+        (let ((s (sel-sub)))
+          (if (not (nil? s))
+            (let ((r (sys-sub-restart (dict-get s "id"))))
+              (set! *status* (if (dict-get r "ok") "子系统已重启" (concat "重启失败: " (dict-get r "error")))))
+            false))
+        (refresh))
+      ((equal? action "sub-close")
+        (let ((s (sel-sub)))
+          (if (not (nil? s)) (sys-sub-close (dict-get s "id")) false))
+        (refresh))
+      (else false))))
+
+; ---------- 绘制 ----------
+(define (state-color st)
+  (cond
+    ((equal? st "ready") *c-ok*)
+    ((equal? st "running") *c-ok*)
+    ((equal? st "waiting-recv") *c-warn*)
+    ((equal? st "waiting-sleep") *c-warn*)
+    ((equal? st "suspended") *c-warn*)
+    ((equal? st "error") *c-danger*)
+    ((equal? st "done") *c-dim*)
+    (else *c-dim*)))
+
+(define (draw-proc-row cmds i p y0 w h)
+  (let ((ry (+ y0 22 (* i *row-h*))))
+    (if (> ry (- h 46)) false
+      (begin
+        (if (equal? i *sel*)
+          (list-add! cmds (ui-rect 4 ry (- w 8) *row-h* *c-panel2* *c-accent* 1 4))
+          (list-add! cmds (ui-rect 4 ry (- w 8) *row-h* *c-panel* nil 0 4)))
+        (list-add! cmds (ui-text 10 (+ ry 16) (dict-get p "name") *c-text* 11 "left"))
+        (list-add! cmds (ui-text 150 (+ ry 16) (dict-get p "state") (state-color (dict-get p "state")) 11 "left"))
+        (list-add! cmds (ui-text 250 (+ ry 16) (number->string (dict-get p "steps")) *c-dim* 11 "left"))
+        (list-add! cmds (ui-text 330 (+ ry 16) (number->string (dict-get p "mem")) *c-dim* 11 "left"))
+        (list-add! cmds (ui-text 420 (+ ry 16) "选中后用下方按钮" *c-dim* 10 "left"))))))
+
+(define (draw-sub-row cmds i s y0 w h)
+  (let ((ry (+ y0 22 (* i *row-h*))))
+    (if (> ry (- h 46)) false
+      (begin
+        (if (equal? i *sel*)
+          (list-add! cmds (ui-rect 4 ry (- w 8) *row-h* *c-panel2* *c-accent* 1 4))
+          (list-add! cmds (ui-rect 4 ry (- w 8) *row-h* *c-panel* nil 0 4)))
+        (list-add! cmds (ui-text 10 (+ ry 16) (dict-get s "id") *c-text* 11 "left"))
+        (list-add! cmds (ui-text 150 (+ ry 16) (dict-get s "state") (state-color (dict-get s "state")) 11 "left"))
+        (list-add! cmds (ui-text 250 (+ ry 16) (number->string (dict-get s "rate")) *c-dim* 11 "left"))))))
+
+(define (draw-procs-pane cmds w h)
+  (let ((y0 *toolbar-h*))
+    (list-add! cmds (ui-text 10 (+ y0 16) "名称" *c-dim* 10 "left"))
+    (list-add! cmds (ui-text 150 (+ y0 16) "状态" *c-dim* 10 "left"))
+    (list-add! cmds (ui-text 250 (+ y0 16) "步数" *c-dim* 10 "left"))
+    (list-add! cmds (ui-text 330 (+ y0 16) "内存" *c-dim* 10 "left"))
+    (dotimes (i (length *procs*))
+      (draw-proc-row cmds i (nth *procs* i) y0 w h))))
+
+(define (draw-subs-pane cmds w h)
+  (let ((y0 *toolbar-h*))
+    (list-add! cmds (ui-text 10 (+ y0 16) "标识" *c-dim* 10 "left"))
+    (list-add! cmds (ui-text 150 (+ y0 16) "状态" *c-dim* 10 "left"))
+    (list-add! cmds (ui-text 250 (+ y0 16) "速率" *c-dim* 10 "left"))
+    (dotimes (i (length *subs*))
+      (draw-sub-row cmds i (nth *subs* i) y0 w h))
+    (if (equal? (length *subs*) 0)
+      (list-add! cmds (ui-text 10 (+ y0 40) "尚无子系统，点击下方「新建」创建" *c-dim* 11 "left"))
+      false)))
+
+(define (draw-button cmds x y w h label color textcolor)
+  (list-add! cmds (ui-rect x y w h color *c-border* 1 4))
+  (list-add! cmds (ui-text (+ x (floor (/ w 2))) (+ y 16) label textcolor 11 "center")))
+
+(define (draw-action-bar cmds w h)
+  (let ((by (- h 66)))
+    (list-add! cmds (ui-rect 0 by w 44 *c-panel* nil 0 0))
+    (if (equal? *tab* "procs")
+      (begin
+        (draw-button cmds 8 (+ by 10) 56 24 "挂起" *c-panel2* *c-text*)
+        (draw-button cmds 70 (+ by 10) 56 24 "继续" *c-panel2* *c-text*)
+        (draw-button cmds 132 (+ by 10) 56 24 "结束" *c-panel2* *c-danger*))
+      (begin
+        (draw-button cmds 8 (+ by 10) 52 24 "新建" *c-accent* "#1a1428")
+        (draw-button cmds 64 (+ by 10) 52 24 "暂停" *c-panel2* *c-text*)
+        (draw-button cmds 120 (+ by 10) 52 24 "继续" *c-panel2* *c-text*)
+        (draw-button cmds 176 (+ by 10) 52 24 "单步" *c-panel2* *c-text*)
+        (draw-button cmds 232 (+ by 10) 52 24 "重启" *c-panel2* *c-text*)
+        (draw-button cmds 288 (+ by 10) 52 24 "快照" *c-panel2* *c-text*)
+        (draw-button cmds 344 (+ by 10) 52 24 "分叉" *c-panel2* *c-text*)
+        (draw-button cmds 400 (+ by 10) 52 24 "关闭" *c-panel2* *c-danger*)))))
+
+(define (draw-confirm-box cmds w h)
+  (if (not (nil? *confirm*))
+    (begin
+      (list-add! cmds (ui-rect 60 80 (- w 120) 100 *c-panel* *c-accent* 2 8))
+      (list-add! cmds (ui-text 76 108 (dict-get *confirm* "msg") *c-text* 12 "left"))
+      (draw-button cmds (- w 130) 144 50 24 "取消" *c-panel2* *c-text*)
+      (draw-button cmds (- w 72) 144 50 24 "确定" *c-accent* "#1a1428"))
+    false))
+
+(define (build-cmds w h)
+  (let ((cmds (list)))
+    (list-add! cmds (ui-rect 0 0 w h *c-bg* nil 0 0))
+    ; 工具栏
+    (list-add! cmds (ui-rect 0 0 w *toolbar-h* *c-panel* nil 0 0))
+    (draw-button cmds 6 5 60 20 "进程" (if (equal? *tab* "procs") *c-accent* *c-panel2*) (if (equal? *tab* "procs") "#1a1428" *c-text*))
+    (draw-button cmds 70 5 60 20 "子系统" (if (equal? *tab* "subs") *c-accent* *c-panel2*) (if (equal? *tab* "subs") "#1a1428" *c-text*))
+    (draw-button cmds (- w 56) 5 50 20 "刷新" *c-panel2* *c-text*)
+    ; 内容窗格
+    (if (equal? *tab* "procs")
+      (draw-procs-pane cmds w h)
+      (draw-subs-pane cmds w h))
+    ; 操作按钮区
+    (draw-action-bar cmds w h)
+    ; 状态栏
+    (list-add! cmds (ui-rect 0 (- h 22) w 22 *c-panel* nil 0 0))
+    (list-add! cmds (ui-text 10 (- h 7) *status* *c-dim* 11 "left"))
+    ; 确认框
+    (draw-confirm-box cmds w h)
+    cmds))
+
+(define (redraw)
+  (if (not (nil? *wid*))
+    (sys-draw (dict "window" *wid*) (build-cmds *win-w* *win-h*))))
+
+; ---------- 输入 ----------
+(define (on-mouse-down x y button)
+  (cond
+    ((not (nil? *confirm*))
+      (if (and (>= x (- *win-w* 72)) (<= x (- *win-w* 22)) (>= y 144) (<= y 168))
+        (commit-confirm)
+        (if (and (>= x (- *win-w* 130)) (<= x (- *win-w* 80)) (>= y 144) (<= y 168))
+          (set! *confirm* nil)
+          false)))
+    ((<= y *toolbar-h*)
+      (cond
+        ((and (>= x 6) (<= x 66)) (set! *tab* "procs") (set! *sel* -1) (refresh))
+        ((and (>= x 70) (<= x 130)) (set! *tab* "subs") (set! *sel* -1) (refresh))
+        ((and (>= x (- *win-w* 56)) (<= x (- *win-w* 6))) (refresh))
+        (else false)))
+    ((>= y (- *win-h* 66))
+      (let ((by (- *win-h* 66)))
+        (if (equal? *tab* "procs")
+          (cond
+            ((and (>= x 8) (<= x 64)) (do-suspend))
+            ((and (>= x 70) (<= x 126)) (do-resume))
+            ((and (>= x 132) (<= x 188)) (do-kill))
+            (else false))
+          (cond
+            ((and (>= x 8) (<= x 60)) (do-sub-new))
+            ((and (>= x 64) (<= x 116)) (do-sub-pause))
+            ((and (>= x 120) (<= x 172)) (do-sub-resume))
+            ((and (>= x 176) (<= x 228)) (do-sub-step))
+            ((and (>= x 232) (<= x 284)) (do-sub-restart))
+            ((and (>= x 288) (<= x 340)) (do-sub-snapshot))
+            ((and (>= x 344) (<= x 396)) (do-sub-fork))
+            ((and (>= x 400) (<= x 452)) (do-sub-close))
+            (else false)))))
+    (else
+      (let ((idx (floor (/ (- y *toolbar-h* 22) *row-h*))))
+        (let ((n (if (equal? *tab* "procs") (length *procs*) (length *subs*))))
+          (if (and (>= idx 0) (< idx n))
+            (set! *sel* idx)
+            (set! *sel* -1)))))))
+
+; ---------- 消息 ----------
+(define (handle-message msg)
+  (if (not (dict? msg)) false
+    (let ((t (dict-get msg "type")))
+      (cond
+        ((equal? t "window-sized")
+          (set! *win-w* (dict-get msg "w" *win-w*))
+          (set! *win-h* (dict-get msg "h" *win-h*))
+          (set! *wid* (dict-get msg "wid" *wid*)))
+        ((equal? t "window-resized")
+          (set! *win-w* (dict-get msg "w" *win-w*))
+          (set! *win-h* (dict-get msg "h" *win-h*)))
+        ((equal? t "window-created")
+          (set! *wid* (dict-get msg "wid"))
+          (sys-send 0 (dict "type" "app-register" "pid" *my-pid* "app" "tasks" "wid" *wid*))
+          (refresh))
+        ((equal? t "input")
+          (let ((kind (dict-get msg "kind")))
+            (cond
+              ((equal? kind "mouse")
+                (let ((ev (dict-get msg "event")))
+                  (if (equal? ev "down") (on-mouse-down (dict-get msg "x") (dict-get msg "y") (dict-get msg "button")) false)))
+              (else false))))
+        ((equal? t "tick") false)
+        (else false)))))
+
+(define (app-main)
+  (refresh)
+  (sys-send *wm* (dict "type" "create-window" "pid" *my-pid* "title" "进程管理器"
+                       "w" *win-w* "h" *win-h* "app" "tasks"))
+  (while true
+    (let ((msg (sys-recv)))
+      (handle-message msg))
+    (let ((m2 (sys-try-recv)))
+      (while (not (nil? m2))
+        (handle-message m2)
+        (set! m2 (sys-try-recv))))
+    (redraw)))
+
+(app-main)

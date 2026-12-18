@@ -33,7 +33,7 @@ website/
   def summary(card: dict, out: Path) -> list[str]       # 发布日志里打印的几行
   ```
 - **本地预览数据**：评分完成、改分、作答关闭时，平台按专题刷新本地数据（`export.py --topic <id> --live`），写进该项目的 `data/` 和 `data-local/`，以及总站的本地卡片。`website_status` 为 `none` 的专题跳过。
-- **发布**：`tools/publish.py` 对每个上线专题用确认快照导出一份正式数据、构建该项目，再构建总站，拼成 `dist/`：总站放 `/`，专题放 `/<id>/`。专题构建失败时用上次成功的成品。专题的 `publish/legacy-routes.json` 声明的旧网址在根下生成跳转页。命令、暂停推送和托管配置见 `tools/README.md`。
+- **发布**：`tools/publish.py` 对每个上线专题用确认快照导出一份正式数据、构建该项目，再构建总站，拼成 `dist/`：总站放 `/`，专题放 `/<id>/`。确认发布时，指定专题构建失败会停止推送。其他专题只在公开范围未变时复用上次的成品。正式推送必须包含全部上线专题，只有本地预览可跳过尚无成品的专题。专题的 `publish/legacy-routes.json` 声明的旧网址在根下生成跳转页。命令、暂停推送和托管配置见 `tools/README.md`。
 
 ## 站点项目契约
 

@@ -89,6 +89,10 @@ boot(({ data }) => {
 
   slot.replaceChildren(sticky, h('div.cat-boards', groupEls));
 
+  // A direct #category link lands before the toolbar's observer reveals and sizes the jump bar.
+  tb.slots.bottom.hidden = false;
+  jump.fit();
+
   // keep the boards clear of the sticky pair when jumped to
   new ResizeObserver(() => main.style.setProperty('--cat-sticky-h', `${sticky.offsetHeight}px`)).observe(sticky);
   main.style.setProperty('--cat-sticky-h', `${sticky.offsetHeight}px`);

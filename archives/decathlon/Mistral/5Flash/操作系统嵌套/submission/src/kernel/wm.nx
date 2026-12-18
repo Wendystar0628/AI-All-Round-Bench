@@ -1,0 +1,763 @@
+; =====================================================================
+; 窗口管理程序 (wm.nx) — 由内核启动的普通程序
+; 负责本系统桌面的：窗口次序、焦点、命中判断、输入分发，
+; 以及桌面壁纸、图标、任务栏、开始菜单、右键菜单、对话框的绘制。
+; 修改本文件并重启系统，窗口行为按新规则运行。
+; =====================================================================
+
+(define *wins* (dict))
+(define *order* (list))
+(define *focus* nil)
+(define *next-wid* 1)
+(define *dw* 800)
+(define *dh* 600)
+(define *taskbar-h* 30)
+(define *title-h* 22)
+(define *start-open* false)
+(define *ctx* nil)
+(define *confirm* nil)
+(define *drag* nil)
+(define *sel-icon* nil)
+(define *clock* 0)
+(define *dirty* true)
+(define *my-pid* my-pid)
+(define *sys-focused* true)
+(define *last-clock-sec* -1)
+
+; 调色板（本系统视觉 पहचान）
+(define *c-bg* "#1a1428")
+(define *c-bg2* "#241a38")
+(define *c-panel* "#2d2144")
+(define *c-panel2* "#3a2a58")
+(define *c-border* "#5a4a7a")
+(define *c-accent* "#c792ea")
+(define *c-accent2* "#f2c230")
+(define *c-text* "#efe8ff")
+(define *c-dim* "#a894c8")
+(define *c-danger* "#e05a5a")
+(define *c-ok* "#5ac98a")
+
+; ---------- 绘制辅助 ----------
+(define (cmd-rect x y w h fill stroke lw r)
+  (list 'rect x y w h fill stroke lw r))
+(define (cmd-text x y s color size align weight)
+  (list 'text x y (concat "" s) color size align weight))
+(define (cmd-line x1 y1 x2 y2 color w)
+  (list 'line x1 y1 x2 y2 color w))
+
+(define (text-w s size)
+  (let ((total 0))
+    (dotimes (i (strlen s))
+      (let ((code (char-at s i)))
+        (set! total (+ total (if (> code 255) size (* size 0.55))))))
+    total))
+
+(define (send-kernel msg) (sys-send 0 msg))
+(define (send-to pid msg) (sys-send pid msg))
+
+; ---------- 窗口操作 ----------
+(define (win-get wid) (dict-get *wins* wid))
+
+(define (content-rect w)
+  (dict "cx" (dict-get w "x") "cy" (+ (dict-get w "y") *title-h*)
+        "cw" (dict-get w "w") "ch" (- (dict-get w "h") *title-h*)))
+
+(define (push-state)
+  (let ((wins-out (dict)))
+    (let ((keys (dict-keys *wins*)))
+      (dotimes (i (length keys))
+        (let ((wid (nth keys i)))
+          (let ((w (dict-get *wins* wid)))
+            (let ((cr (content-rect w)))
+              (dict-put! wins-out wid
+                (dict "x" (dict-get w "x") "y" (dict-get w "y")
+                      "w" (dict-get w "w") "h" (dict-get w "h")
+                      "cx" (dict-get cr "cx") "cy" (dict-get cr "cy")
+                      "cw" (dict-get cr "cw") "ch" (dict-get cr "ch")
+                      "title" (dict-get w "title")
+                      "app" (dict-get w "app")
+                      "pid" (dict-get w "pid")
+                      "visible" (dict-get w "visible")
+                      "minimized" (dict-get w "minimized"))))))))
+    (send-kernel (dict "type" "wm-state" "order" *order* "wins" wins-out "focus" *focus*))))
+
+(define (create-win req-pid title w h app kind extra)
+  (let ((wid *next-wid*))
+    (set! *next-wid* (+ *next-wid* 1))
+    (let ((ww (if (> w (- *dw* 40)) (- *dw* 40) w))
+          (hh (if (> h (- *dh* *taskbar-h* 40)) (- *dh* *taskbar-h* 40) h)))
+      (let ((win (dict "wid" wid "x" (mod (+ 40 (* (length *order*) 28)) (max 60 (- *dw* ww 60)))
+                       "y" (mod (+ 30 (* (length *order*) 24)) (max 40 (- *dh* hh 80)))
+                       "w" ww "h" hh "title" title "pid" req-pid "app" app
+                       "kind" kind "visible" true "minimized" false "maximized" false
+                       "prev" nil)))
+        (if (not (nil? extra))
+          (let ((ekeys (dict-keys extra)))
+            (dotimes (i (length ekeys))
+              (let ((k (nth ekeys i)))
+                (dict-put! win k (dict-get extra k))))))
+        (dict-put! *wins* wid win)
+        (list-add! *order* wid)
+        (set! *focus* wid)
+        (set! *dirty* true)
+        ; 通知应用实际内容尺寸
+        (if (equal? kind "app")
+          (let ((cr (content-rect win)))
+            (send-to req-pid (dict "type" "window-sized" "wid" wid
+                      "w" (dict-get cr "cw") "h" (dict-get cr "ch"))))
+          false)
+        wid))))
+
+(define (close-win wid)
+  (let ((w (win-get wid)))
+    (if (nil? w) false
+      (begin
+        (dict-del! *wins* wid)
+        (set! *order* (remove-first *order* wid))
+        (if (equal? *focus* wid) (set! *focus* (top-win)))
+        (send-kernel (dict "type" "window-closed" "wid" wid "pid" (dict-get w "pid")))
+        (set! *dirty* true)
+        true))))
+
+(define (remove-first lst v)
+  (let ((out (list)) (done false))
+    (dotimes (i (length lst))
+      (let ((x (nth lst i)))
+        (if (and (not done) (equal? x v))
+          (set! done true)
+          (list-add! out x))))
+    out))
+
+(define (top-win)
+  (let ((n (length *order*)))
+    (if (equal? n 0) nil
+      (let ((wid (nth *order* (- n 1))))
+        (let ((w (win-get wid)))
+          (if (nil? w) nil
+            (if (dict-get w "minimized") nil wid)))))))
+
+(define (focus-win wid)
+  (if (not (nil? wid))
+    (if (dict-has? *wins* wid)
+      (begin
+        (set! *focus* wid)
+        ; 置顶
+        (set! *order* (append (remove-first *order* wid) (list wid)))
+        (let ((w (win-get wid)))
+          (if (dict-get w "minimized")
+            (dict-put! w "minimized" false)))
+        (set! *dirty* true)))))
+
+(define (hit-win x y)
+  ; 自顶向下查找包含点的窗口
+  (let ((found nil))
+    (let ((n (length *order*)))
+      (let ((i (- n 1)))
+        (while (and (>= i 0) (nil? found))
+          (let ((wid (nth *order* i)))
+            (let ((w (win-get wid)))
+              (if (not (nil? w))
+                (if (and (dict-get w "visible") (not (dict-get w "minimized")))
+                  (if (and (>= x (dict-get w "x")) (< x (+ (dict-get w "x") (dict-get w "w")))
+                           (>= y (dict-get w "y")) (< y (+ (dict-get w "y") (dict-get w "h"))))
+                    (set! found wid)))))
+          (set! i (- i 1)))))
+    found)))
+
+(define (in-rect x y rx ry rw rh)
+  (and (>= x rx) (< x (+ rx rw)) (>= y ry) (< y (+ ry rh))))
+
+; ---------- 绘制 ----------
+(define (draw-desktop)
+  (let ((cmds (list)))
+    ; 壁纸：渐变带 + 装饰山形
+    (list-add! cmds (cmd-rect 0 0 *dw* *dh* *c-bg* nil 0 0))
+    (list-add! cmds (cmd-rect 0 (- *dh* 220) *dw* 220 *c-bg2* nil 0 0))
+    (list-add! cmds (list 'circle (+ *dw* 80) (- *dh* 260) 160 *c-panel* nil 0))
+    (list-add! cmds (list 'circle (- *dw* 120) (- *dh* 180) 90 *c-panel2* nil 0))
+    ; 桌面图标
+    (let ((icons (desktop-icons)))
+      (dotimes (i (length icons))
+        (let ((ic (nth icons i)))
+          (let ((ix 16) (iy (+ 16 (* i 76))))
+            (if (equal? *sel-icon* i)
+              (list-add! cmds (cmd-rect (- ix 6) (- iy 6) 76 68 *c-panel2* *c-accent* 1 6)))
+            (list-add! cmds (cmd-rect ix iy 40 40 (dict-get ic "color") nil 0 8))
+            (list-add! cmds (cmd-text (+ ix 20) (+ iy 26) (dict-get ic "glyph") "#1a1428" 20 "center" "bold"))
+            (list-add! cmds (cmd-text (+ ix 20) (+ iy 56) (dict-get ic "label") *c-text* 11 "center" nil))))))
+    cmds))
+
+(define (desktop-icons)
+  (let ((out (list)))
+    (list-add! out (dict "label" "文件" "glyph" "F" "color" *c-accent2* "app" "fileman" "args" nil))
+    (list-add! out (dict "label" "编辑器" "glyph" "E" "color" *c-accent* "app" "editor" "args" nil))
+    (list-add! out (dict "label" "进程" "glyph" "P" "color" *c-ok* "app" "tasks" "args" nil))
+    (list-add! out (dict "label" "播放器" "glyph" ">" "color" "#e07a5f" "app" "player" "args" nil))
+    (list-add! out (dict "label" "图表" "glyph" "C" "color" "#4fc3f7" "app" "charts" "args" nil))
+    ; /Desktop 中的文件
+    (let ((files (sys-list "/Desktop")))
+      (if (not (nil? files))
+        (dotimes (i (length files))
+          (let ((f (nth files i)))
+            (list-add! out (dict "label" (dict-get f "name") "glyph" "*" "color" *c-dim*
+                                 "app" nil "path" (dict-get f "path")))))))
+    out))
+
+(define (draw-frame w)
+  (let ((cmds (list)))
+    (let ((x (dict-get w "x")) (y (dict-get w "y"))
+          (ww (dict-get w "w")) (hh (dict-get w "h"))
+          (wid (dict-get w "wid")))
+      (let ((focused (equal? *focus* wid)))
+        (list-add! cmds (cmd-rect x y ww hh *c-panel* (if focused *c-accent* *c-border*) (if focused 2 1) 8))
+        ; 标题栏
+        (list-add! cmds (cmd-rect x y ww *title-h* (if focused *c-panel2* *c-panel*) nil 0 8))
+        (list-add! cmds (cmd-text (+ x 10) (+ y 15) (dict-get w "title") *c-text* 12 "left" "bold"))
+        ; 按钮：最小化 / 最大化 / 关闭
+        (let ((bx (+ x ww -66)))
+          (list-add! cmds (cmd-rect bx (+ y 4) 18 14 *c-panel2* *c-border* 1 4))
+          (list-add! cmds (cmd-text (+ bx 9) (+ y 15) "-" *c-dim* 11 "center" nil))
+          (list-add! cmds (cmd-rect (+ bx 22) (+ y 4) 18 14 *c-panel2* *c-border* 1 4))
+          (list-add! cmds (cmd-text (+ bx 31) (+ y 15) "+" *c-dim* 11 "center" nil))
+          (list-add! cmds (cmd-rect (+ bx 44) (+ y 4) 18 14 *c-panel2* *c-border* 1 4))
+          (list-add! cmds (cmd-text (+ bx 53) (+ y 15) "x" *c-danger* 11 "center" "bold")))
+        ; 系统窗口标记
+        (if (equal? (dict-get w "kind") "system")
+          (list-add! cmds (cmd-text (+ x ww -80) (+ y 15) "子系统" *c-accent2* 10 "right" nil)))
+        (if (equal? (dict-get w "kind") "projection")
+          (list-add! cmds (cmd-text (+ x ww -80) (+ y 15) "投送" *c-accent2* 10 "right" nil)))
+        cmds))))
+
+(define (draw-overlay)
+  (let ((cmds (list)))
+    ; 任务栏
+    (let ((ty (- *dh* *taskbar-h*)))
+      (list-add! cmds (cmd-rect 0 ty *dw* *taskbar-h* *c-panel* *c-border* 1 0))
+      ; 开始按钮
+      (list-add! cmds (cmd-rect 6 (+ ty 4) 64 (- *taskbar-h* 8) (if *start-open* *c-accent* *c-panel2*) *c-border* 1 6))
+      (list-add! cmds (cmd-text 38 (+ ty 19) "开始" (if *start-open* "#1a1428" *c-text*) 12 "center" "bold"))
+      ; 窗口按钮
+      (let ((bx 80))
+        (dotimes (i (length *order*))
+          (let ((wid (nth *order* i)))
+            (let ((w (win-get wid)))
+              (if (not (nil? w))
+                (begin
+                  (let ((label (dict-get w "title")))
+                    (let ((tw (min 120 (+ 16 (text-w label 11)))))
+                      (list-add! cmds (cmd-rect bx (+ ty 4) tw (- *taskbar-h* 8)
+                                                (if (equal? *focus* wid) *c-panel2* *c-bg2*)
+                                                (if (equal? *focus* wid) *c-accent* *c-border*) 1 6))
+                      (list-add! cmds (cmd-text (+ bx 8) (+ ty 19) label *c-text* 11 "left" nil))
+                      (set! bx (+ bx tw 6))))))))))
+      ; 时钟
+      (let ((ct (clock-text)))
+        (list-add! cmds (cmd-text (- *dw* 12) (+ ty 19) ct *c-dim* 11 "right" nil))))
+    ; 开始菜单
+    (if *start-open* (list-add-all! cmds (draw-start-menu)))
+    ; 右键菜单
+    (if (not (nil? *ctx*)) (list-add-all! cmds (draw-ctx)))
+    ; 确认对话框
+    (if (not (nil? *confirm*)) (list-add-all! cmds (draw-confirm)))
+    cmds))
+
+(define (clock-text)
+  (let ((total-sec (floor (/ *clock* 1000))))
+    (let ((hh (mod (floor (/ total-sec 3600)) 24))
+          (mm (mod (floor (/ total-sec 60)) 60))
+          (ss (mod total-sec 60)))
+      (concat (pad2 hh) ":" (pad2 mm) ":" (pad2 ss)))))
+
+(define (pad2 n)
+  (if (< n 10) (concat "0" (number->string n)) (number->string n)))
+
+(define (start-apps)
+  (list
+    (dict "label" "文件管理器" "app" "fileman")
+    (dict "label" "文本与程序编辑器" "app" "editor")
+    (dict "label" "进程管理器" "app" "tasks")
+    (dict "label" "三维场景播放器" "app" "player")
+    (dict "label" "图表工作台" "app" "charts")
+    (dict "label" "新建子系统…" "app" nil "action" "sub-new")))
+
+(define (draw-start-menu)
+  (let ((cmds (list)))
+    (let ((mx 6) (my (- *dh* *taskbar-h* 210)) (mw 220) (mh 200))
+      (list-add! cmds (cmd-rect mx my mw mh *c-panel* *c-accent* 1 8))
+      (list-add! cmds (cmd-text (+ mx 12) (+ my 20) "开始菜单" *c-accent* 12 "left" "bold"))
+      (let ((apps (start-apps)))
+        (dotimes (i (length apps))
+          (let ((a (nth apps i)))
+            (let ((iy (+ my 30 (* i 26))))
+              (list-add! cmds (cmd-rect (+ mx 6) iy (- mw 12) 24 *c-bg2* nil 0 5))
+              (list-add! cmds (cmd-text (+ mx 16) (+ iy 16) (dict-get a "label") *c-text* 12 "left" nil)))))))
+    cmds))
+
+(define (draw-ctx)
+  (let ((cmds (list)))
+    (let ((cx (dict-get *ctx* "x")) (cy (dict-get *ctx* "y"))
+          (items (dict-get *ctx* "items")))
+      (let ((mw 160) (mh (+ 10 (* 24 (length items)))))
+        (list-add! cmds (cmd-rect cx cy mw mh *c-panel* *c-border* 1 6))
+        (dotimes (i (length items))
+          (let ((it (nth items i)))
+            (list-add! cmds (cmd-text (+ cx 12) (+ cy 20 (* i 24)) (dict-get it "label") *c-text* 12 "left" nil))))))
+    cmds))
+
+(define (draw-confirm)
+  (let ((cmds (list)))
+    (let ((mw 300) (mh 130)
+          (mx (floor (/ (- *dw* 300) 2))) (my (floor (/ (- *dh* 130) 2))))
+      (list-add! cmds (cmd-rect 0 0 *dw* *dh* "#000000" nil 0 0))
+      (list-add! cmds (cmd-rect mx my mw mh *c-panel* *c-accent* 2 10))
+      (list-add! cmds (cmd-text (+ mx 16) (+ my 30) (dict-get *confirm* "title") *c-text* 14 "left" "bold"))
+      (list-add! cmds (cmd-text (+ mx 16) (+ my 52) (dict-get *confirm* "msg") *c-dim* 12 "left" nil))
+      (list-add! cmds (cmd-rect (+ mx mw -150) (+ my mh -40) 60 26 *c-panel2* *c-border* 1 6))
+      (list-add! cmds (cmd-text (+ mx mw -120) (+ my mh -22) "取消" *c-text* 12 "center" nil))
+      (list-add! cmds (cmd-rect (+ mx mw -80) (+ my mh -40) 60 26 *c-accent* nil 0 6))
+      (list-add! cmds (cmd-text (+ mx mw -50) (+ my mh -22) "确定" "#1a1428" 12 "center" "bold")))
+    cmds))
+
+(define (redraw)
+  (if *dirty*
+    (begin
+      (send-kernel (dict "type" "wm-draw" "part" "desktop" "cmds" (draw-desktop)))
+      (send-kernel (dict "type" "wm-draw" "part" "overlay" "cmds" (draw-overlay)))
+      (let ((keys (dict-keys *wins*)))
+        (dotimes (i (length keys))
+          (let ((wid (nth keys i)))
+            (let ((w (win-get wid)))
+              (send-kernel (dict "type" "wm-draw" "part" "frame" "wid" wid "cmds" (draw-frame w)))))))
+      (push-state)
+      (set! *dirty* false))))
+
+; ---------- 输入分发 ----------
+(define (dispatch-to-win wid msg x y)
+  (let ((w (win-get wid)))
+    (if (not (nil? w))
+      (let ((cr (content-rect w)))
+        (let ((kind (dict-get w "kind")))
+          (cond
+            ((equal? kind "system")
+              ; 子系统窗口：转换为子桌面坐标后发给承载进程
+              (send-to (dict-get w "pid")
+                (dict "type" "input" "kind" (dict-get msg "kind") "event" (dict-get msg "event")
+                      "x" (- x (dict-get cr "cx")) "y" (- y (dict-get cr "cy"))
+                      "button" (dict-get msg "button") "dx" (dict-get msg "dx") "dy" (dict-get msg "dy")
+                      "key" (dict-get msg "key") "text" (dict-get msg "text")
+                      "ctrl" (dict-get msg "ctrl") "shift" (dict-get msg "shift"))))
+            ((equal? kind "projection")
+              ; 投送窗口：经内核路由发往源应用
+              (send-to (dict "sys" (dict-get w "source-sys") "pid" (dict-get w "source-pid"))
+                (dict "type" "proj-input" "viewId" (dict-get w "view-id")
+                      "kind" (dict-get msg "kind") "event" (dict-get msg "event")
+                      "x" (- x (dict-get cr "cx")) "y" (- y (dict-get cr "cy"))
+                      "button" (dict-get msg "button") "dx" (dict-get msg "dx") "dy" (dict-get msg "dy")
+                      "key" (dict-get msg "key") "text" (dict-get msg "text")
+                      "ctrl" (dict-get msg "ctrl") "shift" (dict-get msg "shift"))))
+            (else
+              (send-to (dict-get w "pid")
+                (dict "type" "input" "kind" (dict-get msg "kind") "event" (dict-get msg "event")
+                      "x" (- x (dict-get cr "cx")) "y" (- y (dict-get cr "cy"))
+                      "button" (dict-get msg "button") "dx" (dict-get msg "dx") "dy" (dict-get msg "dy")
+                      "key" (dict-get msg "key") "text" (dict-get msg "text")
+                      "ctrl" (dict-get msg "ctrl") "shift" (dict-get msg "shift"))))))))))
+
+(define (on-mouse-down x y button)
+  (cond
+    ; 确认对话框优先
+    ((not (nil? *confirm*))
+      (let ((mw 300) (mh 130)
+            (mx (floor (/ (- *dw* 300) 2))) (my (floor (/ (- *dh* 130) 2))))
+        (if (in-rect x y (+ mx mw -80) (+ my mh -40) 60 26)
+          (let ((act (dict-get *confirm* "yes")))
+            (set! *confirm* nil)
+            (set! *dirty* true)
+            (if (not (nil? act)) (run-action act)))
+          (if (in-rect x y (+ mx mw -150) (+ my mh -40) 60 26)
+            (begin (set! *confirm* nil) (set! *dirty* true))))))
+    ; 右键菜单
+    ((not (nil? *ctx*))
+      (let ((cx (dict-get *ctx* "x")) (cy (dict-get *ctx* "y"))
+            (items (dict-get *ctx* "items")))
+        (if (in-rect x y cx cy 160 (+ 10 (* 24 (length items))))
+          (let ((idx (floor (/ (- y cy 4) 24))))
+            (if (and (>= idx 0) (< idx (length items)))
+              (let ((it (nth items idx)))
+                (set! *ctx* nil)
+                (set! *dirty* true)
+                (run-action (dict-get it "action")))))
+          (begin (set! *ctx* nil) (set! *dirty* true) (on-mouse-down x y button)))))
+    ; 开始菜单
+    ((and *start-open* (in-rect x y 6 (- *dh* *taskbar-h* 210) 220 200))
+      (let ((idx (floor (/ (- y (- *dh* *taskbar-h* 210) 34) 26))))
+        (let ((apps (start-apps)))
+          (if (and (>= idx 0) (< idx (length apps)))
+            (let ((a (nth apps idx)))
+              (set! *start-open* false)
+              (set! *dirty* true)
+              (if (equal? (dict-get a "action") "sub-new")
+                (ask-sub-new)
+                (spawn-app (dict-get a "app") nil)))))))
+    ; 任务栏
+    ((>= y (- *dh* *taskbar-h*))
+      (cond
+        ((in-rect x y 6 (- *dh* *taskbar-h* 4) 64 (- *taskbar-h* 8))
+          (set! *start-open* (not *start-open*))
+          (set! *dirty* true))
+        (else
+          ; 窗口按钮
+          (let ((bx 80) (hit nil))
+            (dotimes (i (length *order*))
+              (let ((wid (nth *order* i)))
+                (let ((w (win-get wid)))
+                  (if (not (nil? w))
+                    (let ((tw (min 120 (+ 16 (text-w (dict-get w "title") 11)))))
+                      (if (and (nil? hit) (in-rect x y bx (- *dh* *taskbar-h* 4) tw (- *taskbar-h* 8)))
+                        (set! hit wid))
+                      (set! bx (+ bx tw 6)))))))
+            (if (not (nil? hit))
+              (let ((w (win-get hit)))
+                (if (dict-get w "minimized")
+                  (focus-win hit)
+                  (if (equal? *focus* hit)
+                    (begin (dict-put! w "minimized" true) (set! *focus* (top-win)) (set! *dirty* true))
+                    (focus-win hit)))))))))
+    ; 窗口区域
+    (else
+      (let ((wid (hit-win x y)))
+        (if (nil? wid)
+          (begin
+            (set! *sel-icon* nil)
+            ; 桌面图标命中
+            (let ((icons (desktop-icons)))
+              (dotimes (i (length icons))
+                (let ((ix 16) (iy (+ 16 (* i 76))))
+                  (if (in-rect x y (- ix 6) (- iy 6) 76 68)
+                    (set! *sel-icon* i)))))
+            (set! *dirty* true))
+          (begin
+            (focus-win wid)
+            (let ((w (win-get wid)))
+              (let ((wx (dict-get w "x")) (wy (dict-get w "y"))
+                    (ww (dict-get w "w")) (hh (dict-get w "h")))
+                (cond
+                  ; 标题栏按钮
+                  ((in-rect x y (+ wx ww -22) (+ wy 4) 18 14)
+                    (confirm-close-win wid))
+                  ((in-rect x y (+ wx ww -44) (+ wy 4) 18 14)
+                    (toggle-maximize wid))
+                  ((in-rect x y (+ wx ww -66) (+ wy 4) 18 14)
+                    (dict-put! w "minimized" true)
+                    (set! *focus* (top-win))
+                    (set! *dirty* true))
+                  ; 标题栏拖动
+                  ((< y (+ wy *title-h*))
+                    (set! *drag* (dict "wid" wid "mode" "move" "dx" (- x wx) "dy" (- y wy))))
+                  ; 边缘缩放
+                  ((or (< (- x wx) 5) (< (- (+ wx ww) x) 5) (< (- y wy) 5) (< (- (+ wy hh) y) 5))
+                    (set! *drag* (dict "wid" wid "mode" "resize" "dx" x "dy" y
+                                       "ow" ww "oh" hh "ox" wx "oy" wy)))
+                  ; 内容区域：分发给应用
+                  (else
+                    (dispatch-to-win wid (dict "kind" "mouse" "event" "down" "button" button) x y)))))))))))
+
+(define (on-mouse-move x y buttons)
+  (if (not (nil? *drag*))
+    (let ((wid (dict-get *drag* "wid")))
+      (let ((w (win-get wid)))
+        (if (not (nil? w))
+          (if (equal? (dict-get *drag* "mode") "move")
+            (begin
+              (dict-put! w "x" (- x (dict-get *drag* "dx")))
+              (dict-put! w "y" (max 0 (- y (dict-get *drag* "dy"))))
+              (if (dict-get w "maximized")
+                (dict-put! w "maximized" false))
+              (set! *dirty* true))
+            (begin
+              (let ((dx (- x (dict-get *drag* "dx")))
+                    (dy (- y (dict-get *drag* "dy"))))
+                (dict-put! w "w" (max 200 (+ (dict-get *drag* "ow") dx)))
+                (dict-put! w "h" (max 120 (+ (dict-get *drag* "oh") dy))))
+              (set! *dirty* true))))))
+    ; 悬停分发（用于拖放高亮等）
+    (let ((wid (hit-win x y)))
+      (if (not (nil? wid))
+        (let ((w (win-get wid)))
+          (let ((cr (content-rect w)))
+            (if (in-rect x y (dict-get cr "cx") (dict-get cr "cy") (dict-get cr "cw") (dict-get cr "ch"))
+              (dispatch-to-win wid (dict "kind" "mouse" "event" "move" "buttons" buttons) x y))))))))
+
+(define (on-mouse-up x y button)
+  (if (not (nil? *drag*))
+    (let ((wid (dict-get *drag* "wid")))
+      (let ((w (win-get wid)))
+        (if (and (not (nil? w)) (equal? (dict-get *drag* "mode") "move"))
+          (begin
+            ; 左右半屏贴靠
+            (if (< x 4)
+              (begin (dict-put! w "x" 0) (dict-put! w "y" 0)
+                     (dict-put! w "w" (floor (/ *dw* 2))) (dict-put! w "h" (- *dh* *taskbar-h*)))
+              (if (> x (- *dw* 4))
+                (begin (dict-put! w "x" (floor (/ *dw* 2))) (dict-put! w "y" 0)
+                       (dict-put! w "w" (- *dw* (floor (/ *dw* 2)))) (dict-put! w "h" (- *dh* *taskbar-h*)))
+                false))
+            (set! *dirty* true))))
+      (set! *drag* nil))
+    (let ((wid (hit-win x y)))
+      (if (not (nil? wid))
+        (dispatch-to-win wid (dict "kind" "mouse" "event" "up" "button" button) x y)))))
+
+(define (on-click x y button)
+  (let ((wid (hit-win x y)))
+    (if (not (nil? wid))
+      (let ((w (win-get wid)))
+        (let ((cr (content-rect w)))
+          (if (in-rect x y (dict-get cr "cx") (dict-get cr "cy") (dict-get cr "cw") (dict-get cr "ch"))
+            (dispatch-to-win wid (dict "kind" "mouse" "event" "click" "button" button) x y)))))
+    ; 桌面图标单击选中已在 down 中处理
+    false))
+
+(define (on-dblclick x y button)
+  (let ((wid (hit-win x y)))
+    (if (nil? wid)
+      ; 桌面图标双击打开
+      (if (not (nil? *sel-icon*))
+        (let ((icons (desktop-icons)))
+          (if (< *sel-icon* (length icons))
+            (let ((ic (nth icons *sel-icon*)))
+              (if (not (nil? (dict-get ic "app")))
+                (spawn-app (dict-get ic "app") (dict-get ic "args"))
+                (if (not (nil? (dict-get ic "path")))
+                  (open-path (dict-get ic "path")))))))
+        false)
+      (let ((w (win-get wid)))
+        (let ((wy (dict-get w "y")))
+          (if (< y (+ wy *title-h*))
+            (toggle-maximize wid)
+            (let ((cr (content-rect w)))
+              (if (in-rect x y (dict-get cr "cx") (dict-get cr "cy") (dict-get cr "cw") (dict-get cr "ch"))
+                (dispatch-to-win wid (dict "kind" "mouse" "event" "dblclick" "button" button) x y)))))))))
+
+(define (on-contextmenu x y)
+  (let ((wid (hit-win x y)))
+    (if (nil? wid)
+      (begin
+        (set! *ctx* (dict "x" x "y" y "items"
+          (list
+            (dict "label" "新建子系统…" "action" (list 'action "sub-new"))
+            (dict "label" "打开文件管理器" "action" (list 'action "spawn" "fileman"))
+            (dict "label" "打开进程管理器" "action" (list 'action "spawn" "tasks"))
+            (dict "label" "刷新桌面" "action" (list 'action "refresh")))))
+        (set! *dirty* true))
+      (dispatch-to-win wid (dict "kind" "mouse" "event" "contextmenu" "button" 2) x y))))
+
+(define (on-wheel x y dx dy)
+  (let ((wid (hit-win x y)))
+    (if (not (nil? wid))
+      (dispatch-to-win wid (dict "kind" "wheel" "dx" dx "dy" dy) x y))))
+
+(define (on-key msg)
+  ; 键盘发给焦点窗口的应用
+  (if (not (nil? *focus*))
+    (let ((w (win-get *focus*)))
+      (if (not (nil? w))
+        (cond
+          ((equal? (dict-get w "kind") "system")
+            (send-to (dict-get w "pid") msg))
+          ((equal? (dict-get w "kind") "projection")
+            (send-to (dict "sys" (dict-get w "source-sys") "pid" (dict-get w "source-pid"))
+              (dict "type" "proj-input" "viewId" (dict-get w "view-id")
+                    "kind" (dict-get msg "kind") "key" (dict-get msg "key")
+                    "text" (dict-get msg "text") "ctrl" (dict-get msg "ctrl") "shift" (dict-get msg "shift"))))
+          (else (send-to (dict-get w "pid") msg)))))))
+
+; ---------- 动作 ----------
+(define (run-action act)
+  (if (nil? act) false
+    (let ((kind (car act)))
+      (cond
+        ((equal? kind 'action)
+          (let ((a (nth act 1)))
+            (cond
+              ((equal? a "sub-new") (ask-sub-new))
+              ((equal? a "spawn") (spawn-app (nth act 2) nil))
+              ((equal? a "refresh") (set! *dirty* true))
+              (else false))))
+        (else false)))))
+
+(define (spawn-app app args)
+  (send-kernel (dict "type" "spawn-app" "app" app "args" (if (nil? args) (dict) args)
+                     "requester" (dict "sys" nil "pid" *my-pid*))))
+
+(define (open-path path)
+  ; 按扩展名选择应用
+  (let ((ext (path-ext path)))
+    (cond
+      ((equal? ext "scene") (spawn-app "player" (dict "path" path)))
+      ((equal? ext "nx") (spawn-app "editor" (dict "path" path)))
+      (else (spawn-app "editor" (dict "path" path))))))
+
+(define (path-ext p)
+  (let ((i (strlen p)))
+    (let ((idx (- i 1)))
+      (while (and (>= idx 0) (not (equal? (substring p idx (+ idx 1)) ".")))
+        (set! idx (- idx 1)))
+      (if (< idx 0) "" (substring p (+ idx 1) i)))))
+
+(define (ask-sub-new)
+  (set! *confirm* (dict "title" "新建子系统" "msg" "将 within 本系统创建直属子系统"
+                        "yes" (list 'action "do-sub-new"))))
+
+(define (confirm-close-win wid)
+  (let ((w (win-get wid)))
+    (if (equal? (dict-get w "kind") "system")
+      (set! *confirm* (dict "title" "关闭系统窗口"
+                            "msg" "将停止该子系统的整棵子树，确定？"
+                            "yes" (list 'action "do-close-win" wid)))
+      (close-win wid))))
+
+(define (notify-resize wid)
+  (let ((w (win-get wid)))
+    (if (not (nil? w))
+      (let ((cr (content-rect w)))
+        (send-to (dict-get w "pid") (dict "type" "window-resized" "wid" wid
+                  "w" (dict-get cr "cw") "h" (dict-get cr "ch"))))
+      false)))
+
+(define (toggle-maximize wid)
+  (let ((w (win-get wid)))
+    (if (dict-get w "maximized")
+      (begin
+        (dict-put! w "maximized" false)
+        (let ((pv (dict-get w "prev")))
+          (if (not (nil? pv))
+            (begin
+              (dict-put! w "x" (dict-get pv "x")) (dict-put! w "y" (dict-get pv "y"))
+              (dict-put! w "w" (dict-get pv "w")) (dict-put! w "h" (dict-get pv "h"))))))
+      (begin
+        (dict-put! w "prev" (dict "x" (dict-get w "x") "y" (dict-get w "y")
+                                  "w" (dict-get w "w") "h" (dict-get w "h")))
+        (dict-put! w "maximized" true)
+        (dict-put! w "x" 0) (dict-put! w "y" 0)
+        (dict-put! w "w" *dw*) (dict-put! w "h" (- *dh* *taskbar-h*))))
+    (set! *dirty* true)
+    (notify-resize wid)))
+
+; ---------- 消息处理 ----------
+(define (handle-message msg)
+  (if (not (dict? msg)) false
+    (let ((t (dict-get msg "type")))
+      (cond
+        ((equal? t "input")
+          (let ((kind (dict-get msg "kind")))
+            (cond
+              ((equal? kind "mouse")
+                (let ((ev (dict-get msg "event")))
+                  (cond
+                    ((equal? ev "down") (on-mouse-down (dict-get msg "x") (dict-get msg "y") (dict-get msg "button")))
+                    ((equal? ev "move") (on-mouse-move (dict-get msg "x") (dict-get msg "y") (dict-get msg "buttons")))
+                    ((equal? ev "up") (on-mouse-up (dict-get msg "x") (dict-get msg "y") (dict-get msg "button")))
+                    ((equal? ev "click") (on-click (dict-get msg "x") (dict-get msg "y") (dict-get msg "button")))
+                    ((equal? ev "dblclick") (on-dblclick (dict-get msg "x") (dict-get msg "y") (dict-get msg "button")))
+                    ((equal? ev "contextmenu") (on-contextmenu (dict-get msg "x") (dict-get msg "y")))
+                    (else false))))
+              ((equal? kind "wheel") (on-wheel (dict-get msg "x") (dict-get msg "y") (dict-get msg "dx") (dict-get msg "dy")))
+              ((equal? kind "key") (on-key msg))
+              ((equal? kind "text") (on-key msg))
+              (else false))))
+        ((equal? t "tick")
+          (set! *clock* (dict-get msg "clock"))
+          (let ((sec (floor (/ *clock* 1000))))
+            (if (not (equal? sec *last-clock-sec*))
+              (begin (set! *last-clock-sec* sec) (set! *dirty* true)))
+            false))
+        ((equal? t "desktop-rect")
+          (set! *dw* (dict-get msg "w"))
+          (set! *dh* (dict-get msg "h"))
+          (set! *dirty* true))
+        ((equal? t "focus")
+          (set! *sys-focused* (dict-get msg "focused"))
+          (set! *dirty* true))
+        ((equal? t "create-window")
+          ; 应用请求创建窗口
+          (let ((wid (create-win (dict-get msg "pid") (dict-get msg "title")
+                                 (dict-get msg "w") (dict-get msg "h")
+                                 (dict-get msg "app") "app" nil)))
+            (send-to (dict-get msg "pid") (dict "type" "window-created" "wid" wid))
+            (send-kernel (dict "type" "window-created" "wid" wid "pid" (dict-get msg "pid")))))
+        ((equal? t "create-system-window")
+          (let ((extra (dict "child-sys" (dict-get msg "childSys"))))
+            (let ((wid (create-win (dict-get msg "pid") (dict-get msg "title")
+                                   520 380 "system" "system" extra)))
+              (send-kernel (dict "type" "window-created" "wid" wid "pid" (dict-get msg "pid")
+                                 "childSys" (dict-get msg "childSys"))))))
+        ((equal? t "create-projection-window")
+          (let ((extra (dict "view-id" (dict-get msg "viewId")
+                             "source-sys" (dict-get msg "sourceSys")
+                             "source-pid" (dict-get msg "sourcePid"))))
+            (let ((wid (create-win (dict-get msg "sourcePid") (dict-get msg "title")
+                                   (dict-get msg "w") (dict-get msg "h") "projection" "projection" extra)))
+              (send-kernel (dict "type" "projection-window-created"
+                                 "viewId" (dict-get msg "viewId") "wid" wid
+                                 "w" (dict-get msg "w") "h" (dict-get msg "h")
+                                 "requester" (dict-get msg "requester"))))))
+        ((equal? t "close-window")
+          (close-win (dict-get msg "wid")))
+        ((equal? t "app-spawned")
+          false)
+        ((equal? t "app-spawn-failed")
+          (set! *confirm* (dict "title" "启动失败" "msg" (dict-get msg "error") "yes" nil))
+          (set! *dirty* true))
+        ((equal? t "drop-files")
+          ; 文件拖放：命中文件管理器窗口则转发，否则存到 /Desktop
+          (let ((wid (hit-win (dict-get msg "x") (dict-get msg "y"))))
+            (if (not (nil? wid))
+              (let ((w (win-get wid)))
+                (if (equal? (dict-get w "app") "fileman")
+                  (dispatch-to-win wid msg (dict-get msg "x") (dict-get msg "y"))
+                  false)))
+            false))
+        ((equal? t "drag-hover")
+          (let ((wid (hit-win (dict-get msg "x") (dict-get msg "y"))))
+            (if (not (nil? wid))
+              (let ((w (win-get wid)))
+                (if (equal? (dict-get w "app") "fileman")
+                  (dispatch-to-win wid msg (dict-get msg "x") (dict-get msg "y"))
+                  false)))
+            false))
+        ((equal? t "do-action")
+          (run-action (dict-get msg "action")))
+        (else false)))))
+
+; 确认对话框的"确定"动作扩展
+(define (run-action2 act)
+  (run-action act))
+
+; 重写 run-action 以支持带参数动作
+(define (run-action act)
+  (if (nil? act) false
+    (let ((kind (car act)))
+      (cond
+        ((equal? kind 'action)
+          (let ((a (nth act 1)))
+            (cond
+              ((equal? a "sub-new") (ask-sub-new))
+              ((equal? a "do-sub-new") (sys-sub-new))
+              ((equal? a "spawn") (spawn-app (nth act 2) nil))
+              ((equal? a "refresh") (set! *dirty* true))
+              ((equal? a "do-close-win") (close-win (nth act 2)))
+              (else false))))
+        (else false)))))
+
+(define (wm-main)
+  (while true
+    (let ((msg (sys-recv)))
+      (handle-message msg))
+    (let ((m2 (sys-try-recv)))
+      (while (not (nil? m2))
+        (handle-message m2)
+        (set! m2 (sys-try-recv))))
+    (redraw)))
+
+(wm-main)

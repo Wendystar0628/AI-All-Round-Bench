@@ -121,7 +121,8 @@ function ranking(f, b) {
         .map((p) => `<span style="--at:${p}">${shown(r1(max * p))}</span>`)
         .join('')}</div>`
     : '';
-  return `<ol class="rank-list">${items.map(row).join('')}</ol>${axis}`;
+  const notice = say(f.notice);
+  return `${notice ? `<p class="rank-notice">${esc(notice)}</p>` : ''}<ol class="rank-list">${items.map(row).join('')}</ol>${axis}`;
 }
 
 // One drawing per feature kind. A new kind (e.g. a gallery for a showcase topic) is one more entry here.

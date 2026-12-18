@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
 import json
+import os
 from pathlib import Path
 import posixpath
 import re
@@ -71,8 +72,38 @@ def load_confirmed(ctx):
     return read_json(ctx.project / 'publish' / 'confirmed.json')
 
 
-def save_confirmed(ctx, data):
-    write_json(ctx.project / 'publish' / 'confirmed.json', data)
+def confirmed_registry(ctx, snapshot):
+    """A URL id may be reassigned. Never attach the old owner's results to its successor."""
+    public = {entry['id']: entry for entry in registry(ctx)}
+    confirmed = set()
+    for saved in snapshot['models']:
+        mid = saved['id']
+        if mid not in public:
+            continue
+        entry = public[mid]
+        if saved.get('key') != entry['key'] or mid in confirmed:
+            raise SystemExit(f'{ctx.topic.id} 确认快照中的 {mid} 重复或与现有型号不符，请核对后再发布')
+        confirmed.add(mid)
+    return {mid: entry for mid, entry in public.items() if mid in confirmed}
+
+
+def save_confirmed(ctx, data, model):
+    """Write the confirmation first. If the registration is locked, restore the old snapshot."""
+    participants = ctx.topic.content_dir / '参测.json'
+    registration = layout.read_registry(participants)
+    audit = registration[model].pop('audit', None)
+    path = ctx.project / 'publish' / 'confirmed.json'
+    old = path.read_bytes() if path.exists() else None
+    write_json(path, data)
+    if audit is not None:
+        try:
+            write_json(participants, registration)
+        except BaseException:
+            if old is None:
+                path.unlink(missing_ok=True)
+            else:
+                _replace_bytes(path, old)
+            raise
 
 
 def read_json(path):
@@ -83,14 +114,28 @@ def write_json(path, data):
     content = json.dumps(data, ensure_ascii=False, indent=2) + '\n'
     if path.is_file() and path.read_text(encoding='utf-8') == content:
         return
+    _replace_bytes(path, content.replace('\n', os.linesep).encode('utf-8'))
+
+
+def _replace_bytes(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
-    stream = tempfile.NamedTemporaryFile(dir=path.parent, suffix='.tmp', delete=False,
-                                         mode='w', encoding='utf-8')
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, suffix='.tmp', delete=False)
     tmp = Path(stream.name)
     try:
         with stream:
             stream.write(content)
-        tmp.replace(path)
+        try:
+            tmp.replace(path)
+        except PermissionError as exc:
+            if (os.name != 'nt' or exc.winerror != 5 or path.parent.name != 'data-local'
+                    or not path.is_file() or path.is_symlink()):
+                raise
+            # A live preview file can reject MoveFileExW while still allowing
+            # ReplaceFileW, which preserves the existing file's ACL. Never truncate it.
+            import ctypes
+            replace = ctypes.WinDLL('kernel32', use_last_error=True).ReplaceFileW
+            if not replace(str(path.absolute()), str(tmp.absolute()), None, 0, None, None):
+                raise ctypes.WinError(ctypes.get_last_error()) from exc
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -108,6 +153,8 @@ def public_fields(data, fields):
 
 def public_cost(cost):
     out = public_fields(cost, ('cny', 'basis', 'tokens', 'tasks', 'method', 'api_usd', 'api_cny', 'tps'))
+    if out.get('api_cny') is not None and cost.get('api_period') == 'offpeak':
+        out['api_period'] = 'offpeak'
     if 'plan' in cost:
         out['plan'] = (public_fields(cost['plan'], ('name', 'name_en', 'price', 'currency', 'period', 'credits'))
                        if isinstance(cost['plan'], dict) else None)

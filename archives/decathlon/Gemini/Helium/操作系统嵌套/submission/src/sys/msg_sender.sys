@@ -1,0 +1,22 @@
+// 预置示例程序：消息发送
+// 位置: /programs/msg_sender.sys
+// 参数: [目标PID, 发送条数, 消息前缀]
+
+let args = syscall("get_args");
+let targetPid = (args && len(args) > 0) ? toStr(args[0]) : "2";
+let count = (args && len(args) > 1) ? toNum(args[1]) : 5;
+let prefix = (args && len(args) > 2) ? toStr(args[2]) : "你好";
+
+let i = 1;
+while (i <= count) {
+  let payload = prefix + " #" + toStr(i);
+  let r = syscall("send", targetPid, payload);
+  if (r && r.ok) {
+    syscall("print", "已发送 -> PID " + targetPid + ": " + payload);
+  } else {
+    syscall("print", "发送失败: " + (r && r.error ? r.error : "未知错误"));
+  }
+  syscall("sleep", 300);
+  i++;
+}
+return "done:" + toStr(count);

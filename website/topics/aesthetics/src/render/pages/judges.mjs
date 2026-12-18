@@ -1,6 +1,6 @@
 // 评委（judges/）：评委登场的网页版。三位各一整屏宽的一段，排法分开她们：
-//   GPT 6.2 Sol      中轴对称的「仪器铭牌」：一道笔直的观测缝里是冷的夜和远处一颗星；地平线在她眼睛的高度横贯全屏，
-//                    刻度只在她两侧一小段，右端停着最远的一颗星；身后对称的幽灵大字 S O L，她挡住中间的 O；名字是拉开字距的 Didone 大写。
+//   GPT 6.3 Astra    中轴对称的「仪器铭牌」：一道笔直的观测缝里是冷的夜和远处一颗星；地平线在她眼睛的高度横贯全屏，
+//                    刻度只在她两侧一小段，右端停着最远的一颗星；身后对称的幽灵大字（系列名拆成字母，现在是 A S T R A），她挡住中间那个字母；名字是拉开字距的 Didone 大写。
 //   Claude Opus 5.5  一张书页：左边是版心（首字母 O 两行半深，碗里收着 CLAUDE 的小型大写，后接斜体的 pus 和小号的 5.5），
 //                    自我介绍像一段题记、前引号挂在版心之外，页脚一个页码；版心和她之间一根竖直的订口线，顶上垂下一条锈色书签带；
 //                    她站在右边的拱窗前，窗里是松烟青的天，一盏暖色的读书灯从左上来。
@@ -12,7 +12,7 @@
 import { esc, pad2 } from '../context.mjs';
 import { figure, glint } from '../parts.mjs';
 
-/** 评委名拆成三段：系列名（最后一个带字母的词）、它前面的、它后面的。GPT 6.2 Sol → [GPT 6.2, Sol, ''] */
+/** 评委名拆成三段：系列名（最后一个带字母的词）、它前面的、它后面的。GPT 6.3 Astra → [GPT 6.3, Astra, ''] */
 function nameParts(name) {
   const words = name.split(/\s+/);
   let k = words.length - 1;
@@ -56,7 +56,7 @@ function gpt(ctx, j, intro) {
   const ticks = Array.from({ length: 13 }, (_, i) => `<i style="--k:${i - 6}"></i>`).join('');
   return `<div class="jd-scene">
       <i class="jd-slit" aria-hidden="true"><i class="far">${glint(7)}</i></i>
-      <p class="jd-ghost" aria-hidden="true">${ghost}</p>
+      <p class="jd-ghost" aria-hidden="true" style="--n:${[...series].length}">${ghost}</p>
       <div class="jd-horizon" aria-hidden="true"><i class="line"></i><span class="ticks">${ticks}</span><span class="lab"><i>0°00′</i><b>${esc(ctx.t('judges.horizon'))}</b></span><span class="end">${glint(9)}</span></div>
       <i class="jd-drop" aria-hidden="true"></i>
       ${portrait(ctx, j)}

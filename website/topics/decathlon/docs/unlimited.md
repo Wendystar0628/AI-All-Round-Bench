@@ -13,6 +13,12 @@
 - 用时：`report.md`（`run.py report` 生成）每题的「原作答」「合计」分钟；没有重开的题用主线用量记录的作答时间（`usage.task_runtime`），总用时等于它。型号的 `time` 是 13 题合计，`ratio` = 合计总用时 ÷ 合计限时作答用时；每题 `task_time` 同样算。
 - 形状：`{ updated, cap_minutes, order, scores: { <id>: { total, kinds, categories, tasks, status, done, rank, category_ranks, task_ranks, main, gain, time, task_time } } }`。名次只在这些型号之间排。
 
+## 本地分批预览
+
+在本机不限时登记表中给型号设置 `local_preview: true`，可将它加入 `data-local/unlimited.json`。首题出分后显示进度和已有单题，缺项留空。类别和题型的所有分项齐全后才显示对应小计，13 题齐全后才显示总分、总涨幅和名次。单题用时来自本机报告，整套用时齐全后才进入整套用时图。
+
+此设置仅供本机预览。正式导出仍按已开放期号、确认的参测名单、完整成绩和用时筛选。
+
 ## 页面
 
 从上到下：

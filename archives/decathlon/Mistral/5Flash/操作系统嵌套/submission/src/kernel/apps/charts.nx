@@ -1,0 +1,467 @@
+; =====================================================================
+; 图表工作台 (charts.nx) — 子系统应用程序
+; 从根系统电子表格建立实时数据连接，生成分组柱状图/折线图。
+; 数据接收由独立的 chartrecv 进程负责，本程序负责图表绘制与交互。
+; 支持图表类型切换、投送、断开重连。
+; =====================================================================
+
+(sys-load "/System/ui.nx")
+
+(define *wid* nil)
+(define *my-pid* my-pid)
+(define *wm* wm-pid)
+(define *my-sys* my-sys-id)
+(define *recv-pid* nil)
+
+; 连接参数
+(define *doc-path* "/Demo/sample.sheet")
+(define *range-text* "A1:D4")
+(define *label-col* "A")
+(define *value-cols* "D")
+(define *conn-state* "disconnected")
+(define *conn-note* "")
+
+; 图表数据
+(define *values* nil)          ; 二维数组
+(define *version* -1)
+(define *workbook-name* "")
+(define *chart-type* "bar")    ; bar | line
+(define *status* "就绪")
+(define *focus-field* nil)     ; doc | range | label | values
+(define *workbooks* (list))    ; 可用工作簿列表
+
+; 投送
+(define *proj-view* nil)
+(define *proj-w* 0)
+(define *proj-h* 0)
+
+(define *win-w* 640)
+(define *win-h* 480)
+(define *toolbar-h* 30)
+(define *toolbar2-h* 26)
+(define *status-h* 22)
+
+(define *c-bg* "#141f2e")
+(define *c-panel* "#1e2c42")
+(define *c-panel2* "#2a3a56")
+(define *c-border* "#3a5a7a")
+(define *c-accent* "#4fc3f7")
+(define *c-accent2* "#f2c230")
+(define *c-text* "#e8f0f8")
+(define *c-dim* "#8aa0b8")
+(define *c-danger* "#e05a5a")
+(define *c-ok* "#5ac98a")
+(define *series-colors* (list "#4fc3f7" "#f2c230" "#e07a5f" "#5ac98a" "#c792ea" "#ef6aa0"))
+
+; ---------- 地址解析 ----------
+(define (col-to-num col)
+  (let ((n 0))
+    (dotimes (i (strlen col))
+      (let ((code (char-at col i)))
+        (set! n (+ (* n 26) (- code 64)))))
+    n))
+
+(define (parse-addr addr)
+  ; "A1" -> (col row)，失败返回 nil
+  (let ((i 0) (n (strlen addr)))
+    (let ((col ""))
+      (while (and (< i n) (>= (char-at addr i) 65) (<= (char-at addr i) 90))
+        (set! col (concat col (substring addr i (+ i 1))))
+        (set! i (+ i 1)))
+      (if (equal? col "") nil
+        (let ((row-str (substring addr i n)))
+          (let ((row (string->number row-str)))
+            (if (nil? row) nil
+              (list (col-to-num col) row))))))))
+
+(define (parse-range text)
+  ; "A1:D4" -> (c1 r1 c2 r2)
+  (let ((parts (str-split text ":")))
+    (if (equal? (length parts) 1)
+      (let ((a (parse-addr (nth parts 0))))
+        (if (nil? a) nil (list (nth a 0) (nth a 1) (nth a 0) (nth a 1))))
+      (let ((a (parse-addr (nth parts 0)))
+            (b (parse-addr (nth parts 1))))
+        (if (or (nil? a) (nil? b)) nil
+          (list (min (nth a 0) (nth b 0)) (min (nth a 1) (nth b 1))
+                (max (nth a 0) (nth b 0)) (max (nth a 1) (nth b 1))))))))
+
+(define (parse-col-list text)
+  ; "B,D" -> (2 4)
+  (let ((parts (str-split text ",")))
+    (let ((out (list)))
+      (dotimes (i (length parts))
+        (let ((c (col-to-num (str-trim (nth parts i)))))
+          (if (> c 0) (list-add! out c) false)))
+      out)))
+
+; ---------- 连接控制 ----------
+(define (do-connect)
+  (let ((rg (parse-range *range-text*)))
+    (if (nil? rg)
+      (set! *status* "区域格式错误，应为 A1:D4")
+      (begin
+        (set! *conn-state* "connecting")
+        (set! *conn-note* "")
+        (if (not (nil? *recv-pid*))
+          (sys-send *recv-pid* (dict "type" "connect" "docPath" *doc-path*
+                                     "range" *range-text* "labelCol" *label-col*
+                                     "valueCols" *value-cols*))
+          false)
+        (set! *status* "连接请求已发送…")))))
+
+(define (do-disconnect)
+  (if (not (nil? *recv-pid*)) (sys-send *recv-pid* (dict "type" "disconnect")) false)
+  (set! *conn-state* "disconnected")
+  (set! *status* "已断开，保留最后图表"))
+
+(define (do-reconnect)
+  (if (not (nil? *recv-pid*)) (sys-send *recv-pid* (dict "type" "reconnect")) false)
+  (set! *status* "重新连接中…"))
+
+(define (do-toggle-type)
+  (set! *chart-type* (if (equal? *chart-type* "bar") "line" "bar"))
+  (set! *status* (concat "图表类型: " (if (equal? *chart-type* "bar") "柱状图" "折线图"))))
+
+(define (do-refresh-workbooks)
+  (sys-send (dict "sys" "outer" "service" "sheet-hub") (dict "type" "sheet-list-workbooks")))
+
+(define (do-cycle-doc)
+  ; 循环切换可用工作簿
+  (if (> (length *workbooks*) 0)
+    (let ((idx 0))
+      (dotimes (i (length *workbooks*))
+        (if (equal? (dict-get (nth *workbooks* i) "path") *doc-path*) (set! idx i) false))
+      (let ((next (nth *workbooks* (mod (+ idx 1) (length *workbooks*)))))
+        (set! *doc-path* (dict-get next "path" *doc-path*))
+        (set! *status* (concat "工作簿: " *doc-path*))))
+    (do-refresh-workbooks)))
+
+; ---------- 投送 ----------
+(define (do-project)
+  (if (nil? *proj-view*)
+    (let ((view-id (concat *my-sys* "-chart-" (number->string *my-pid*))))
+      (set! *proj-view* view-id)
+      (sys-project view-id "outer" "图表工作台" 560 420 "main" "charts" "charts")
+      (set! *status* "投送请求已发送"))
+    (sys-project *proj-view* "outer" "图表工作台" *proj-w* *proj-h* "main" "charts" "charts")))
+
+; ---------- 数据提取 ----------
+(define (cell-at row-idx col-idx c1)
+  ; 取 values 中第 row-idx 行（相对范围首行）、第 col-idx 列（绝对列号）的单元格
+  (if (nil? *values*) nil
+    (let ((row (nth *values* row-idx)))
+      (if (nil? row) nil
+        (let ((ci (- col-idx c1)))
+          (if (or (< ci 0) (>= ci (length row))) nil (nth row ci)))))))
+
+(define (extract-labels rg label-idx)
+  (let ((r1 (nth rg 1)) (r2 (nth rg 3)) (c1 (nth rg 0)))
+    (let ((labels (list)))
+      (let ((ri (if (> r2 r1) (+ r1 1) r1)))
+        (while (<= ri r2)
+          (let ((cell (cell-at (- ri r1) label-idx c1)))
+            (list-add! labels (cond
+              ((nil? cell) "")
+              ((number? cell) (number->string cell))
+              (else cell))))
+          (set! ri (+ ri 1))))
+      labels)))
+
+(define (extract-one-series vc rg)
+  (let ((r1 (nth rg 1)) (r2 (nth rg 3)) (c1 (nth rg 0)) (c2 (nth rg 2)))
+    (let ((vals (list)) (name (concat "列" (number->string vc))))
+      (let ((ri (if (> r2 r1) (+ r1 1) r1)))
+        (while (<= ri r2)
+          (let ((cell (cell-at (- ri r1) vc c1)))
+            (list-add! vals (if (number? cell) cell 0)))
+          (set! ri (+ ri 1))))
+      ; 系列名取首行表头
+      (if (and (>= vc c1) (<= vc c2))
+        (let ((hcell (cell-at 0 vc c1)))
+          (if (not (nil? hcell))
+            (set! name (if (number? hcell) (number->string hcell) hcell))
+            false))
+        false)
+      (list name vals))))
+
+(define (extract-series)
+  (if (nil? *values*) (list (list) (list))
+    (let ((rg (parse-range *range-text*)))
+      (if (nil? rg) (list (list) (list))
+        (let ((label-idx (col-to-num *label-col*))
+              (vcols (parse-col-list *value-cols*)))
+          (let ((labels (extract-labels rg label-idx))
+                (series (list)))
+            (dotimes (vi (length vcols))
+              (list-add! series (extract-one-series (nth vcols vi) rg)))
+            (list labels series)))))))
+
+; ---------- 绘制 ----------
+(define (build-cmds w h proj?)
+  (let ((cmds (list)))
+    (list-add! cmds (ui-rect 0 0 w h *c-bg* nil 0 0))
+    ; 工具栏 1
+    (list-add! cmds (ui-rect 0 0 w *toolbar-h* *c-panel* nil 0 0))
+    (draw-btn cmds 6 5 56 20 "工作簿" *c-panel2* *c-text*)
+    (list-add! cmds (ui-text 68 19 *doc-path* *c-accent* 10 "left"))
+    (draw-btn cmds (- w 108) 5 50 20 "连接" (if (equal? *conn-state* "active") *c-ok* *c-accent*) "#06121c")
+    (draw-btn cmds (- w 52) 5 46 20 "断开" *c-panel2* *c-text*)
+    ; 工具栏 2
+    (list-add! cmds (ui-rect 0 *toolbar-h* w *toolbar2-h* *c-panel* nil 0 0))
+    (list-add! cmds (ui-text 8 (+ *toolbar-h* 17) "区域" *c-dim* 10 "left"))
+    (list-add! cmds (ui-rect 40 (+ *toolbar-h* 4) 70 18 (if (equal? *focus-field* "range") *c-panel2* *c-bg*) *c-border* 1 3))
+    (list-add! cmds (ui-text 44 (+ *toolbar-h* 17) *range-text* *c-text* 10 "left"))
+    (list-add! cmds (ui-text 118 (+ *toolbar-h* 17) "标签列" *c-dim* 10 "left"))
+    (list-add! cmds (ui-rect 158 (+ *toolbar-h* 4) 34 18 (if (equal? *focus-field* "label") *c-panel2* *c-bg*) *c-border* 1 3))
+    (list-add! cmds (ui-text 162 (+ *toolbar-h* 17) *label-col* *c-text* 10 "left"))
+    (list-add! cmds (ui-text 200 (+ *toolbar-h* 17) "数值列" *c-dim* 10 "left"))
+    (list-add! cmds (ui-rect 244 (+ *toolbar-h* 4) 60 18 (if (equal? *focus-field* "values") *c-panel2* *c-bg*) *c-border* 1 3))
+    (list-add! cmds (ui-text 248 (+ *toolbar-h* 17) *value-cols* *c-text* 10 "left"))
+    (draw-btn cmds 312 (+ *toolbar-h* 3) 56 20 (if (equal? *chart-type* "bar") "柱状图" "折线图") *c-panel2* *c-text*)
+    (draw-btn cmds 372 (+ *toolbar-h* 3) 46 20 "重连" *c-panel2* *c-text*)
+    (draw-btn cmds (- w 108) (+ *toolbar-h* 3) 50 20 "投送" (if (nil? *proj-view*) *c-panel2* *c-accent*) (if (nil? *proj-view*) *c-text* "#06121c"))
+    (draw-btn cmds (- w 52) (+ *toolbar-h* 3) 46 20 "工作表" *c-panel2* *c-text*)
+    ; 图表区
+    (let ((cy0 (+ *toolbar-h* *toolbar2-h*)))
+      (let ((ch (- h cy0 *status-h* 10)))
+        (draw-chart cmds 10 cy0 (- w 20) ch)))
+    ; 状态栏
+    (list-add! cmds (ui-rect 0 (- h *status-h*) w *status-h* *c-panel* nil 0 0))
+    (list-add! cmds (ui-text 8 (- h 7)
+      (concat "连接: " *conn-state* (if (equal? *conn-note* "") "" (concat " · " *conn-note*))
+              " · v" (number->string *version*) " · " *status*)
+      (if (equal? *conn-state* "active") *c-ok* (if (equal? *conn-state* "source-closed") *c-danger* *c-dim*)) 10 "left"))
+    cmds))
+
+(define (draw-btn cmds x y w h label color textcolor)
+  (list-add! cmds (ui-rect x y w h color *c-border* 1 4))
+  (list-add! cmds (ui-text (+ x (floor (/ w 2))) (+ y 14) label textcolor 10 "center")))
+
+(define (chart-vmax series)
+  (let ((vmax 0))
+    (dotimes (si (length series))
+      (let ((vals (nth (nth series si) 1)))
+        (dotimes (i (length vals))
+          (let ((v (nth vals i)))
+            (if (> v vmax) (set! vmax v) false)))))
+    (if (equal? vmax 0) 1 vmax)))
+
+(define (chart-vmin series)
+  (let ((vmin 0))
+    (dotimes (si (length series))
+      (let ((vals (nth (nth series si) 1)))
+        (dotimes (i (length vals))
+          (let ((v (nth vals i)))
+            (if (< v vmin) (set! vmin v) false)))))
+    vmin))
+
+(define (draw-grid cmds px py pw ph vmin vmax)
+  (dotimes (g 5)
+    (let ((gy (+ py (* ph (/ g 4))))
+          (gv (+ vmin (* (- vmax vmin) (- 1 (/ g 4))))))
+      (list-add! cmds (list 'line px gy (+ px pw) gy *c-border* 1))
+      (list-add! cmds (ui-text (- px 6) (+ gy 4) (number->string (floor gv)) *c-dim* 9 "right")))))
+
+(define (draw-legend cmds x y series)
+  (let ((lx x))
+    (dotimes (si (length series))
+      (let ((color (nth *series-colors* (mod si (length *series-colors*)))))
+        (list-add! cmds (ui-rect lx y 10 10 color nil 0 2))
+        (list-add! cmds (ui-text (+ lx 14) (+ y 9) (nth (nth series si) 0) *c-dim* 10 "left"))
+        (set! lx (+ lx 90))))))
+
+(define (draw-bar-series cmds px py pw ph vals color si nseries n vmin vmax)
+  (let ((group-w (/ pw n)))
+    (let ((bw (/ (* group-w 0.7) nseries)))
+      (dotimes (i n)
+        (let ((v (nth vals i)))
+          (let ((bh (* ph (/ (- v vmin) (- vmax vmin)))))
+            (let ((bx (+ px (* i group-w) (* group-w 0.15) (* si bw))))
+              (list-add! cmds (ui-rect bx (- (+ py ph) bh) bw bh color nil 0 2))
+              (list-add! cmds (ui-text (+ bx (/ bw 2)) (- (+ py ph) bh 4) (number->string v) *c-text* 9 "center")))))))))
+
+(define (draw-line-series cmds px py pw ph vals color n vmin vmax)
+  (let ((pts (list)))
+    (dotimes (i n)
+      (let ((v (nth vals i)))
+        (let ((pxi (+ px (* pw (/ i (max 1 (- n 1))))))
+              (pyi (- (+ py ph) (* ph (/ (- v vmin) (- vmax vmin))))))
+          (list-add! pts (list pxi pyi)))))
+    (list-add! cmds (list 'poly pts nil color 2))
+    (dotimes (i (length pts))
+      (let ((pt (nth pts i)))
+        (list-add! cmds (list 'circle (nth pt 0) (nth pt 1) 3 color nil 0))))))
+
+(define (draw-x-labels cmds px py pw labels n)
+  (dotimes (i n)
+    (let ((lx (if (equal? *chart-type* "bar")
+                (+ px (* (/ pw n) i) (/ (/ pw n) 2))
+                (+ px (* pw (/ i (max 1 (- n 1))))))))
+      (list-add! cmds (ui-text lx (+ py 14) (nth labels i) *c-dim* 9 "center")))))
+
+(define (draw-chart cmds x y w h)
+  (let ((data (extract-series)))
+    (let ((labels (nth data 0)) (series (nth data 1)))
+      (list-add! cmds (ui-rect x y w h *c-panel* *c-border* 1 6))
+      (list-add! cmds (ui-text (+ x 10) (+ y 18) (concat *workbook-name* "  " *range-text*) *c-text* 12 "left"))
+      (if (equal? (length series) 0)
+        (list-add! cmds (ui-text (+ x 10) (+ y 44) "尚无数据：请连接工作簿并选择区域" *c-dim* 11 "left"))
+        (draw-chart-plot cmds x y w h labels series)))))
+
+(define (draw-chart-plot cmds x y w h labels series)
+  (let ((px (+ x 46)) (py (+ y 30)) (pw (- w 70)) (ph (- h 86)))
+    (let ((vmax (chart-vmax series)) (vmin (chart-vmin series)))
+      (if (equal? vmax vmin) (set! vmax (+ vmin 1)) false)
+      (draw-grid cmds px py pw ph vmin vmax)
+      (let ((n (length labels)))
+        (if (> n 0)
+          (begin
+            (dotimes (si (length series))
+              (let ((vals (nth (nth series si) 1))
+                    (color (nth *series-colors* (mod si (length *series-colors*)))))
+                (if (equal? *chart-type* "bar")
+                  (draw-bar-series cmds px py pw ph vals color si (length series) n vmin vmax)
+                  (draw-line-series cmds px py pw ph vals color n vmin vmax))))
+            (draw-x-labels cmds px (+ py ph) pw labels n))
+          false))
+      (draw-legend cmds (+ x 10) (- (+ y h) 18) series))))
+
+(define (redraw)
+  (if (not (nil? *wid*))
+    (sys-draw (dict "window" *wid*) (build-cmds *win-w* *win-h* false)))
+  (if (not (nil? *proj-view*))
+    (if (> *proj-w* 0)
+      (sys-draw (dict "view" *proj-view*) (build-cmds *proj-w* *proj-h* true))
+      false)
+    false))
+
+; ---------- 输入 ----------
+(define (on-mouse-down x y button)
+  (cond
+    ((<= y *toolbar-h*)
+      (cond
+        ((and (>= x 6) (<= x 62)) (do-cycle-doc))
+        ((and (>= x (- *win-w* 108)) (<= x (- *win-w* 58))) (do-connect))
+        ((and (>= x (- *win-w* 52)) (<= x (- *win-w* 6))) (do-disconnect))
+        (else false)))
+    ((<= y (+ *toolbar-h* *toolbar2-h*))
+      (cond
+        ((and (>= x 40) (<= x 110)) (set! *focus-field* "range"))
+        ((and (>= x 158) (<= x 192)) (set! *focus-field* "label"))
+        ((and (>= x 244) (<= x 304)) (set! *focus-field* "values"))
+        ((and (>= x 312) (<= x 368)) (do-toggle-type))
+        ((and (>= x 372) (<= x 418)) (do-reconnect))
+        ((and (>= x (- *win-w* 108)) (<= x (- *win-w* 58))) (do-project))
+        ((and (>= x (- *win-w* 52)) (<= x (- *win-w* 6))) (do-refresh-workbooks))
+        (else (set! *focus-field* nil))))
+    (else false)))
+
+(define (on-key msg)
+  (let ((k (dict-get msg "key")))
+    (cond
+      ((equal? k "Escape") (set! *focus-field* nil))
+      ((equal? k "Enter") (if (equal? *focus-field* "range") (do-connect) false))
+      ((equal? k "Backspace")
+        (cond
+          ((equal? *focus-field* "range") (if (> (strlen *range-text*) 0) (set! *range-text* (substring *range-text* 0 (- (strlen *range-text*) 1))) false))
+          ((equal? *focus-field* "label") (if (> (strlen *label-col*) 0) (set! *label-col* (substring *label-col* 0 (- (strlen *label-col*) 1))) false))
+          ((equal? *focus-field* "values") (if (> (strlen *value-cols*) 0) (set! *value-cols* (substring *value-cols* 0 (- (strlen *value-cols*) 1))) false))
+          ((equal? *focus-field* "doc") (if (> (strlen *doc-path*) 0) (set! *doc-path* (substring *doc-path* 0 (- (strlen *doc-path*) 1))) false))
+          (else false)))
+      (else false))))
+
+(define (on-text msg)
+  (let ((s (dict-get msg "text")))
+    (cond
+      ((equal? *focus-field* "range") (set! *range-text* (concat *range-text* s)))
+      ((equal? *focus-field* "label") (set! *label-col* (concat *label-col* s)))
+      ((equal? *focus-field* "values") (set! *value-cols* (concat *value-cols* s)))
+      ((equal? *focus-field* "doc") (set! *doc-path* (concat *doc-path* s)))
+      (else false))))
+
+; ---------- 消息 ----------
+(define (handle-message msg)
+  (if (not (dict? msg)) false
+    (let ((t (dict-get msg "type")))
+      (cond
+        ((equal? t "window-sized")
+          (set! *win-w* (dict-get msg "w" *win-w*))
+          (set! *win-h* (dict-get msg "h" *win-h*))
+          (set! *wid* (dict-get msg "wid" *wid*)))
+        ((equal? t "window-resized")
+          (set! *win-w* (dict-get msg "w" *win-w*))
+          (set! *win-h* (dict-get msg "h" *win-h*)))
+        ((equal? t "window-created")
+          (set! *wid* (dict-get msg "wid"))
+          (set! *recv-pid* (sys-spawn-pid "/System/apps/chartrecv.nx"))
+          (if (not (nil? *recv-pid*))
+            (sys-send *recv-pid* (dict "type" "init" "chart-pid" *my-pid*))
+            false)
+          (sys-send 0 (dict "type" "app-register" "pid" *my-pid* "app" "charts" "wid" *wid*
+                            "sourceTitle" *workbook-name* "range" *range-text*
+                            "chartType" *chart-type* "connectionState" *conn-state*))
+          (do-refresh-workbooks))
+        ((equal? t "input")
+          (let ((kind (dict-get msg "kind")))
+            (cond
+              ((equal? kind "mouse")
+                (let ((ev (dict-get msg "event")))
+                  (if (equal? ev "down") (on-mouse-down (dict-get msg "x") (dict-get msg "y") (dict-get msg "button")) false)))
+              ((equal? kind "key") (on-key msg))
+              ((equal? kind "text") (on-text msg))
+              (else false))))
+        ((equal? t "chart-data")
+          (set! *values* (dict-get msg "values" nil))
+          (set! *version* (dict-get msg "version" 0))
+          (set! *workbook-name* (dict-get msg "workbookName" ""))
+          (set! *range-text* (dict-get msg "range" *range-text*))
+          (set! *label-col* (dict-get msg "labelCol" *label-col*))
+          (set! *value-cols* (dict-get msg "valueCols" *value-cols*))
+          (set! *status* (concat "已更新 v" (number->string *version*)))
+          (sys-send 0 (dict "type" "app-register" "pid" *my-pid* "app" "charts" "wid" *wid*
+                            "sourceTitle" *workbook-name* "range" *range-text*
+                            "chartType" *chart-type* "connectionState" *conn-state*)))
+        ((equal? t "conn-state")
+          (set! *conn-state* (dict-get msg "state" *conn-state*))
+          (set! *conn-note* (dict-get msg "note" ""))
+          (sys-send 0 (dict "type" "app-register" "pid" *my-pid* "app" "charts" "wid" *wid*
+                            "sourceTitle" *workbook-name* "range" *range-text*
+                            "chartType" *chart-type* "connectionState" *conn-state*)))
+        ((equal? t "sheet-workbooks")
+          (set! *workbooks* (dict-get msg "workbooks" (list))))
+        ((equal? t "project-created")
+          (set! *proj-view* (dict-get msg "viewId" *proj-view*))
+          (set! *proj-w* (dict-get msg "width" 560))
+          (set! *proj-h* (dict-get msg "height" 420))
+          (set! *status* "投送已创建"))
+        ((equal? t "project-resized")
+          (set! *proj-w* (dict-get msg "width" *proj-w*))
+          (set! *proj-h* (dict-get msg "height" *proj-h*)))
+        ((equal? t "project-closed")
+          (set! *proj-view* nil))
+        ((equal? t "proj-input")
+          (let ((kind (dict-get msg "kind")))
+            (if (and (equal? kind "mouse") (equal? (dict-get msg "event") "down"))
+              (on-mouse-down (dict-get msg "x") (dict-get msg "y") (dict-get msg "button"))
+              false)))
+        (else false)))))
+
+; 辅助：通过 sys-spawn 启动接收进程并取 pid
+(define (sys-spawn-pid path)
+  (let ((r (sys-spawn path (list))))
+    (if (dict-get r "ok") (dict-get r "pid") nil)))
+
+(define (app-main)
+  (sys-send *wm* (dict "type" "create-window" "pid" *my-pid* "title" "图表工作台"
+                       "w" *win-w* "h" *win-h* "app" "charts"))
+  (while true
+    (let ((msg (sys-recv)))
+      (handle-message msg))
+    (let ((m2 (sys-try-recv)))
+      (while (not (nil? m2))
+        (handle-message m2)
+        (set! m2 (sys-try-recv))))
+    (redraw)))
+
+(app-main)

@@ -584,6 +584,7 @@ export function createFrontier({ data, weights }) {
     svg: svg.node(),
     update: (o) => draw(o),
     front: () => front,
+    isTotal: () => by === 'total',
     measureName: () => nameOf(by),
   };
 }

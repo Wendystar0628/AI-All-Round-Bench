@@ -1,0 +1,73 @@
+; =====================================================================
+; 编译器程序 (compiler.nx) — 系统内的普通程序
+; 把程序源文件转成可执行形式（AST），并进行常量折叠优化。
+; 解析工作通过 sys-parse 系统调用逐级向上委托，最终由宿主执行环境完成；
+; 本程序负责优化与封装。内核启动程序时把源码交给本程序取得编译结果。
+; 修改本文件后，此后启动的程序按新编译器规则编译。
+; =====================================================================
+
+; ---------- 常量折叠优化 ----------
+(define (foldable-op? s)
+  (or (equal? s '+) (equal? s '-) (equal? s '*) (equal? s '/)))
+
+(define (all-numbers? lst)
+  (let ((ok true))
+    (dotimes (i (length lst))
+      (if (not (number? (nth lst i))) (set! ok false)))
+    ok))
+
+(define (apply-plus args)
+  (let ((t 0)) (dotimes (i (length args)) (set! t (+ t (nth args i)))) t))
+(define (apply-minus args)
+  (if (equal? (length args) 1) (- (nth args 0))
+    (let ((t (nth args 0)))
+      (dotimes (i (- (length args) 1)) (set! t (- t (nth args (+ i 1)))))
+      t)))
+(define (apply-times args)
+  (let ((t 1)) (dotimes (i (length args)) (set! t (* t (nth args i)))) t))
+(define (apply-div args)
+  (let ((t (nth args 0)) (bad false))
+    (dotimes (i (- (length args) 1))
+      (let ((d (nth args (+ i 1))))
+        (if (equal? d 0) (set! bad true) (set! t (/ t d)))))
+    (if bad nil t)))
+
+(define (apply-op op args)
+  (cond
+    ((equal? op '+) (apply-plus args))
+    ((equal? op '-) (apply-minus args))
+    ((equal? op '*) (apply-times args))
+    ((equal? op '/) (apply-div args))
+    (else nil)))
+
+(define (optimize form)
+  (if (not (list? form)) form
+    (if (equal? (length form) 0) form
+      (let ((head (car form)))
+        (if (and (sym? head) (foldable-op? head))
+          (let ((args (list)))
+            (dotimes (i (- (length form) 1))
+              (list-add! args (optimize (nth form (+ i 1)))))
+            (if (all-numbers? args)
+              (let ((r (apply-op head args)))
+                (if (nil? r) (cons head args) r))
+              (cons head args)))
+          (let ((out (list)))
+            (dotimes (i (length form))
+              (list-add! out (optimize (nth form i))))
+            out))))))
+
+; ---------- 编译主流程 ----------
+(define (compile-main)
+  (let ((src (sys-recv)))
+    (if (not (string? src))
+      (sys-send 0 (dict "ok" false "error" "编译器收到的不是源码文本"))
+      (let ((forms (sys-parse src)))
+        (if (dict? forms)
+          (sys-send 0 (dict "ok" false "error" (dict-get forms "error")))
+          (let ((optimized (list)))
+            (dotimes (i (length forms))
+              (list-add! optimized (optimize (nth forms i))))
+            (sys-send 0 (dict "ok" true "forms" optimized))))))))
+
+(compile-main)

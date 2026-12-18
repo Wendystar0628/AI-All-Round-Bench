@@ -1,0 +1,14 @@
+// 预置示例程序：消息接收
+// 位置: /programs/msg_receiver.sys
+// 说明: 阻塞等待消息到达，按接收顺序输出消息值，可用于检验内核消息投递规则。
+
+let myPid = syscall("self");
+syscall("print", "消息接收器就绪，PID = " + toStr(myPid));
+let count = 0;
+while (true) {
+  let msg = syscall("recv", 60000);
+  if (msg != null) {
+    count++;
+    syscall("print", "收到第 " + toStr(count) + " 条: " + toStr(msg));
+  }
+}

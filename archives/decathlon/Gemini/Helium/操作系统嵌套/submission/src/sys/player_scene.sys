@@ -1,0 +1,471 @@
+// Nested OS 三维播放器 — 场景与飞行动力学进程 (Player Scene)
+// 位置: /apps/player_scene.sys
+// 说明: 从文件系统读取场景资源，按时刻或实时物理演化计算机体位姿、损坏与碎片状态，
+//       并经显示接口提交三维帧数据。不包含硬编码直升机模型，可打开任意同格式场景。
+
+let args = syscall("get_args");
+let WIN_ID = args && len(args) > 0 ? args[0] : "player-1";
+let scenePath = args && len(args) > 1 ? args[1] : "/Demo/helicopter-24.scene";
+let fxPid = null;
+let timelinePid = null;
+
+let sceneHash = null;
+let sceneMeta = { title: "未加载", duration: 15.0, fps: 30, kind: "generic" };
+let sceneError = null;
+let mode = "performance"; // performance | rehearsal | replay
+let cameraMode = "cinematic"; // cinematic | follow | orbit
+let orbit = { yaw: 0.72, pitch: 0.34, dist: 19.5 };
+let selection = null;
+let lastFrameTime = 0;
+let playState = "paused";
+let playRate = 1.0;
+let loop = false;
+let recordingPath = null;
+let recordingName = null;
+
+// 排演与飞控状态
+let ctrlPid = null;
+let ctrlPath = "/programs/flight_ctrl.sys";
+let wind = { x: 0, z: 0, gust: 0 };
+let targetHeading = 0;
+let targetPos = { x: 0, y: 7.5, z: 0 };
+let faultTime = null;
+let faultInjected = false;
+let lastPhysState = null;
+let rehearsalInitialState = null;
+let lastControl = { collective: 0.5, pitch: 0, roll: 0, yaw: 0, updatedAt: 0 };
+let rehearsalStartVTime = 0;
+let rehearsalTime = 0;
+let lastStepVTime = 0;
+let simRecord = []; // 实时排演记录 (输入+控制时序)
+let lastCommittedFrame = null;
+
+// 从 VFS 读取并验证场景资源
+function loadScene(path) {
+  scenePath = path;
+  sceneError = null;
+  lastPhysState = null;
+  selection = null;
+  recordingPath = null;
+  let rd = syscall("fs_read", path);
+  if (!rd || !rd.ok) {
+    sceneError = rd && rd.error ? rd.error : "无法读取场景文件";
+    submitDisplay();
+    return false;
+  }
+  let parsed = null;
+  try {
+    parsed = jsonParse(rd.content);
+  } catch (e) {
+    sceneError = "场景 JSON 解析失败: " + toStr(e);
+    submitDisplay();
+    return false;
+  }
+  // 支持直接打开 .rec 排演记录文件
+  if (parsed && parsed.format == "nestedos-rec-v1") {
+    mode = "replay";
+    recordingPath = path;
+    recordingName = parsed.name ? parsed.name : path;
+    scenePath = parsed.scenePath ? parsed.scenePath : "/Demo/helicopter-24.scene";
+    let baseRd = syscall("fs_read", scenePath);
+    if (!baseRd || !baseRd.ok) {
+      sceneError = "记录关联的场景文件不存在: " + scenePath;
+      submitDisplay();
+      return false;
+    }
+    let baseParsed = null;
+    try { baseParsed = jsonParse(baseRd.content); } catch (e) {}
+    sceneMeta = {
+      title: parsed.name ? parsed.name : "排演记录",
+      duration: parsed.duration != null ? parsed.duration : 15.0,
+      fps: parsed.fps != null ? parsed.fps : 30,
+      kind: "helicopter",
+      hasFlight: true,
+      pad1: baseParsed && baseParsed.environment && baseParsed.environment.helipads && len(baseParsed.environment.helipads) > 0 ? baseParsed.environment.helipads[0] : null,
+      pad2: baseParsed && baseParsed.environment && baseParsed.environment.helipads && len(baseParsed.environment.helipads) > 1 ? baseParsed.environment.helipads[1] : null,
+      recData: parsed,
+      rawLen: len(baseRd.content)
+    };
+    sceneHash = path + ":" + toStr(len(rd.content));
+    syscall("flight_eval_step", { action: "register_scene", windowId: WIN_ID, scenePath: scenePath, sceneJson: baseRd.content, recJson: rd.content, costHint: 80 });
+    if (timelinePid != null) {
+      syscall("send", timelinePid, { type: "meta", duration: sceneMeta.duration, fps: sceneMeta.fps, scenePath: path, mode: "replay" });
+    }
+    evaluateAndSubmit(0, true);
+    return true;
+  }
+
+  if (!parsed || parsed.format != "nestedos-scene-v1") {
+    sceneError = "不支持的场景格式 (期望 nestedos-scene-v1)";
+    submitDisplay();
+    return false;
+  }
+  sceneMeta = {
+    title: parsed.meta && parsed.meta.title ? parsed.meta.title : path,
+    duration: parsed.meta && parsed.meta.duration != null ? parsed.meta.duration : 15.0,
+    fps: parsed.meta && parsed.meta.fps != null ? parsed.meta.fps : 30,
+    kind: parsed.meta && parsed.meta.kind ? parsed.meta.kind : "generic",
+    hasFlight: parsed.defaultRecording != null,
+    pad1: parsed.environment && parsed.environment.helipads && len(parsed.environment.helipads) > 0 ? parsed.environment.helipads[0] : null,
+    pad2: parsed.environment && parsed.environment.helipads && len(parsed.environment.helipads) > 1 ? parsed.environment.helipads[1] : null,
+    rawLen: len(rd.content)
+  };
+  sceneHash = path + ":" + toStr(len(rd.content));
+  // 注册场景数据副本至宿主显示/物理设备 (按规模计费)
+  let reg = syscall("flight_eval_step", {
+    action: "register_scene",
+    windowId: WIN_ID,
+    scenePath: scenePath,
+    sceneJson: rd.content,
+    costHint: max(60, floor(len(rd.content) / 400))
+  });
+  if (reg && reg.error) {
+    sceneError = reg.error;
+    submitDisplay();
+    return false;
+  }
+  if (timelinePid != null) {
+    syscall("send", timelinePid, { type: "meta", duration: sceneMeta.duration, fps: sceneMeta.fps, scenePath: path, mode: "performance" });
+  }
+  mode = "performance";
+  evaluateAndSubmit(0, true);
+  return true;
+}
+
+function stopController() {
+  if (ctrlPid != null) {
+    syscall("kill", ctrlPid);
+    ctrlPid = null;
+  }
+}
+
+function startRehearsal(fromTime, customCtrlPath) {
+  if (sceneMeta && sceneMeta.kind == "generic") {
+    sceneError = "当前通用场景不含飞行载具，请打开 helicopter-24.scene 进入排演";
+    submitDisplay();
+    return;
+  }
+  if (customCtrlPath) ctrlPath = customCtrlPath;
+  mode = "rehearsal";
+  faultInjected = false;
+  let now = syscall("time");
+  rehearsalTime = fromTime != null ? toNum(fromTime) : lastFrameTime;
+  rehearsalStartVTime = now;
+  lastStepVTime = now;
+  // 从当前已提交帧无缝转入排演，不跳变
+  let initRes = syscall("flight_eval_step", {
+    action: "begin_rehearsal",
+    windowId: WIN_ID,
+    fromTime: rehearsalTime,
+    state: lastPhysState,
+    costHint: 60
+  });
+  if (initRes && initRes.error) {
+    mode = "performance";
+    sceneError = initRes.error;
+    submitDisplay();
+    return;
+  }
+  if (initRes && initRes.state) lastPhysState = initRes.state;
+  rehearsalInitialState = initRes && initRes.initialState ? initRes.initialState : clone(lastPhysState);
+  simRecord = [];
+  if (initRes && initRes.control) lastControl = initRes.control;
+
+  // 拉起子系统内的飞控程序进程 (与普通程序竞争预算)
+  stopController();
+  let sp = syscall("spawn", ctrlPath, "飞控进程 (" + WIN_ID + ")", [WIN_ID, syscall("self")], { kind: "app", appId: "flight_ctrl", windowId: WIN_ID, priority: 3, quota: 6000 });
+  if (sp && sp.ok) {
+    ctrlPid = sp.pid;
+    let wmNote = { type: "register_ctrl_pid", winId: WIN_ID, ctrlPid: ctrlPid };
+    syscall("outbox", { type: "wm_msg", payload: wmNote });
+    // 立即发送首包传感器数据
+    sendSensors();
+  } else {
+    sceneError = "飞控程序启动失败: " + (sp && sp.error ? sp.error : "");
+  }
+  if (timelinePid != null) {
+    syscall("send", timelinePid, { type: "meta", duration: max(sceneMeta.duration, rehearsalTime + 60), fps: sceneMeta.fps, mode: "rehearsal" });
+    syscall("send", timelinePid, { type: "play" });
+  }
+  submitDisplay();
+}
+
+function sendSensors() {
+  if (ctrlPid == null || lastPhysState == null) return;
+  let s = lastPhysState;
+  syscall("send", ctrlPid, {
+    type: "sensor",
+    time: rehearsalTime,
+    vTime: syscall("time"),
+    pos: s.pos,
+    vel: s.vel,
+    att: s.att,
+    angVel: s.angVel,
+    rotorRPM: s.rotorRPM,
+    tailHealth: s.tailHealth,
+    damage: s.damage,
+    crashed: s.crashed,
+    landed: s.landed,
+    targetPos: targetPos,
+    targetHeading: targetHeading,
+    wind: wind,
+    pad1: sceneMeta.pad1,
+    pad2: sceneMeta.pad2
+  });
+}
+
+function evaluateAndSubmit(tSec, force) {
+  if (sceneError) { submitDisplay(); return; }
+  if (mode == "rehearsal") {
+    let now = syscall("time");
+    if (playState != "playing") {
+      lastStepVTime = now;
+      submitDisplay();
+      return;
+    }
+    let dtSec = clamp((now - lastStepVTime) / 1000.0, 0, 0.25);
+    lastStepVTime = now;
+    if (dtSec > 0.001 || force) {
+      let trigFault = faultInjected;
+      if (faultTime != null && rehearsalTime >= faultTime && !faultInjected) {
+        faultInjected = true;
+        trigFault = true;
+      }
+      let res = syscall("flight_eval_step", {
+        action: "step_rehearsal",
+        windowId: WIN_ID,
+        state: lastPhysState,
+        control: lastControl,
+        wind: wind,
+        dtSec: dtSec * playRate,
+        faultActive: trigFault,
+        costHint: 140
+      });
+      if (res && res.state) {
+        lastPhysState = res.state;
+        rehearsalTime = res.state.t;
+        lastFrameTime = rehearsalTime;
+        lastCommittedFrame = res.frame;
+        push(simRecord, { t: rehearsalTime, ctrl: clone(lastControl), wind: clone(wind), fault: trigFault });
+        if (len(simRecord) > 4000) shift(simRecord);
+        sendSensors();
+        if (fxPid != null) {
+          syscall("send", fxPid, { type: "scene_state", windowId: WIN_ID, time: rehearsalTime, frame: res.frame, state: res.state, mode: mode });
+        }
+      }
+    }
+    submitDisplay();
+    return;
+  }
+
+  // 默认演出 或 排演记录回放：严格按时刻 tSec 确定性取样，不依赖历史画面
+  let res = syscall("flight_eval_step", {
+    action: "sample",
+    windowId: WIN_ID,
+    mode: mode,
+    time: tSec,
+    costHint: 120
+  });
+  if (res && res.frame) {
+    lastPhysState = res.state;
+    lastFrameTime = tSec;
+    lastCommittedFrame = res.frame;
+    if (fxPid != null) {
+      syscall("send", fxPid, { type: "scene_state", windowId: WIN_ID, time: tSec, frame: res.frame, state: res.state, mode: mode });
+    }
+    submitDisplay();
+  }
+}
+
+function submitDisplay() {
+  syscall("display_submit_3d", {
+    appId: "player",
+    windowId: WIN_ID,
+    scenePath: scenePath,
+    sceneHash: sceneHash,
+    sceneTitle: sceneMeta.title,
+    sceneKind: sceneMeta.kind,
+    duration: sceneMeta.duration,
+    fps: sceneMeta.fps,
+    position: lastFrameTime,
+    frameTime: lastFrameTime,
+    playState: playState,
+    rate: playRate,
+    loop: loop,
+    mode: mode,
+    cameraMode: cameraMode,
+    orbit: orbit,
+    selection: selection,
+    wind: wind,
+    targetHeading: targetHeading,
+    targetPos: targetPos,
+    faultTime: faultTime,
+    faultInjected: faultInjected,
+    ctrlPath: ctrlPath,
+    ctrlPid: ctrlPid,
+    recordingPath: recordingPath,
+    error: sceneError,
+    frame: lastCommittedFrame,
+    stateSummary: lastPhysState ? {
+      pos: lastPhysState.pos,
+      vel: lastPhysState.vel,
+      att: lastPhysState.att,
+      rotorRPM: lastPhysState.rotorRPM,
+      damage: lastPhysState.damage,
+      tailHealth: lastPhysState.tailHealth,
+      crashed: lastPhysState.crashed,
+      landed: lastPhysState.landed
+    } : null,
+    costHint: 80
+  });
+}
+
+function saveRecording(destPath) {
+  let startT = rehearsalInitialState && rehearsalInitialState.t != null ? rehearsalInitialState.t : 0;
+  let normEvents = [];
+  let i = 0;
+  while (i < len(simRecord)) {
+    let e = simRecord[i];
+    push(normEvents, {
+      t: max(0, e.t - startT),
+      ctrl: e.ctrl,
+      wind: e.wind,
+      fault: e.fault
+    });
+    i++;
+  }
+  let initSt = rehearsalInitialState ? clone(rehearsalInitialState) : null;
+  if (initSt) initSt.t = 0;
+  let out = {
+    format: "nestedos-rec-v1",
+    name: "飞行排演记录",
+    scenePath: scenePath,
+    duration: max(0.5, rehearsalTime - startT),
+    fps: sceneMeta.fps,
+    initialState: initSt,
+    events: normEvents
+  };
+  let target = destPath ? destPath : "/Documents/rehearsal-" + toStr(floor(syscall("time") / 1000)) + ".rec";
+  let wr = syscall("fs_write", target, jsonStringify(out));
+  if (wr && wr.ok) {
+    recordingPath = target;
+    submitDisplay();
+  }
+  return wr;
+}
+
+function handleMsg(msg) {
+  if (!msg) return;
+  let t = msg.type ? msg.type : msg.cmd;
+  if (t == "init") {
+    fxPid = msg.fxPid;
+    timelinePid = msg.timelinePid;
+    loadScene(msg.scenePath ? msg.scenePath : scenePath);
+  } else if (t == "load_scene" || t == "open_scene") {
+    stopController();
+    loadScene(msg.scenePath ? msg.scenePath : msg.path);
+  } else if (t == "frame_tick") {
+    playState = msg.playState;
+    playRate = msg.rate;
+    loop = msg.loop;
+    if (msg.mode && msg.mode != mode && msg.mode != "rehearsal") mode = msg.mode;
+    if (msg.forceSeek || mode == "rehearsal" || playState == "playing" || abs(msg.time - lastFrameTime) > 0.0001) {
+      evaluateAndSubmit(msg.time, msg.forceSeek);
+    } else {
+      submitDisplay();
+    }
+  } else if (t == "flight_control") {
+    // 来自子系统飞控进程的控制量写入 (错过周期不补发，保持到下次写入)
+    lastControl = {
+      collective: clamp(toNum(msg.collective), 0, 1),
+      pitch: clamp(toNum(msg.pitch), -1, 1),
+      roll: clamp(toNum(msg.roll), -1, 1),
+      yaw: clamp(toNum(msg.yaw), -1, 1),
+      updatedAt: syscall("time")
+    };
+  } else if (t == "start_rehearsal") {
+    startRehearsal(msg.fromTime, msg.ctrlPath);
+  } else if (t == "stop_rehearsal") {
+    stopController();
+    mode = "performance";
+    submitDisplay();
+  } else if (t == "set_wind") {
+    wind = {
+      x: clamp(toNum(msg.x), -14, 14),
+      z: clamp(toNum(msg.z), -14, 14),
+      gust: clamp(msg.gust != null ? toNum(msg.gust) : 0, 0, 8)
+    };
+    submitDisplay();
+  } else if (t == "set_heading") {
+    targetHeading = toNum(msg.heading);
+    if (msg.targetPos) targetPos = msg.targetPos;
+    sendSensors();
+    submitDisplay();
+  } else if (t == "set_target_pos") {
+    if (msg.pos) targetPos = msg.pos;
+    if (msg.heading != null) targetHeading = toNum(msg.heading);
+    sendSensors();
+    submitDisplay();
+  } else if (t == "trigger_fault") {
+    faultInjected = true;
+    faultTime = rehearsalTime;
+    submitDisplay();
+  } else if (t == "set_fault_time") {
+    faultTime = msg.time != null ? toNum(msg.time) : null;
+    submitDisplay();
+  } else if (t == "set_controller") {
+    ctrlPath = msg.path;
+    if (mode == "rehearsal") startRehearsal(rehearsalTime, ctrlPath);
+    else submitDisplay();
+  } else if (t == "save_recording") {
+    saveRecording(msg.path);
+  } else if (t == "set_camera") {
+    cameraMode = msg.mode ? msg.mode : cameraMode;
+    if (msg.orbit) orbit = msg.orbit;
+    submitDisplay();
+  } else if (t == "orbit_drag") {
+    cameraMode = "orbit";
+    orbit.yaw += toNum(msg.dyaw);
+    orbit.pitch = clamp(orbit.pitch + toNum(msg.dpitch), 0.08, 1.45);
+    submitDisplay();
+  } else if (t == "orbit_zoom") {
+    cameraMode = "orbit";
+    orbit.dist = clamp(orbit.dist + toNum(msg.delta), 5.0, 72.0);
+    submitDisplay();
+  } else if (t == "pick_result") {
+    selection = msg.selection;
+    if (msg.selection && msg.selection.kind == "ground" && mode == "rehearsal") {
+      let pt = msg.selection.point;
+      targetPos = { x: pt.x, y: max(pt.y + 7.5, 8.0), z: pt.z };
+      if (lastPhysState && lastPhysState.pos) {
+        let dx = pt.x - lastPhysState.pos.x;
+        let dz = pt.z - lastPhysState.pos.z;
+        targetHeading = atan2(dx, dz) * 180 / 3.14159265;
+      }
+      sendSensors();
+    }
+    submitDisplay();
+  } else if (t == "set_loop") {
+    loop = msg.loop ? true : false;
+    submitDisplay();
+  } else if (t == "set_rate") {
+    playRate = clamp(toNum(msg.rate), 0.1, 4.0);
+    submitDisplay();
+  } else if (t == "refresh") {
+    submitDisplay();
+  }
+}
+
+while (true) {
+  let msg = syscall("recv", 120);
+  if (msg != null) {
+    handleMsg(msg);
+    while (syscall("peek_inbox") > 0) {
+      let m2 = syscall("recv", 0);
+      if (m2 == null) break;
+      handleMsg(m2);
+    }
+  } else if (mode == "rehearsal" && playState == "playing") {
+    evaluateAndSubmit(rehearsalTime, false);
+  }
+}

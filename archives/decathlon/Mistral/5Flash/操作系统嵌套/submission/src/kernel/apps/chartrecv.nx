@@ -1,0 +1,112 @@
+; =====================================================================
+; 图表数据接收进程 (chartrecv.nx) — 子系统进程
+; 职责：与根系统电子表格建立/维护实时数据连接，接收数据版本，
+; 按版本号单调递增转发给图表进程。断开/重连/源关闭在此处理。
+; =====================================================================
+
+(define *my-pid* my-pid)
+(define *chart-pid* nil)
+(define *conn-id* nil)
+(define *doc-path* nil)
+(define *range* nil)
+(define *label-col* nil)
+(define *value-cols* nil)
+(define *version* -1)
+(define *state* "disconnected")   ; disconnected | connecting | active | source-closed | pending-reconnect
+(define *last-values* nil)
+(define *workbook-name* "")
+
+(define (send-to-chart msg)
+  (if (not (nil? *chart-pid*)) (sys-send *chart-pid* msg) false))
+
+(define (do-connect doc range label value-cols)
+  (set! *doc-path* doc)
+  (set! *range* range)
+  (set! *label-col* label)
+  (set! *value-cols* value-cols)
+  (set! *state* "connecting")
+  (set! *version* -1)
+  (let ((r (sys-subscribe doc range label value-cols)))
+    (set! *status-note* (if (dict-get r "ok") "连接请求已发送" (dict-get r "error")))))
+
+(define *status-note* "")
+
+(define (do-disconnect)
+  (if (not (nil? *conn-id*))
+    (sys-unsubscribe *conn-id*))
+  (set! *conn-id* nil)
+  (set! *state* "disconnected")
+  (send-to-chart (dict "type" "conn-state" "state" *state* "note" "已断开，保留最后图表")))
+
+(define (do-reconnect)
+  (if (not (nil? *conn-id*))
+    (begin
+      (set! *state* "connecting")
+      (sys-send (dict "sys" "outer" "service" "sheet-hub")
+                (dict "type" "sheet-reconnect" "connId" *conn-id*)))
+    (do-connect *doc-path* *range* *label-col* *value-cols*)))
+
+(define (handle-message msg)
+  (if (not (dict? msg)) false
+    (let ((t (dict-get msg "type")))
+      (cond
+        ((equal? t "init")
+          (set! *chart-pid* (dict-get msg "chart-pid" nil)))
+        ((equal? t "connect")
+          (do-connect (dict-get msg "docPath") (dict-get msg "range")
+                      (dict-get msg "labelCol") (dict-get msg "valueCols")))
+        ((equal? t "disconnect") (do-disconnect))
+        ((equal? t "reconnect") (do-reconnect))
+        ((equal? t "sheet-subscribed")
+          (set! *conn-id* (dict-get msg "connId" nil))
+          (set! *state* (dict-get msg "state" "active"))
+          (send-to-chart (dict "type" "conn-state" "state" *state* "connId" *conn-id*)))
+        ((equal? t "sheet-init")
+          ; 初始数据：完整选区当前值
+          (let ((v (dict-get msg "version" 0)))
+            (if (>= v *version*)
+              (begin
+                (set! *version* v)
+                (set! *last-values* (dict-get msg "values" nil))
+                (set! *workbook-name* (dict-get msg "workbookName" ""))
+                (set! *state* "active")
+                (send-to-chart (dict "type" "chart-data" "version" v
+                                      "values" *last-values*
+                                      "range" *range* "labelCol" *label-col*
+                                      "valueCols" *value-cols*
+                                      "workbookName" *workbook-name*
+                                      "docPath" *doc-path*)))))
+          (send-to-chart (dict "type" "conn-state" "state" *state*)))
+        ((equal? t "sheet-update")
+          ; 增量更新：版本只前进不后退
+          (let ((v (dict-get msg "version" 0)))
+            (if (> v *version*)
+              (begin
+                (set! *version* v)
+                (set! *last-values* (dict-get msg "values" *last-values*))
+                (send-to-chart (dict "type" "chart-data" "version" v
+                                      "values" *last-values*
+                                      "range" *range* "labelCol" *label-col*
+                                      "valueCols" *value-cols*
+                                      "workbookName" *workbook-name*
+                                      "docPath" *doc-path*)))
+              false)))
+        ((equal? t "sheet-source-closed")
+          (set! *state* "source-closed")
+          (send-to-chart (dict "type" "conn-state" "state" *state*
+                                "note" "数据源工作簿已关闭，保留已接收数据")))
+        ((equal? t "sheet-unsubscribed")
+          (set! *state* "disconnected")
+          (send-to-chart (dict "type" "conn-state" "state" *state*)))
+        (else false)))))
+
+(define (cr-main)
+  (while true
+    (let ((msg (sys-recv)))
+      (handle-message msg))
+    (let ((m2 (sys-try-recv)))
+      (while (not (nil? m2))
+        (handle-message m2)
+        (set! m2 (sys-try-recv))))))
+
+(cr-main)

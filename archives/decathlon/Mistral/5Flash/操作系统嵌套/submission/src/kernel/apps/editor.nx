@@ -1,0 +1,199 @@
+; =====================================================================
+; 文本与程序编辑器 (editor.nx) — 子系统应用程序
+; 新建/打开/编辑/保存文本与程序文件；可运行 Nexus 程序；
+; 可打开直属子系统的内核源文件与本系统飞控程序。
+; =====================================================================
+
+(sys-load "/System/ui.nx")
+
+(define *wid* nil)
+(define *my-pid* my-pid)
+(define *wm* wm-pid)
+(define *path* "/Documents/note.txt")
+(define *text* "")
+(define *dirty* false)
+(define *status* "就绪")
+(define *focus-field* "text")   ; text | path
+(define *cursor* 0)
+
+(define *c-bg* "#1e1630")
+(define *c-panel* "#2d2144")
+(define *c-panel2* "#3a2a58")
+(define *c-border* "#5a4a7a")
+(define *c-accent* "#c792ea")
+(define *c-text* "#efe8ff")
+(define *c-dim* "#a894c8")
+
+(define *toolbar-h* 30)
+(define *path-h* 26)
+
+; ---------- 文件操作 ----------
+(define (do-open)
+  (let ((content (sys-read *path*)))
+    (if (nil? content)
+      (set! *status* (concat "打开失败: " *path*))
+      (begin
+        (set! *text* content)
+        (set! *dirty* false)
+        (set! *cursor* (strlen *text*))
+        (set! *status* (concat "已打开 " *path*))))))
+
+(define (do-save)
+  (let ((r (sys-write *path* *text*)))
+    (if (dict-get r "ok")
+      (begin (set! *dirty* false) (set! *status* (concat "已保存 " *path*)))
+      (set! *status* (concat "保存失败: " (dict-get r "error"))))))
+
+(define (do-new)
+  (set! *text* "")
+  (set! *dirty* false)
+  (set! *cursor* 0)
+  (set! *status* "新建文件"))
+
+(define (do-run)
+  (if *dirty* (do-save) false)
+  (let ((r (sys-spawn *path* (list))))
+    (if (dict-get r "ok")
+      (set! *status* (concat "程序已启动 pid=" (number->string (dict-get r "pid"))))
+      (set! *status* (concat "运行失败: " (dict-get r "error"))))))
+
+; ---------- 绘制 ----------
+(define (build-cmds w h)
+  (let ((cmds (list)))
+    (list-add! cmds (ui-rect 0 0 w h *c-bg* nil 0 0))
+    ; 工具栏
+    (list-add! cmds (ui-rect 0 0 w *toolbar-h* *c-panel* nil 0 0))
+    (list-add! cmds (ui-rect 6 5 40 20 *c-panel2* *c-border* 1 4))
+    (list-add! cmds (ui-text 26 19 "新建" *c-text* 11 "center"))
+    (list-add! cmds (ui-rect 50 5 40 20 *c-panel2* *c-border* 1 4))
+    (list-add! cmds (ui-text 70 19 "打开" *c-text* 11 "center"))
+    (list-add! cmds (ui-rect 94 5 40 20 *c-accent* nil 0 4))
+    (list-add! cmds (ui-text 114 19 "保存" "#1a1428" 11 "center"))
+    (list-add! cmds (ui-rect 138 5 52 20 *c-panel2* *c-border* 1 4))
+    (list-add! cmds (ui-text 164 19 "运行" *c-text* 11 "center"))
+    (list-add! cmds (ui-text (- w 10) 19 (if *dirty* "● 未保存" "") *c-accent* 11 "right"))
+    ; 路径栏
+    (list-add! cmds (ui-rect 0 *toolbar-h* w *path-h* *c-panel* nil 0 0))
+    (list-add! cmds (ui-rect 6 (+ *toolbar-h* 4) (- w 12) 18 (if (equal? *focus-field* "path") *c-panel2* *c-bg*) (if (equal? *focus-field* "path") *c-accent* *c-border*) 1 4))
+    (list-add! cmds (ui-text 12 (+ *toolbar-h* 17) *path* *c-text* 11 "left"))
+    ; 文本区
+    (let ((ty (+ *toolbar-h* *path-h*)))
+      (list-add! cmds (ui-rect 0 ty w (- h ty 22) *c-bg* nil 0 0))
+      ; 简单按行绘制（每行 18px，最多显示能放下行数）
+      (let ((lines (str-split *text* "\n"))
+            (maxlines (floor (/ (- h ty 30) 18))))
+        (let ((start (max 0 (- (length lines) maxlines))))
+          (dotimes (i (min maxlines (length lines)))
+            (let ((ln (nth lines (+ start i))))
+              (list-add! cmds (ui-text 8 (+ ty 20 (* i 18)) ln *c-text* 12 "left")))))))
+    ; 状态栏
+    (list-add! cmds (ui-rect 0 (- h 22) w 22 *c-panel* nil 0 0))
+    (list-add! cmds (ui-text 10 (- h 7) *status* *c-dim* 11 "left"))
+    cmds))
+
+(define *win-w* 560)
+(define *win-h* 420)
+
+(define (redraw)
+  (if (not (nil? *wid*))
+    (sys-draw (dict "window" *wid*) (build-cmds *win-w* *win-h*))))
+
+; ---------- 输入 ----------
+(define (insert-text s)
+  (let ((before (substring *text* 0 *cursor*))
+        (after (substring *text* *cursor* (strlen *text*))))
+    (set! *text* (concat before s after))
+    (set! *cursor* (+ *cursor* (strlen s)))
+    (set! *dirty* true)))
+
+(define (on-key msg)
+  (let ((k (dict-get msg "key")))
+    (cond
+      ((equal? k "Enter")
+        (if (equal? *focus-field* "path") (do-open) (insert-text "\n")))
+      ((equal? k "Backspace")
+        (if (equal? *focus-field* "path")
+          (if (> (strlen *path*) 0) (set! *path* (substring *path* 0 (- (strlen *path*) 1))) false)
+          (if (> *cursor* 0)
+            (begin
+              (set! *text* (concat (substring *text* 0 (- *cursor* 1)) (substring *text* *cursor* (strlen *text*))))
+              (set! *cursor* (- *cursor* 1))
+              (set! *dirty* true))
+            false)))
+      ((equal? k "Tab")
+        (set! *focus-field* (if (equal? *focus-field* "text") "path" "text")))
+      ((equal? k "Escape") false)
+      (else false))))
+
+(define (on-text msg)
+  (let ((s (dict-get msg "text")))
+    (if (equal? *focus-field* "path")
+      (set! *path* (concat *path* s))
+      (insert-text s))))
+
+(define (on-mouse-down x y button)
+  (cond
+    ((<= y *toolbar-h*)
+      (cond
+        ((and (>= x 6) (<= x 46)) (do-new))
+        ((and (>= x 50) (<= x 90)) (do-open))
+        ((and (>= x 94) (<= x 134)) (do-save))
+        ((and (>= x 138) (<= x 190)) (do-run))
+        (else false)))
+    ((<= y (+ *toolbar-h* *path-h*))
+      (set! *focus-field* "path"))
+    (else
+      (set! *focus-field* "text")
+      ; 点击定位光标（按行近似）
+      (let ((ty (+ *toolbar-h* *path-h*)))
+        (let ((line-idx (floor (/ (- y ty 4) 18))))
+          (let ((lines (str-split *text* "\n")))
+            (if (and (>= line-idx 0) (< line-idx (length lines)))
+              (let ((acc 0) (target 0) (done false))
+                (dotimes (i (length lines))
+                  (if (not done)
+                    (if (equal? i line-idx)
+                      (begin (set! target acc) (set! done true))
+                      (set! acc (+ acc (strlen (nth lines i)) 1)))))
+                (set! *cursor* target))
+              false)))))))
+
+; ---------- 消息 ----------
+(define (handle-message msg)
+  (if (not (dict? msg)) false
+    (let ((t (dict-get msg "type")))
+      (cond
+        ((equal? t "window-sized")
+          (set! *win-w* (dict-get msg "w" *win-w*))
+          (set! *win-h* (dict-get msg "h" *win-h*))
+          (set! *wid* (dict-get msg "wid" *wid*)))
+        ((equal? t "window-resized")
+          (set! *win-w* (dict-get msg "w" *win-w*))
+          (set! *win-h* (dict-get msg "h" *win-h*)))
+        ((equal? t "window-created")
+          (set! *wid* (dict-get msg "wid"))
+          (sys-send 0 (dict "type" "app-register" "pid" *my-pid* "app" "editor" "wid" *wid*)))
+        ((equal? t "input")
+          (let ((kind (dict-get msg "kind")))
+            (cond
+              ((equal? kind "mouse")
+                (let ((ev (dict-get msg "event")))
+                  (if (equal? ev "down") (on-mouse-down (dict-get msg "x") (dict-get msg "y") (dict-get msg "button")) false)))
+              ((equal? kind "key") (on-key msg))
+              ((equal? kind "text") (on-text msg))
+              (else false))))
+        (else false)))))
+
+(define (app-main)
+  (sys-send *wm* (dict "type" "create-window" "pid" *my-pid* "title" "编辑器"
+                       "w" *win-w* "h" *win-h* "app" "editor"))
+  (while true
+    (let ((msg (sys-recv)))
+      (handle-message msg))
+    (let ((m2 (sys-try-recv)))
+      (while (not (nil? m2))
+        (handle-message m2)
+        (set! m2 (sys-try-recv))))
+    (redraw)))
+
+(app-main)

@@ -1,0 +1,214 @@
+// Nested OS 图表工作台 — 计算与绘制进程 (Chart Render)
+// 位置: /apps/chart_render.sys
+// 说明: 取值计算、虚拟时间平滑过渡与二维图表指令均在此生成并经显示接口提交。
+//       修改 transformSeriesValue() 或 computeChartItems() 并重启即可改变图表行为。
+
+let args = syscall("get_args");
+let WIN_ID = args && len(args) > 0 ? args[0] : "charts-1";
+
+// 可改写取值规则 (例如修改为 * 2 或累计求和)
+function transformSeriesValue(rawVal, seriesIdx, rowIdx) {
+  let n = toNum(rawVal);
+  return isNaN(n) ? 0 : n;
+}
+
+let PALETTE = ["#3B6CF6", "#0D9488", "#D97706", "#7C3AED", "#E11D48", "#0284C7"];
+
+let chartType = "bar"; // bar | line
+let connectionState = "disconnected";
+let sourceTitle = "";
+let sourceDocId = null;
+let rangeStr = "A1:D4";
+let labelCol = "A";
+let seriesCols = ["D"];
+let version = 0;
+let recvCount = 0;
+
+let labels = [];
+let seriesMeta = [];   // [{ col, name, color, targetVals: [], curVals: [] }]
+let hoverIndex = -1;
+let selectIndex = -1;
+let transitionActive = false;
+let lastVTime = syscall("time");
+let title = "实时数据图表";
+
+function rebuildFromDataset(ds) {
+  if (!ds || !ds.rows || len(ds.rows) == 0) return;
+  let headers = ds.headers ? ds.headers : {};
+  let colNames = ds.colNames ? ds.colNames : keys(headers);
+  let rCount = len(ds.rows);
+  let newLabels = [];
+  let ri = 0;
+  while (ri < rCount) {
+    let row = ds.rows[ri];
+    let lbl = hasKey(row, labelCol) ? toStr(row[labelCol]) : toStr(ri + 1);
+    push(newLabels, lbl);
+    ri++;
+  }
+  labels = newLabels;
+
+  let nextSeries = [];
+  let si = 0;
+  while (si < len(seriesCols)) {
+    let sc = seriesCols[si];
+    let sName = hasKey(headers, sc) && headers[sc] != "" ? toStr(headers[sc]) : sc;
+    let tVals = [];
+    let cVals = [];
+    let prev = si < len(seriesMeta) && seriesMeta[si].col == sc ? seriesMeta[si] : null;
+    let k = 0;
+    while (k < rCount) {
+      let row = ds.rows[k];
+      let raw = hasKey(row, sc) ? row[sc] : 0;
+      let val = transformSeriesValue(raw, si, k);
+      push(tVals, val);
+      let cur = prev && k < len(prev.curVals) ? prev.curVals[k] : 0;
+      push(cVals, cur);
+      k++;
+    }
+    push(nextSeries, {
+      col: sc,
+      name: sName,
+      color: PALETTE[si % len(PALETTE)],
+      targetVals: tVals,
+      curVals: cVals
+    });
+    si++;
+  }
+  seriesMeta = nextSeries;
+  transitionActive = true;
+  lastVTime = syscall("time");
+}
+
+function submitChartDisplay() {
+  let maxV = 0;
+  let minV = 0;
+  let si = 0;
+  while (si < len(seriesMeta)) {
+    let s = seriesMeta[si];
+    let vi = 0;
+    while (vi < len(s.curVals)) {
+      let v = s.curVals[vi];
+      let tv = s.targetVals[vi];
+      if (v > maxV) maxV = v;
+      if (tv > maxV) maxV = tv;
+      if (v < minV) minV = v;
+      if (tv < minV) minV = tv;
+      vi++;
+    }
+    si++;
+  }
+  let niceMax = maxV <= 10 ? max(1, ceil(maxV * 1.15)) : ceil(maxV * 1.15 / 10) * 10;
+  if (niceMax <= 0) niceMax = 10;
+
+  let items = [];
+  let li = 0;
+  while (li < len(labels)) {
+    let vals = [];
+    let si2 = 0;
+    while (si2 < len(seriesMeta)) {
+      push(vals, {
+        name: seriesMeta[si2].name,
+        col: seriesMeta[si2].col,
+        color: seriesMeta[si2].color,
+        value: seriesMeta[si2].curVals[li],
+        target: seriesMeta[si2].targetVals[li]
+      });
+      si2++;
+    }
+    push(items, { label: labels[li], values: vals });
+    li++;
+  }
+
+  syscall("display_submit_2d", {
+    appId: "charts",
+    windowId: WIN_ID,
+    chartType: chartType,
+    title: sourceTitle ? (sourceTitle + " · " + rangeStr) : title,
+    sourceTitle: sourceTitle,
+    sourceDocId: sourceDocId,
+    range: rangeStr,
+    labelCol: labelCol,
+    seriesCols: seriesCols,
+    connectionState: connectionState,
+    version: version,
+    recvCount: recvCount,
+    maxVal: niceMax,
+    minVal: minV < 0 ? floor(minV * 1.15) : 0,
+    labels: labels,
+    series: seriesMeta,
+    items: items,
+    hoverIndex: hoverIndex,
+    selectIndex: selectIndex
+  });
+}
+
+function handleMsg(msg) {
+  let t = msg.type ? msg.type : msg.cmd;
+  if (t == "conn_status") {
+    connectionState = msg.connectionState;
+    sourceTitle = msg.sourceTitle != null ? msg.sourceTitle : sourceTitle;
+    sourceDocId = msg.sourceDocId != null ? msg.sourceDocId : sourceDocId;
+    rangeStr = msg.range != null ? msg.range : rangeStr;
+    labelCol = msg.labelCol != null ? msg.labelCol : labelCol;
+    seriesCols = msg.seriesCols != null ? msg.seriesCols : seriesCols;
+    version = msg.lastVersion != null ? msg.lastVersion : version;
+    recvCount = msg.recvCount != null ? msg.recvCount : recvCount;
+    submitChartDisplay();
+  } else if (t == "dataset") {
+    version = msg.version;
+    recvCount = msg.recvCount != null ? msg.recvCount : recvCount;
+    connectionState = msg.connectionState;
+    sourceTitle = msg.sourceTitle != null ? msg.sourceTitle : sourceTitle;
+    rangeStr = msg.range != null ? msg.range : rangeStr;
+    labelCol = msg.labelCol != null ? msg.labelCol : labelCol;
+    seriesCols = msg.seriesCols != null ? msg.seriesCols : seriesCols;
+    rebuildFromDataset(msg.dataset);
+    submitChartDisplay();
+  } else if (t == "set_chart_type") {
+    chartType = msg.chartType == "line" ? "line" : "bar";
+    submitChartDisplay();
+  } else if (t == "hover_point") {
+    hoverIndex = msg.index != null ? msg.index : -1;
+    submitChartDisplay();
+  } else if (t == "select_point") {
+    selectIndex = msg.index != null ? msg.index : -1;
+    submitChartDisplay();
+  } else if (t == "refresh") {
+    submitChartDisplay();
+  }
+}
+
+submitChartDisplay();
+while (true) {
+  let msg = syscall("recv", 40);
+  if (msg != null) {
+    handleMsg(msg);
+  }
+  if (transitionActive) {
+    let now = syscall("time");
+    let dt = clamp((now - lastVTime) / 1000.0, 0, 0.25);
+    lastVTime = now;
+    let alpha = clamp(dt * 8.5, 0.15, 1.0);
+    let anyMoving = false;
+    let si = 0;
+    while (si < len(seriesMeta)) {
+      let s = seriesMeta[si];
+      let vi = 0;
+      while (vi < len(s.curVals)) {
+        let diff = s.targetVals[vi] - s.curVals[vi];
+        if (abs(diff) > 0.05) {
+          s.curVals[vi] += diff * alpha;
+          anyMoving = true;
+        } else {
+          s.curVals[vi] = s.targetVals[vi];
+        }
+        vi++;
+      }
+      si++;
+    }
+    transitionActive = anyMoving;
+    submitChartDisplay();
+  } else {
+    lastVTime = syscall("time");
+  }
+}

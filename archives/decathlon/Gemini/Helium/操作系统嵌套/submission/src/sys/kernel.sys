@@ -1,0 +1,1121 @@
+// Nested OS 子系统内核程序 (Kernel)
+// 位置: 父系统 /Subsystems/<id>/kernel.sys
+// 说明: 进程表、调度、虚拟时钟、消息队列、文件系统、系统调用分发与子系统承载均在此运行。
+//       修改本文件并在父系统重启对应子系统后生效；出错时本实例停止并报告内核错误。
+
+// =========================================================================
+// 1. 可改写内核策略区 (修改后保存并重启子系统即可验证行为变化)
+// =========================================================================
+
+// 调度策略: "round-robin" (轮转) | "priority" (优先级优先) | "fifo" (先来先得)
+let SCHEDULER_MODE = "round-robin";
+let DEFAULT_QUANTUM = 45000;
+let rrCursor = 0;
+
+// 选择下一个执行的进程 PID (可自行修改调度逻辑)
+function pickNextProc(runnable, procs) {
+  let n = len(runnable);
+  if (n == 0) return null;
+  if (SCHEDULER_MODE == "priority") {
+    let bestPid = runnable[0];
+    let bestPri = procs[bestPid].priority;
+    let i = 1;
+    while (i < n) {
+      let pid = runnable[i];
+      let p = procs[pid];
+      if (p.priority > bestPri) {
+        bestPri = p.priority;
+        bestPid = pid;
+      }
+      i++;
+    }
+    return bestPid;
+  }
+  if (SCHEDULER_MODE == "fifo") {
+    return runnable[0];
+  }
+  // 默认 round-robin 轮转调度，确保持续计算程序不会饿死其他进程
+  let idx = rrCursor % n;
+  rrCursor = (rrCursor + 1) % 1000000;
+  return runnable[idx];
+}
+
+// 消息投递规则 (可改写以变换、标记、过滤或重排消息)
+function transformOutgoingMessage(fromPid, toPid, payload) {
+  return clone(payload);
+}
+
+// 是否以 FIFO 顺序投递消息 (改为 false 可演示后进先出)
+let MSG_FIFO = true;
+
+// 文件系统规则钩子 (程序与文件管理器均通过以下规则读取/写入/列举文件)
+function filterFsList(dirPath, entries) {
+  return entries;
+}
+function transformFsRead(path, content) {
+  return content;
+}
+function transformFsWrite(path, content) {
+  return content;
+}
+
+// 自定义系统调用扩展点 (在此增加新系统调用即可被普通程序直接调用)
+function handleCustomSyscall(proc, name, args) {
+  if (name == "ping") {
+    return { handled: true, value: "pong:" + SYS_ID + ":" + toStr(proc.pid) };
+  }
+  if (name == "kernel_info") {
+    return {
+      handled: true,
+      value: {
+        sysId: SYS_ID,
+        depth: DEPTH,
+        scheduler: SCHEDULER_MODE,
+        msgFifo: MSG_FIFO,
+        virtualTime: virtualTime,
+        compilerTag: compilerTag
+      }
+    };
+  }
+  return { handled: false, value: null };
+}
+
+// =========================================================================
+// 2. 内核核心状态
+// =========================================================================
+
+let boot = syscall("host_boot_info");
+let SYS_ID = boot.sysId;
+let PARENT_ID = boot.parentId;
+let DEPTH = boot.depth;
+let sysName = boot.name;
+
+let virtualTime = boot.virtualTime != null ? boot.virtualTime : 0;
+let timeRate = boot.timeRate != null ? boot.timeRate : 1;
+let paused = boot.paused ? true : false;
+
+let totalBudget = boot.totalBudget != null ? boot.totalBudget : 100000;
+let memQuota = boot.memQuota != null ? boot.memQuota : 24 * 1024 * 1024;
+let storageQuota = boot.storageQuota != null ? boot.storageQuota : 12 * 1024 * 1024;
+let maxProcs = boot.maxProcs != null ? boot.maxProcs : 48;
+
+let nextPid = 1;
+let procs = {};        // pidStr -> process record
+let procOrder = [];    // ordered array of pidStr
+let childSystems = {}; // childId -> { id, name, carrierPid, budgetGrant, memGrant, storageGrant, paused, rate, status, lastError }
+
+// 文件系统 (独立保存在内核状态中，随快照完整保存)
+let fsNodes = boot.initialFs ? boot.initialFs : {};
+let storageUsed = 0;
+
+// 编译器元数据 (真正执行的字节码由宿主 vm/codeCache 槽位承载)
+let compilerTag = "sys-compiler-v1";
+let compilerReady = true;
+
+// 控制台/系统日志 (供程序输出与调试查看)
+let logs = [];
+let MAX_LOGS = 200;
+
+// 统计读数
+let lastTickStats = {
+  tickUsed: 0,
+  kernelSelfOps: 0,
+  userOps: 0,
+  childOps: 0,
+  remaining: totalBudget,
+  granted: totalBudget
+};
+
+// 初始化存储占用计算
+function calcStorageUsed() {
+  let ks = keys(fsNodes);
+  let total = 0;
+  let i = 0;
+  while (i < len(ks)) {
+    let node = fsNodes[ks[i]];
+    if (node && node.type == "file" && node.content != null) {
+      total += len(toStr(node.content));
+    }
+    i++;
+  }
+  storageUsed = total;
+  return total;
+}
+
+function normPath(p) {
+  if (!p || p == "") return "/";
+  let s = toStr(p);
+  s = replace(s, "\\", "/", true);
+  if (!startsWith(s, "/")) s = "/" + s;
+  let parts = split(s, "/");
+  let out = [];
+  let i = 0;
+  while (i < len(parts)) {
+    let seg = parts[i];
+    if (seg == "" || seg == ".") {
+      // skip
+    } else if (seg == "..") {
+      if (len(out) > 0) pop(out);
+    } else {
+      push(out, seg);
+    }
+    i++;
+  }
+  return "/" + join(out, "/");
+}
+
+function parentDir(p) {
+  let np = normPath(p);
+  if (np == "/") return "/";
+  let parts = split(np, "/");
+  pop(parts);
+  let res = join(parts, "/");
+  return res == "" ? "/" : res;
+}
+
+function baseName(p) {
+  let np = normPath(p);
+  if (np == "/") return "/";
+  let parts = split(np, "/");
+  return parts[len(parts) - 1];
+}
+
+function ensureDir(dirPath) {
+  let np = normPath(dirPath);
+  if (np == "/") {
+    if (!hasKey(fsNodes, "/")) fsNodes["/"] = { type: "dir", mtime: virtualTime };
+    return true;
+  }
+  let parts = split(np, "/");
+  let cur = "";
+  let i = 1;
+  while (i < len(parts)) {
+    cur = cur + "/" + parts[i];
+    if (!hasKey(fsNodes, cur)) {
+      fsNodes[cur] = { type: "dir", mtime: virtualTime };
+    } else if (fsNodes[cur].type != "dir") {
+      return false;
+    }
+    i++;
+  }
+  return true;
+}
+
+function fsListRaw(dirPath) {
+  let np = normPath(dirPath);
+  if (!hasKey(fsNodes, np) || fsNodes[np].type != "dir") return null;
+  let prefix = np == "/" ? "/" : np + "/";
+  let ks = keys(fsNodes);
+  let entries = [];
+  let i = 0;
+  while (i < len(ks)) {
+    let k = ks[i];
+    if (k != np && startsWith(k, prefix)) {
+      let rest = substr(k, len(prefix));
+      if (indexOf(rest, "/") < 0) {
+        let nd = fsNodes[k];
+        push(entries, {
+          name: rest,
+          path: k,
+          type: nd.type,
+          size: nd.type == "file" && nd.content != null ? len(toStr(nd.content)) : 0,
+          mtime: nd.mtime != null ? nd.mtime : 0
+        });
+      }
+    }
+    i++;
+  }
+  return filterFsList(np, entries);
+}
+
+function fsReadRaw(path) {
+  let np = normPath(path);
+  if (!hasKey(fsNodes, np) || fsNodes[np].type != "file") {
+    return { ok: false, error: "文件不存在: " + np };
+  }
+  let content = transformFsRead(np, fsNodes[np].content);
+  return { ok: true, content: content, path: np };
+}
+
+function fsWriteRaw(path, content) {
+  let np = normPath(path);
+  let strContent = transformFsWrite(np, toStr(content));
+  let oldSize = (hasKey(fsNodes, np) && fsNodes[np].type == "file" && fsNodes[np].content != null)
+    ? len(toStr(fsNodes[np].content)) : 0;
+  let newSize = len(strContent);
+  let delta = newSize - oldSize;
+  if (storageUsed + delta > storageQuota) {
+    return { ok: false, error: "存储配额不足 (" + toStr(storageUsed + delta) + " / " + toStr(storageQuota) + " 字节)" };
+  }
+  let pd = parentDir(np);
+  if (!ensureDir(pd)) return { ok: false, error: "父目录无效: " + pd };
+  fsNodes[np] = { type: "file", content: strContent, mtime: virtualTime };
+  storageUsed += delta;
+  if (storageUsed < 0) storageUsed = 0;
+  return { ok: true, path: np, size: newSize };
+}
+
+function fsDeleteRaw(path) {
+  let np = normPath(path);
+  if (np == "/") return { ok: false, error: "无法删除根目录" };
+  if (!hasKey(fsNodes, np)) return { ok: false, error: "路径不存在: " + np };
+  let ks = keys(fsNodes);
+  let prefix = np + "/";
+  let i = 0;
+  while (i < len(ks)) {
+    let k = ks[i];
+    if (k == np || startsWith(k, prefix)) {
+      if (fsNodes[k].type == "file" && fsNodes[k].content != null) {
+        storageUsed -= len(toStr(fsNodes[k].content));
+      }
+      syscall("host_noop_del", fsNodes, k);
+    }
+    i++;
+  }
+  if (storageUsed < 0) storageUsed = 0;
+  return { ok: true };
+}
+
+function fsRenameRaw(oldPath, newPath) {
+  let op = normPath(oldPath);
+  let np = normPath(newPath);
+  if (!hasKey(fsNodes, op)) return { ok: false, error: "源路径不存在: " + op };
+  if (op == np) return { ok: true };
+  if (startsWith(np, op + "/")) return { ok: false, error: "无法将目录移动到自身子目录" };
+  if (hasKey(fsNodes, np)) return { ok: false, error: "目标已存在: " + np };
+  let nd = fsNodes[op];
+  let ks = keys(fsNodes);
+  let prefix = op + "/";
+  let toMove = [];
+  let i = 0;
+  while (i < len(ks)) {
+    let k = ks[i];
+    if (k == op || startsWith(k, prefix)) push(toMove, k);
+    i++;
+  }
+  let j = 0;
+  while (j < len(toMove)) {
+    let k = toMove[j];
+    let dest = k == op ? np : np + substr(k, len(op));
+    fsNodes[dest] = fsNodes[k];
+    fsNodes[dest].mtime = virtualTime;
+    syscall("host_noop_del", fsNodes, k);
+    j++;
+  }
+  return { ok: true };
+}
+
+function pushLog(pid, msg) {
+  push(logs, { t: virtualTime, pid: pid, msg: toStr(msg) });
+  if (len(logs) > MAX_LOGS) shift(logs);
+}
+
+// =========================================================================
+// 3. 进程管理与消息投递
+// =========================================================================
+
+function countAliveProcs() {
+  let c = 0;
+  let i = 0;
+  while (i < len(procOrder)) {
+    let p = procs[procOrder[i]];
+    if (p && p.status != "exited" && p.status != "error") c++;
+    i++;
+  }
+  return c;
+}
+
+function spawnProc(programPath, name, args, opts) {
+  if (!opts) opts = {};
+  if (countAliveProcs() >= maxProcs) {
+    return { ok: false, error: "进程数量已达上限 (" + toStr(maxProcs) + ")" };
+  }
+  let kind = opts.kind ? opts.kind : "user";
+  let source = null;
+  if (kind != "child") {
+    let f = fsReadRaw(programPath);
+    if (!f.ok) return { ok: false, error: f.error };
+    source = f.content;
+  }
+  let pid = toStr(nextPid);
+  nextPid++;
+
+  // 创建宿主虚拟机槽位（由本内核通过 host_exec_vm 调度执行）
+  let memLimit = opts.memLimit != null ? opts.memLimit : floor(memQuota * 0.45);
+  let createRes = null;
+  if (kind == "child") {
+    createRes = { ok: true, memBytes: 1024 };
+  } else {
+    createRes = syscall("host_vm_create", pid, programPath, source, args ? args : [], memLimit, opts.compilerPath ? opts.compilerPath : "/system/compiler.sys");
+    if (!createRes || !createRes.ok) {
+      return { ok: false, error: createRes && createRes.error ? createRes.error : "编译失败" };
+    }
+  }
+
+  let proc = {
+    pid: pid,
+    name: name ? name : baseName(programPath),
+    program: programPath,
+    kind: kind, // sys | app | user | child
+    status: "ready", // ready | running | waiting | suspended | exited | error
+    priority: opts.priority != null ? opts.priority : 1,
+    quota: opts.quota != null ? opts.quota : DEFAULT_QUANTUM,
+    usedThisTick: 0,
+    workDone: 0,
+    workRemaining: 0,
+    memBytes: createRes.memBytes != null ? createRes.memBytes : 512,
+    waitKind: null, // time | msg | null
+    wakeAt: 0,
+    inbox: [],
+    output: [],
+    error: null,
+    exitValue: null,
+    appId: opts.appId ? opts.appId : null,
+    windowId: opts.windowId ? opts.windowId : null,
+    childId: opts.childId ? opts.childId : null,
+    args: args ? args : [],
+    pendingWork: null, // { kind, progress, total, payload }
+    pendingSyscall: null, // 保存待续行的 syscall
+    needsMsgReturn: false,
+    msgReturnTimeout: false
+  };
+  procs[pid] = proc;
+  push(procOrder, pid);
+  return { ok: true, pid: pid };
+}
+
+function killProc(pid) {
+  let ps = toStr(pid);
+  if (!hasKey(procs, ps)) return { ok: false, error: "进程不存在: " + ps };
+  let p = procs[ps];
+  if (p.status == "exited") return { ok: true };
+  p.status = "exited";
+  p.waitKind = null;
+  p.pendingWork = null;
+  p.inbox = [];
+  p.memBytes = 0;
+  p.workRemaining = 0;
+  if (p.kind == "child" && p.childId) {
+    if (hasKey(childSystems, p.childId)) {
+      childSystems[p.childId].status = "stopped";
+    }
+    syscall("host_child_stop", p.childId);
+  } else {
+    syscall("host_vm_drop", ps);
+  }
+  return { ok: true };
+}
+
+function suspendProc(pid) {
+  let ps = toStr(pid);
+  if (!hasKey(procs, ps)) return { ok: false, error: "进程不存在" };
+  let p = procs[ps];
+  if (p.status == "exited" || p.status == "error") return { ok: false, error: "进程已结束" };
+  p.prevStatus = p.status;
+  p.status = "suspended";
+  return { ok: true };
+}
+
+function resumeProc(pid) {
+  let ps = toStr(pid);
+  if (!hasKey(procs, ps)) return { ok: false, error: "进程不存在" };
+  let p = procs[ps];
+  if (p.status != "suspended") return { ok: false, error: "进程未挂起" };
+  p.status = p.prevStatus ? p.prevStatus : "ready";
+  p.prevStatus = null;
+  return { ok: true };
+}
+
+function deliverMessage(fromPid, targetPid, payload) {
+  let ts = toStr(targetPid);
+  if (!hasKey(procs, ts)) return { ok: false, error: "目标进程不存在: " + ts };
+  let t = procs[ts];
+  if (t.status == "exited" || t.status == "error") return { ok: false, error: "目标进程已结束: " + ts };
+  let cloned = transformOutgoingMessage(fromPid, ts, payload);
+  let msg = { from: toStr(fromPid), to: ts, t: virtualTime, data: cloned };
+  if (MSG_FIFO) push(t.inbox, msg);
+  else splice(t.inbox, 0, 0, msg);
+
+  // 如果目标在等待消息且未挂起，唤醒它
+  if (t.status == "waiting" && t.waitKind == "msg") {
+    t.status = "ready";
+    t.waitKind = null;
+  }
+  return { ok: true };
+}
+
+function findProcByAppWindow(appId, windowId) {
+  let i = len(procOrder) - 1;
+  while (i >= 0) {
+    let p = procs[procOrder[i]];
+    if (p && p.status != "exited" && p.status != "error") {
+      if (windowId != null && p.windowId == windowId && (appId == null || p.appId == appId)) return p;
+      if (windowId == null && appId != null && p.appId == appId) return p;
+    }
+    i--;
+  }
+  return null;
+}
+
+// =========================================================================
+// 4. 内存与按规模计费的待完成工作
+// =========================================================================
+
+function calcTotalMemUsed() {
+  let total = 0;
+  let i = 0;
+  while (i < len(procOrder)) {
+    let p = procs[procOrder[i]];
+    if (p && p.status != "exited" && p.status != "error") {
+      total += p.memBytes;
+      if (len(p.inbox) > 0) total += len(p.inbox) * 96;
+    }
+    i++;
+  }
+  return total;
+}
+
+function startPendingWork(proc, kind, totalCost, payload) {
+  let tc = max(1, floor(totalCost));
+  proc.pendingWork = {
+    kind: kind,
+    progress: 0,
+    total: tc,
+    payload: payload
+  };
+  proc.workRemaining = tc;
+}
+
+function advancePendingWork(proc, budgetAvail) {
+  let pw = proc.pendingWork;
+  if (!pw) return { done: true, spent: 0 };
+  let need = pw.total - pw.progress;
+  let take = min(max(0, floor(budgetAvail)), need);
+  pw.progress += take;
+  proc.workDone += take;
+  proc.usedThisTick += take;
+  proc.workRemaining = pw.total - pw.progress;
+  if (pw.progress >= pw.total) {
+    let payload = pw.payload;
+    let kind = pw.kind;
+    proc.pendingWork = null;
+    proc.workRemaining = 0;
+    return { done: true, spent: take, kind: kind, payload: payload };
+  }
+  return { done: false, spent: take };
+}
+
+function commitPendingWork(proc, kind, payload) {
+  if (kind == "fs_read") {
+    let r = fsReadRaw(payload.path);
+    return r;
+  }
+  if (kind == "fs_write") {
+    return fsWriteRaw(payload.path, payload.content);
+  }
+  if (kind == "fs_copy") {
+    let rd = fsReadRaw(payload.src);
+    if (!rd.ok) return rd;
+    return fsWriteRaw(payload.dst, rd.content);
+  }
+  if (kind == "display_3d") {
+    syscall("host_display", payload.displayKind, payload.data);
+    return { ok: true };
+  }
+  if (kind == "display_2d") {
+    syscall("host_display", payload.displayKind, payload.data);
+    return { ok: true };
+  }
+  if (kind == "flight_step") {
+    return syscall("host_flight_step", payload);
+  }
+  return { ok: true, value: payload };
+}
+
+// =========================================================================
+// 5. 系统调用分发 (所有非宿主操作均在内核程序中完成)
+// =========================================================================
+
+function dispatchSyscall(proc, name, args) {
+  // 先检查用户自定义扩展系统调用
+  let custom = handleCustomSyscall(proc, name, args);
+  if (custom && custom.handled) {
+    return { action: "return", value: custom.value };
+  }
+
+  let a0 = len(args) > 0 ? args[0] : null;
+  let a1 = len(args) > 1 ? args[1] : null;
+  let a2 = len(args) > 2 ? args[2] : null;
+
+  switch (name) {
+    case "self":
+      return { action: "return", value: proc.pid };
+    case "get_args":
+      return { action: "return", value: proc.args ? proc.args : [] };
+    case "get_sys_info":
+      return {
+        action: "return",
+        value: {
+          sysId: SYS_ID, parentId: PARENT_ID, depth: DEPTH, name: sysName,
+          virtualTime: virtualTime, timeRate: timeRate, paused: paused,
+          totalBudget: totalBudget, memQuota: memQuota, storageQuota: storageQuota,
+          memUsed: calcTotalMemUsed(), storageUsed: storageUsed,
+          scheduler: SCHEDULER_MODE, msgFifo: MSG_FIFO, compilerTag: compilerTag
+        }
+      };
+    case "time":
+      return { action: "return", value: virtualTime };
+    case "sleep": {
+      let ms = max(0, toNum(a0));
+      proc.status = "waiting";
+      proc.waitKind = "time";
+      proc.wakeAt = virtualTime + ms;
+      return { action: "block", value: true };
+    }
+    case "yield":
+      return { action: "yield", value: true };
+    case "print":
+    case "log": {
+      let line = toStr(a0);
+      push(proc.output, { t: virtualTime, text: line });
+      if (len(proc.output) > 80) shift(proc.output);
+      pushLog(proc.pid, "[" + proc.name + "] " + line);
+      return { action: "return", value: true };
+    }
+    case "send": {
+      let r = deliverMessage(proc.pid, a0, a1);
+      return { action: "return", value: r };
+    }
+    case "recv": {
+      if (len(proc.inbox) > 0) {
+        let m = shift(proc.inbox);
+        return { action: "return", value: m.data };
+      }
+      let timeout = a0 != null ? max(0, toNum(a0)) : 0;
+      proc.status = "waiting";
+      proc.waitKind = "msg";
+      proc.wakeAt = timeout > 0 ? virtualTime + timeout : -1;
+      return { action: "block_msg", value: null };
+    }
+    case "recv_raw": {
+      if (len(proc.inbox) > 0) {
+        return { action: "return", value: shift(proc.inbox) };
+      }
+      if (a0 == 0 || a0 == null) return { action: "return", value: null };
+      proc.status = "waiting";
+      proc.waitKind = "msg";
+      proc.wakeAt = toNum(a0) > 0 ? virtualTime + toNum(a0) : -1;
+      return { action: "block_msg", value: null };
+    }
+    case "peek_inbox":
+      return { action: "return", value: len(proc.inbox) };
+    case "spawn": {
+      let r = spawnProc(toStr(a0), a1 ? toStr(a1) : null, a2 ? a2 : [], len(args) > 3 ? args[3] : {});
+      return { action: "return", value: r };
+    }
+    case "kill":
+      return { action: "return", value: killProc(a0) };
+    case "suspend":
+      return { action: "return", value: suspendProc(a0) };
+    case "resume":
+      return { action: "return", value: resumeProc(a0) };
+    case "proc_list": {
+      let list = [];
+      let i = 0;
+      while (i < len(procOrder)) {
+        let p = procs[procOrder[i]];
+        if (p) {
+          push(list, {
+            pid: p.pid, name: p.name, program: p.program, kind: p.kind,
+            status: p.status, priority: p.priority, quota: p.quota,
+            usedThisTick: p.usedThisTick, workDone: p.workDone,
+            workRemaining: p.workRemaining, memBytes: p.memBytes,
+            inboxLen: len(p.inbox), error: p.error,
+            appId: p.appId, windowId: p.windowId, childId: p.childId,
+            output: p.output
+          });
+        }
+        i++;
+      }
+      return { action: "return", value: list };
+    }
+    case "fs_list": {
+      let res = fsListRaw(a0 ? toStr(a0) : "/");
+      return { action: "return", value: res != null ? { ok: true, entries: res } : { ok: false, error: "目录不存在: " + toStr(a0) } };
+    }
+    case "fs_read": {
+      let p = normPath(toStr(a0));
+      let size = (hasKey(fsNodes, p) && fsNodes[p].type == "file" && fsNodes[p].content != null) ? len(toStr(fsNodes[p].content)) : 16;
+      let cost = max(12, floor(size / 24));
+      startPendingWork(proc, "fs_read", cost, { path: p });
+      return { action: "pending" };
+    }
+    case "fs_read_sync":
+      return { action: "return", value: fsReadRaw(toStr(a0)) };
+    case "fs_write": {
+      let p = normPath(toStr(a0));
+      let c = toStr(a1);
+      let cost = max(16, floor(len(c) / 20));
+      startPendingWork(proc, "fs_write", cost, { path: p, content: c });
+      return { action: "pending" };
+    }
+    case "fs_mkdir": {
+      let ok = ensureDir(toStr(a0));
+      return { action: "return", value: { ok: ok } };
+    }
+    case "fs_delete":
+      return { action: "return", value: fsDeleteRaw(toStr(a0)) };
+    case "fs_rename":
+      return { action: "return", value: fsRenameRaw(toStr(a0), toStr(a1)) };
+    case "fs_copy": {
+      let src = normPath(toStr(a0));
+      let dst = normPath(toStr(a1));
+      let size = (hasKey(fsNodes, src) && fsNodes[src].content != null) ? len(toStr(fsNodes[src].content)) : 16;
+      startPendingWork(proc, "fs_copy", max(20, floor(size / 14)), { src: src, dst: dst });
+      return { action: "pending" };
+    }
+    case "fs_stat": {
+      let p = normPath(toStr(a0));
+      if (!hasKey(fsNodes, p)) return { action: "return", value: { ok: false } };
+      let nd = fsNodes[p];
+      return {
+        action: "return",
+        value: {
+          ok: true, path: p, type: nd.type,
+          size: nd.type == "file" && nd.content != null ? len(toStr(nd.content)) : 0,
+          mtime: nd.mtime
+        }
+      };
+    }
+    case "display_submit_wm":
+      syscall("host_display", "wm", a0);
+      return { action: "return", value: true };
+    case "display_submit_app":
+      syscall("host_display", "app", a0);
+      return { action: "return", value: true };
+    case "display_submit_2d": {
+      let payload = a0;
+      let nItems = payload && payload.items ? len(payload.items) : 1;
+      startPendingWork(proc, "display_2d", max(18, nItems * 12), { displayKind: "chart2d", data: payload });
+      return { action: "pending" };
+    }
+    case "display_submit_3d": {
+      let payload = a0;
+      let cost = payload && payload.costHint ? payload.costHint : 180;
+      startPendingWork(proc, "display_3d", max(60, cost), { displayKind: "scene3d", data: payload });
+      return { action: "pending" };
+    }
+    case "display_submit_3d_fx": {
+      let payload = a0;
+      let cost = payload && payload.costHint ? payload.costHint : 120;
+      startPendingWork(proc, "display_3d", max(40, cost), { displayKind: "fx3d", data: payload });
+      return { action: "pending" };
+    }
+    case "flight_eval_step": {
+      let cost = a0 && a0.costHint ? a0.costHint : 160;
+      startPendingWork(proc, "flight_step", max(50, cost), a0);
+      return { action: "pending" };
+    }
+    case "outbox":
+      syscall("host_outbox", a0);
+      return { action: "return", value: true };
+    case "compile_self": {
+      let srcRes = fsReadRaw(a0 ? toStr(a0) : "/system/compiler.sys");
+      if (!srcRes.ok) return { action: "return", value: srcRes };
+      let cRes = syscall("host_compile_self", srcRes.content, a0 ? toStr(a0) : "/system/compiler.sys");
+      if (cRes && cRes.ok) {
+        compilerTag = cRes.compilerTag ? cRes.compilerTag : "self-compiled";
+        pushLog(proc.pid, "编译器自编译成功: " + compilerTag);
+      }
+      return { action: "return", value: cRes };
+    }
+    case "sys_set_budget":
+      totalBudget = max(500, floor(toNum(a0)));
+      return { action: "return", value: totalBudget };
+    case "sys_set_quotas":
+      if (a0 && a0.memQuota != null) memQuota = max(262144, floor(toNum(a0.memQuota)));
+      if (a0 && a0.storageQuota != null) storageQuota = max(65536, floor(toNum(a0.storageQuota)));
+      if (a0 && a0.maxProcs != null) maxProcs = max(4, floor(toNum(a0.maxProcs)));
+      return { action: "return", value: true };
+    case "sys_child_list":
+      return { action: "return", value: childSystems };
+    case "sys_child_grant": {
+      let cid = toStr(a0);
+      if (hasKey(childSystems, cid)) {
+        if (a1 && a1.budgetGrant != null) childSystems[cid].budgetGrant = max(0, floor(toNum(a1.budgetGrant)));
+        if (a1 && a1.memGrant != null) childSystems[cid].memGrant = max(65536, floor(toNum(a1.memGrant)));
+        if (a1 && a1.storageGrant != null) childSystems[cid].storageGrant = max(65536, floor(toNum(a1.storageGrant)));
+      }
+      syscall("host_child_grant", cid, a1);
+      return { action: "return", value: true };
+    }
+    case "host_request":
+      syscall("host_outbox", a0);
+      return { action: "return", value: true };
+    default:
+      return { action: "return", value: { ok: false, error: "未知系统调用: " + name } };
+  }
+}
+
+// =========================================================================
+// 6. 处理来自父系统/宿主的事件 (输入、生命周期、跨层数据与文件投放)
+// =========================================================================
+
+function handleHostEvent(ev) {
+  let t = ev.type;
+  if (t == "raw_input") {
+    let wm = findProcByAppWindow("wm", null);
+    if (wm) deliverMessage("0", wm.pid, ev);
+  } else if (t == "app_msg") {
+    let target = findProcByAppWindow(ev.appId, ev.windowId);
+    if (target) deliverMessage("0", target.pid, ev.payload);
+  } else if (t == "spawn") {
+    let r = spawnProc(ev.program, ev.name, ev.args ? ev.args : [], ev.opts ? ev.opts : {});
+    if (ev.replyTo) syscall("host_outbox", { type: "rpc_reply", id: ev.replyTo, result: r });
+  } else if (t == "kill_proc") {
+    killProc(ev.pid);
+  } else if (t == "suspend_proc") {
+    suspendProc(ev.pid);
+  } else if (t == "resume_proc") {
+    resumeProc(ev.pid);
+  } else if (t == "set_proc_quota") {
+    let ps = toStr(ev.pid);
+    if (hasKey(procs, ps)) procs[ps].quota = max(100, floor(toNum(ev.quota)));
+  } else if (t == "set_budget") {
+    totalBudget = max(500, floor(toNum(ev.totalBudget)));
+  } else if (t == "set_quotas") {
+    if (ev.memQuota != null) memQuota = max(262144, floor(toNum(ev.memQuota)));
+    if (ev.storageQuota != null) storageQuota = max(65536, floor(toNum(ev.storageQuota)));
+    if (ev.maxProcs != null) maxProcs = max(4, floor(toNum(ev.maxProcs)));
+  } else if (t == "set_rate") {
+    timeRate = clamp(toNum(ev.rate), 0.1, 8.0);
+  } else if (t == "set_paused") {
+    paused = ev.paused ? true : false;
+  } else if (t == "set_name") {
+    sysName = toStr(ev.name);
+  } else if (t == "fs_put") {
+    let r = fsWriteRaw(ev.path, ev.content);
+    if (ev.replyTo) syscall("host_outbox", { type: "rpc_reply", id: ev.replyTo, result: r });
+  } else if (t == "fs_mkdir") {
+    let ok = ensureDir(ev.path);
+    if (ev.replyTo) syscall("host_outbox", { type: "rpc_reply", id: ev.replyTo, result: { ok: ok } });
+  } else if (t == "fs_delete") {
+    let r = fsDeleteRaw(ev.path);
+    if (ev.replyTo) syscall("host_outbox", { type: "rpc_reply", id: ev.replyTo, result: r });
+  } else if (t == "fs_rename") {
+    let r = fsRenameRaw(ev.oldPath, ev.newPath);
+    if (ev.replyTo) syscall("host_outbox", { type: "rpc_reply", id: ev.replyTo, result: r });
+  } else if (t == "child_register") {
+    let opts = { kind: "child", childId: ev.childId, quota: ev.budgetGrant, priority: 1 };
+    let sp = spawnProc("/Subsystems/" + ev.childId + "/kernel.sys", "子系统 " + ev.childId, [], opts);
+    if (sp.ok) {
+      childSystems[ev.childId] = {
+        id: ev.childId,
+        name: ev.name ? ev.name : ev.childId,
+        carrierPid: sp.pid,
+        budgetGrant: ev.budgetGrant != null ? ev.budgetGrant : floor(totalBudget * 0.65),
+        memGrant: ev.memGrant != null ? ev.memGrant : floor(memQuota * 0.6),
+        storageGrant: ev.storageGrant != null ? ev.storageGrant : floor(storageQuota * 0.6),
+        status: "running"
+      };
+    }
+  } else if (t == "child_unregister") {
+    let cid = ev.childId;
+    if (hasKey(childSystems, cid)) {
+      let cpid = childSystems[cid].carrierPid;
+      if (hasKey(procs, cpid)) killProc(cpid);
+      syscall("host_noop_del", childSystems, cid);
+    }
+  } else if (t == "child_grant") {
+    let cid = ev.childId;
+    if (hasKey(childSystems, cid)) {
+      if (ev.budgetGrant != null) childSystems[cid].budgetGrant = max(0, floor(toNum(ev.budgetGrant)));
+      if (ev.memGrant != null) childSystems[cid].memGrant = max(65536, floor(toNum(ev.memGrant)));
+      if (ev.storageGrant != null) childSystems[cid].storageGrant = max(65536, floor(toNum(ev.storageGrant)));
+      let cpid = childSystems[cid].carrierPid;
+      if (hasKey(procs, cpid)) procs[cpid].quota = childSystems[cid].budgetGrant;
+    }
+  } else if (t == "chart_data") {
+    // 跨层实时表格更新投递到对应图表接收进程
+    let target = findProcByAppWindow("chart_recv", ev.windowId);
+    if (target) deliverMessage("0", target.pid, ev);
+  } else if (t == "projection_input") {
+    // 投送窗口输入经接口送达源应用
+    let target = findProcByAppWindow(ev.appId, ev.windowId);
+    if (target) deliverMessage("0", target.pid, ev.payload);
+  } else if (t == "send_msg") {
+    deliverMessage("0", ev.pid, ev.payload);
+  } else if (t == "compile_self") {
+    let srcRes = fsReadRaw(ev.path ? ev.path : "/system/compiler.sys");
+    if (srcRes.ok) {
+      let cr = syscall("host_compile_self", srcRes.content, ev.path ? ev.path : "/system/compiler.sys");
+      if (cr && cr.ok) {
+        compilerTag = cr.compilerTag ? cr.compilerTag : "self-compiled";
+        pushLog("0", "编译器已自编译: " + compilerTag);
+      }
+      if (ev.replyTo) syscall("host_outbox", { type: "rpc_reply", id: ev.replyTo, result: cr });
+    }
+  }
+}
+
+// =========================================================================
+// 7. 内核主循环：引导系统服务并按预算调度每一逻辑步
+// =========================================================================
+
+calcStorageUsed();
+
+// 引导本系统窗口管理器 (也是独立运行在内核之上的 SysScript 程序!)
+if (hasKey(fsNodes, "/system/wm.sys")) {
+  spawnProc("/system/wm.sys", "窗口管理器 (wm.sys)", [SYS_ID, sysName, DEPTH], { kind: "sys", appId: "wm", priority: 3, quota: 8000 });
+}
+
+function buildProcSnap() {
+  let procSnap = [];
+  let pi = 0;
+  while (pi < len(procOrder)) {
+    let p = procs[procOrder[pi]];
+    if (p) {
+      push(procSnap, {
+        pid: p.pid, name: p.name, program: p.program, kind: p.kind,
+        status: p.status, priority: p.priority, quota: p.quota,
+        usedThisTick: p.usedThisTick, workDone: p.workDone,
+        workRemaining: p.workRemaining, memBytes: p.memBytes,
+        inboxLen: len(p.inbox), error: p.error,
+        appId: p.appId, windowId: p.windowId, childId: p.childId,
+        output: len(p.output) > 12 ? slice(p.output, len(p.output) - 12) : p.output
+      });
+    }
+    pi++;
+  }
+  return procSnap;
+}
+
+while (true) {
+  let tick = syscall("host_tick_begin");
+  let evs = tick.hostEvents ? tick.hostEvents : [];
+  let ei = 0;
+  while (ei < len(evs)) {
+    handleHostEvent(evs[ei]);
+    ei++;
+  }
+
+  // 如果处于暂停状态且非单步请求，不推进时钟与进程
+  let isPausedStep = tick.forceStep ? true : false;
+  if (paused && !isPausedStep && !tick.parentOverrideRun) {
+    syscall("host_tick_end", {
+      sysId: SYS_ID, name: sysName, virtualTime: virtualTime, timeRate: timeRate,
+      paused: paused, totalBudget: totalBudget, memQuota: memQuota, storageQuota: storageQuota,
+      maxProcs: maxProcs, memUsed: calcTotalMemUsed(), storageUsed: storageUsed, stats: lastTickStats,
+      scheduler: SCHEDULER_MODE, msgFifo: MSG_FIFO, compilerTag: compilerTag,
+      procs: buildProcSnap(), childSystems: childSystems,
+      logs: len(logs) > 60 ? slice(logs, len(logs) - 60) : logs,
+      fsKeys: keys(fsNodes), skipped: true
+    });
+    continue;
+  }
+
+  // 推进所属虚拟时钟 (速率与执行预算完全独立)
+  let dtMs = tick.dtVirtualMs * timeRate;
+  virtualTime += dtMs;
+
+  // 重置本步使用量 & 唤醒到期等待进程
+  let i = 0;
+  while (i < len(procOrder)) {
+    let p = procs[procOrder[i]];
+    if (p) {
+      p.usedThisTick = 0;
+      if (p.status == "waiting") {
+        if (p.waitKind == "time" && virtualTime >= p.wakeAt) {
+          p.status = "ready";
+          p.waitKind = null;
+        } else if (p.waitKind == "msg") {
+          if (len(p.inbox) > 0) {
+            p.status = "ready";
+            p.waitKind = null;
+          } else if (p.wakeAt >= 0 && virtualTime >= p.wakeAt) {
+            p.status = "ready";
+            p.waitKind = null;
+            p.msgReturnTimeout = true;
+          }
+        }
+      }
+    }
+    i++;
+  }
+
+  // 计算本步真实可用预算 (受父系统拨付与本系统总预算共同约束)
+  let granted = min(totalBudget, tick.tickBudget);
+  let remaining = granted;
+  let userOps = 0;
+  let childOps = 0;
+  let rounds = 0;
+  let maxRounds = 24;
+
+  // 多轮公平调度：每个可运行进程按策略竞争 remaining 预算
+  let childRanThisTick = {};
+  while (remaining > 32 && rounds < maxRounds) {
+    rounds++;
+    let runnable = [];
+    let ri = 0;
+    while (ri < len(procOrder)) {
+      let pid = procOrder[ri];
+      let p = procs[pid];
+      if (p && (p.status == "ready" || p.status == "running") && p.usedThisTick < p.quota) {
+        if (p.kind == "child" && p.childId && hasKey(childSystems, p.childId)) {
+          if (!hasKey(childRanThisTick, p.childId) && p.usedThisTick < childSystems[p.childId].budgetGrant) {
+            push(runnable, pid);
+          }
+        } else {
+          push(runnable, pid);
+        }
+      }
+      ri++;
+    }
+    if (len(runnable) == 0) break;
+
+    let pickedPid = pickNextProc(runnable, procs);
+    if (pickedPid == null) break;
+    let proc = procs[pickedPid];
+
+    // 先推进按规模计费的未完成工作 (预算不足保留进度，下次续行)
+    if (proc.pendingWork != null) {
+      let pSlice = min(remaining, proc.quota - proc.usedThisTick);
+      let adv = advancePendingWork(proc, pSlice);
+      remaining -= adv.spent;
+      if (proc.kind == "child") childOps += adv.spent;
+      else userOps += adv.spent;
+      if (!adv.done) {
+        continue;
+      }
+      let committed = commitPendingWork(proc, adv.kind, adv.payload);
+      proc.pendingSyscall = null;
+      syscall("host_vm_reply", proc.pid, committed);
+    }
+
+    // 处理等待消息唤醒后的返回值投递
+    if (proc.needsMsgReturn) {
+      proc.needsMsgReturn = false;
+      if (proc.msgReturnTimeout) {
+        proc.msgReturnTimeout = false;
+        syscall("host_vm_reply", proc.pid, null);
+      } else if (len(proc.inbox) > 0) {
+        let m = shift(proc.inbox);
+        syscall("host_vm_reply", proc.pid, m.data);
+      } else {
+        syscall("host_vm_reply", proc.pid, null);
+      }
+    }
+
+    // 分配本次时间片 (均分并受配额与剩余预算双重约束)
+    let fairShare = max(1200, floor(remaining / max(1, len(runnable))));
+    let cap = proc.quota - proc.usedThisTick;
+    if (proc.kind == "child" && proc.childId && hasKey(childSystems, proc.childId)) {
+      cap = min(cap, childSystems[proc.childId].budgetGrant - proc.usedThisTick);
+    }
+    let slice = min(remaining, min(cap, fairShare));
+    if (slice <= 0) continue;
+
+    let stepRes = null;
+    if (proc.kind == "child") {
+      // 递归执行直属子系统内核! 每个父逻辑步内每个子系统推进一次完整逻辑步
+      childRanThisTick[proc.childId] = true;
+      let childCap = min(remaining, childSystems[proc.childId].budgetGrant - proc.usedThisTick);
+      stepRes = syscall("host_child_step", proc.childId, childCap, dtMs, isPausedStep);
+      let spent = stepRes && stepRes.opsUsed != null ? stepRes.opsUsed : 0;
+      proc.usedThisTick += spent;
+      proc.workDone += spent;
+      childOps += spent;
+      remaining -= spent;
+      if (stepRes && stepRes.childStatus == "error") {
+        proc.status = "error";
+        proc.error = stepRes.error;
+        if (hasKey(childSystems, proc.childId)) {
+          childSystems[proc.childId].status = "error";
+          childSystems[proc.childId].lastError = stepRes.error;
+        }
+      } else if (stepRes && stepRes.idle) {
+        // 子系统本步已完成或暂停
+        proc.usedThisTick = proc.quota;
+      }
+    } else {
+      stepRes = syscall("host_exec_vm", proc.pid, slice);
+      let spent = stepRes && stepRes.opsUsed != null ? stepRes.opsUsed : 0;
+      proc.usedThisTick += spent;
+      proc.workDone += spent;
+      userOps += spent;
+      remaining -= spent;
+      if (stepRes && stepRes.memBytes != null) proc.memBytes = stepRes.memBytes;
+
+      if (stepRes.event == "syscall") {
+        let disp = dispatchSyscall(proc, stepRes.name, stepRes.args ? stepRes.args : []);
+        if (disp.action == "return") {
+          syscall("host_vm_reply", proc.pid, disp.value);
+        } else if (disp.action == "block") {
+          syscall("host_vm_reply", proc.pid, disp.value);
+        } else if (disp.action == "block_msg") {
+          proc.needsMsgReturn = true;
+        } else if (disp.action == "yield") {
+          syscall("host_vm_reply", proc.pid, disp.value);
+        } else if (disp.action == "pending") {
+          // 保持 pendingWork，下一轮或下一步继续完成
+        }
+      } else if (stepRes.event == "exited") {
+        proc.status = "exited";
+        proc.exitValue = stepRes.exitValue;
+        proc.memBytes = 0;
+        proc.workRemaining = 0;
+        syscall("host_vm_drop", proc.pid);
+      } else if (stepRes.event == "error") {
+        proc.status = "error";
+        proc.error = stepRes.error;
+        pushLog(proc.pid, "错误: " + (stepRes.error && stepRes.error.message ? stepRes.error.message : toStr(stepRes.error)));
+        syscall("host_vm_drop", proc.pid);
+      } else if (stepRes.event == "budget") {
+        proc.status = "ready";
+      }
+    }
+
+    // 内存配额整体检查 (仅影响超额进程所在系统)
+    if (calcTotalMemUsed() > memQuota && proc.kind != "sys" && proc.status != "exited" && proc.status != "error") {
+      proc.status = "error";
+      proc.error = { message: "系统内存配额不足 (" + toStr(memQuota) + " 字节)", line: 0, fn: "kernel" };
+      pushLog(proc.pid, "内存配额不足，进程被终止");
+      if (proc.kind != "child") syscall("host_vm_drop", proc.pid);
+    }
+  }
+
+  let tickUsed = granted - remaining;
+  lastTickStats = {
+    tickUsed: tickUsed,
+    kernelSelfOps: 0, // 由宿主精确计入内核字节码执行步数
+    userOps: userOps,
+    childOps: childOps,
+    remaining: remaining,
+    granted: granted
+  };
+
+  // 构建精简进程表快照报告给显示/任务管理器
+  let procSnap = buildProcSnap();
+
+  syscall("host_tick_end", {
+    sysId: SYS_ID,
+    name: sysName,
+    virtualTime: virtualTime,
+    timeRate: timeRate,
+    paused: paused,
+    totalBudget: totalBudget,
+    memQuota: memQuota,
+    storageQuota: storageQuota,
+    maxProcs: maxProcs,
+    memUsed: calcTotalMemUsed(),
+    storageUsed: storageUsed,
+    stats: lastTickStats,
+    scheduler: SCHEDULER_MODE,
+    msgFifo: MSG_FIFO,
+    compilerTag: compilerTag,
+    procs: procSnap,
+    childSystems: childSystems,
+    logs: len(logs) > 60 ? slice(logs, len(logs) - 60) : logs,
+    fsKeys: keys(fsNodes)
+  });
+}

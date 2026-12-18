@@ -1,13 +1,14 @@
 // 分享图 (README 存图): what every 存为图片 on the site saves — one design for all of them, drawn from the data
 // in the theme on screen, at 2× pixels. Top to bottom:
 //   the bar      the site mark (favicon.svg), the site name and its English line; the data date on the right
+//   the notice   what the Decathlon scores mean, even when shared without the page
 //   the title    eyebrow, title, and the reading the board was in (sort, scope, cost basis); the big figures right
 //   the body     a panel with the board drawn from the data (charts/art.js) or a chart (chartBody)
 //   how to read  a few lines to read the image by: what the numbers mean, the marks, the legend
 //   the foot     the address of the page and the GitHub repository
 //
 //   exportButton({ poster: () => spec, filename })     the small 存为图片 button of a panel head
-//   spec = { kicker, title, subtitle, facts: [{ value, label, sub }], body: { svg, width, height } | Promise,
+//   spec = { kicker, title, subtitle, ranking?: { run, basis, adjust }, facts: [{ value, label, sub }], body: { svg, width, height } | Promise,
 //            guide: [line | { mark: 'subscription' | 'api', text }], index: [{ no, text }] }
 //   chartBody(liveSvg, …)     live charts (D3 <svg>s) cloned with their computed styles, side by side, as a body
 //   BODY_W                    the width a body is drawn at; narrower bodies are centred
@@ -123,8 +124,26 @@ export async function posterSVG(spec) {
   label(out, PAD + 54, 58, `${t('common.site.wordmark')} ${t('common.site.sub')}`.toUpperCase(), { size: 11, weight: 600, fill: P.barMuted, spacing: 2.4 });
   if (updated) label(out, W - PAD, 44, t('common.export.data', { date: fmtDate(updated) }), { size: 14, weight: 600, fill: P.barText, anchor: 'end', numeric: true });
 
+  // Only overall leaderboard downloads carry a run badge and a weighting note.
+  const { ranking } = spec;
+  if (ranking) {
+    const badgeW = textWidth(ranking.run, 32, 800) + 58;
+    out.append(svgEl('rect', { x: (W - badgeW) / 2, y: 13, width: badgeW, height: 50, fill: P.flare }));
+    label(out, W / 2, 49, ranking.run, { size: 32, weight: 800, fill: P.bar, anchor: 'middle' });
+  }
+  const NOTICE = ranking ? 184 : 128;
+  out.append(svgEl('rect', { y: BAR, width: W, height: NOTICE, fill: P.flare }));
+  const noticeStyle = { size: 42, weight: 800, fill: P.bar, anchor: 'middle' };
+  label(out, W / 2, BAR + 53, t('common.rankNotice.title'), noticeStyle);
+  label(out, W / 2, BAR + 105, t('common.rankNotice.scope'), noticeStyle);
+  if (ranking) {
+    const note = `${ranking.basis}  │  ${ranking.adjust}`;
+    const size = Math.min(30, Math.floor((W - PAD * 2) * 30 / textWidth(note, 30, 700)));
+    label(out, W / 2, BAR + 157, note, { ...noticeStyle, size, weight: 700 });
+  }
+
   // ---- the title and the big figures ----
-  let y = BAR + 48;
+  let y = BAR + NOTICE + 48;
   const facts = spec.facts ?? [];
   const figW = facts.map((f) => Math.max(textWidth(f.value, 40, 800), textWidth(f.label, 14, 500), textWidth(f.sub ?? '', 12)) + 36);
   const factsW = figW.reduce((a, b) => a + b, 0);

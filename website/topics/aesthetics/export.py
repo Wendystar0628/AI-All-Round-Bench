@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 
-from export_core import load_confirmed, public_model, read_json, registry, save_confirmed, session, write_json
+from export_core import confirmed_registry, load_confirmed, public_model, read_json, registry, save_confirmed, session, write_json
 import layout
 import models as registered_models
 import portraits as characters
@@ -163,10 +163,10 @@ def entries_for(ctx, formal):
     if ctx.include_private:
         raise ValueError('正式数据只能使用公开参测登记')
     try:
-        confirmed = {m['id'] for m in load_confirmed(ctx)['models']}
+        confirmed = confirmed_registry(ctx, load_confirmed(ctx))
     except FileNotFoundError as exc:
         raise SystemExit(f'{ctx.topic.id} 缺少确认快照 publish/confirmed.json，不能正式发布') from exc
-    return [m for m in registry(ctx) if m['id'] in confirmed]
+    return list(confirmed.values())
 
 
 def model_rows(ctx, entries, media):
@@ -199,25 +199,33 @@ def load_packages():
     data = read_optional(folder / 'manifest.json', '下载包清单 manifest.json ')
     found = {}
     for row in (data or {}).get('packages', []):
-        if (folder / row['file']).is_file():
-            found[(row['model'], row['task'])] = row
-        else:
-            warn(f'下载包清单里的 {row["file"]} 不在 {folder}')
+        name = row['file']
+        path = folder / name
+        if (path.name != name or not path.is_file() or not 0 < path.stat().st_size == row.get('bytes')
+                or row['bytes'] > packaging.MAX_BYTES):
+            warn(f'下载包 {name} 缺失、大小不符或超出发布上限，本次不提供下载')
+            continue
+        found[(row['model'], row['task'])] = row
     return found
 
 
 def build_works(ctx, entries, categories, packages, media, downloads):
-    """works[题key][型号id]：有作答记录、作答目录或素材目录的作品都列上。"""
+    """保留有提交或素材的历史作品，启动失败和只发了题的目录不算交卷。"""
     works, stamps = {}, []
     for c in categories:
         for t in c['tasks']:
             row = {}
             for m in entries:
                 record = session(ctx, m['key'], t['_name'])
-                assets = layout.assets_dir(ctx.topic.id, m['key'], t['key'])
-                answer = layout.answer_dir(ctx.topic.task(t['_name']).ref(m['key']))
-                if not (record or answer.is_dir() or assets.is_dir()):
+                if record.get('launch_failed'):
                     continue
+                if not record:
+                    assets = layout.assets_dir(ctx.topic.id, m['key'], t['key'])
+                    if not assets.is_dir() or not any(assets.iterdir()):
+                        task = ctx.topic.task(t['_name'])
+                        answer = layout.answer_dir(task.ref(m['key']))
+                        if not answer.is_dir() or not packaging.submitted(task, answer):
+                            continue
                 manifest = shots.work(m['key'], m['id'], t['key'])
                 images = []
                 if manifest:
@@ -327,12 +335,7 @@ def confirm(ctx, model: str) -> None:
         snapshot = {'models': []}
     snapshot['models'] = [m for m in snapshot['models'] if m['id'] != entry['id']] + [
         {'id': entry['id'], 'key': model, 'confirmed': date.today().isoformat()}]
-    participants = ctx.topic.content_dir / '参测.json'
-    registration = read_json(participants)
-    audit = registration[model].pop('audit', None)
-    save_confirmed(ctx, snapshot)
-    if audit is not None:
-        write_json(participants, registration)
+    save_confirmed(ctx, snapshot, model)
 
 
 def summary(card: dict, out: Path) -> list[str]:

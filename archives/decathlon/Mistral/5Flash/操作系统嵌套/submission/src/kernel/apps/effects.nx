@@ -1,0 +1,112 @@
+; =====================================================================
+; 环境特效进程 (effects.nx) — 子系统进程
+; 根据飞行场景广播的状态计算环境特效（下洗尘土、烟、火、碎片烟迹），
+; 通过 sys-scene 提交粒子发射器数据。与飞行场景进程职责分离。
+; =====================================================================
+
+(define *my-pid* my-pid)
+(define *scene-id* "heli")
+(define *t* 0)
+(define *x* 0) (define *y* 1.2) (define *z* 0)
+(define *rpm* 0)
+(define *alt* 1.2)
+(define *fault* 0)
+(define *crashed* false)
+(define *crash-t* 0)
+(define *ground* 0)
+(define *seed* 777)
+
+(define (rand)
+  (set! *seed* (mod (+ (* *seed* 1103515245) 12345) 2147483648))
+  (/ *seed* 2147483648.0))
+
+; ---------- 特效计算与提交 ----------
+(define (submit-effects)
+  (let ((st (list 'state)))
+    (let ((parts (list 'particles)))
+      ; 下洗尘土：旋翼近地时扬起
+      (if (and (>= *rpm* 25) (< *alt* 9) (not *crashed*))
+        (let ((intensity (/ (* (- 9 *alt*) *rpm*) 900)))
+          (list-add! parts (list 'emitter
+            (list 'id "dust")
+            (list 'pos *x* (+ *ground* 0.3) *z*)
+            (list 'vel 0 0.8 0)
+            (list 'count (floor (* 90 intensity)))
+            (list 'spread 7)
+            (list 'size 1.6)
+            (list 'color "#c8b090")
+            (list 'opacity 0.5)
+            (list 'life 1.6)
+            (list 'seed 4242)
+            (list 'time *t*))))
+        false)
+      ; 故障烟雾：故障或坠毁时
+      (if (or (> *fault* 0) *crashed*)
+        (let ((since (if *crashed* (- *t* *crash-t*) 0)))
+          (list-add! parts (list 'emitter
+            (list 'id "smoke")
+            (list 'pos *x* (+ *y* 0.8) *z*)
+            (list 'vel 0.4 2.2 0.2)
+            (list 'count (floor (min 220 (+ 30 (* 60 (min 3 since))))))
+            (list 'spread 2.2)
+            (list 'size 2.6)
+            (list 'color "#3a3a40")
+            (list 'opacity 0.55)
+            (list 'life 3.2)
+            (list 'seed 9191)
+            (list 'time *t*))))
+        false)
+      ; 火焰：坠毁后
+      (if *crashed*
+        (let ((since (- *t* *crash-t*)))
+          (if (< since 6)
+            (list-add! parts (list 'emitter
+              (list 'id "fire")
+              (list 'pos *x* (+ *ground* 0.6) *z*)
+              (list 'vel 0 3.2 0)
+              (list 'count (floor (* 120 (max 0 (- 1 (/ since 6))))))
+              (list 'spread 1.6)
+              (list 'size 1.9)
+              (list 'color "#ff7a2a")
+              (list 'opacity 0.85)
+              (list 'life 0.9)
+              (list 'seed 5150)
+              (list 'time *t*)))
+            false))
+        false)
+      (list-add! st parts))
+    (sys-scene (list 'state *scene-id* st))))
+
+; ---------- 消息 ----------
+(define (handle-message msg)
+  (if (not (dict? msg)) false
+    (let ((t (dict-get msg "type")))
+      (cond
+        ((equal? t "init")
+          (set! *scene-id* (dict-get msg "scene-id" "heli")))
+        ((equal? t "fx-state")
+          (set! *t* (dict-get msg "t" 0))
+          (set! *x* (dict-get msg "x" 0))
+          (set! *y* (dict-get msg "y" 0))
+          (set! *z* (dict-get msg "z" 0))
+          (set! *rpm* (dict-get msg "rpm" 0))
+          (set! *alt* (dict-get msg "alt" 0))
+          (set! *ground* (dict-get msg "ground" 0))
+          (set! *fault* (dict-get msg "fault" 0))
+          (if (dict-get msg "crashed" false)
+            (if (not *crashed*) (set! *crash-t* *t*) false)
+            false)
+          (set! *crashed* (dict-get msg "crashed" false))
+          (submit-effects))
+        (else false)))))
+
+(define (fx-main)
+  (while true
+    (let ((msg (sys-recv)))
+      (handle-message msg))
+    (let ((m2 (sys-try-recv)))
+      (while (not (nil? m2))
+        (handle-message m2)
+        (set! m2 (sys-try-recv))))))
+
+(fx-main)

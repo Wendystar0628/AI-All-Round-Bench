@@ -1,0 +1,107 @@
+// Nested OS 飞行排演 — 闭环飞控程序 (Flight Controller)
+// 位置: /programs/flight_ctrl.sys
+// 说明: 排演中的直升机是不稳定被控对象，必须由本进程周期读取传感器并写入总距/舵面保持稳定。
+//       本进程与其他进程一样竞争所属系统的执行预算；修改增益或逻辑会直接改变飞行结果。
+
+let args = syscall("get_args");
+let WIN_ID = args && len(args) > 0 ? args[0] : "player-1";
+let SCENE_PID = args && len(args) > 1 ? args[1] : null;
+
+// 可调整 PID 增益
+let KP_ALT = 0.085;
+let KD_ALT = 0.055;
+let KP_POS = 0.032;
+let KD_POS = 0.058;
+let KP_ATT = 1.65;
+let KD_ATT = 0.62;
+let KP_YAW = 0.025;
+let KD_YAW = 0.45;
+
+// 悬停基础总距 (克服重力)
+let HOVER_COLL = 0.56;
+
+// 飞行任务模式: "track" (跟随目标点) | "land_pad2" (飞往2号停机坪悬停并降落)
+let MISSION = "track";
+
+function wrapAngleDeg(deg) {
+  let d = deg;
+  while (d > 180) d -= 360;
+  while (d < -180) d += 360;
+  return d;
+}
+
+function wrapAngleRad(r) {
+  let pi = 3.1415926535;
+  while (r > pi) r -= pi * 2;
+  while (r < -pi) r += pi * 2;
+  return r;
+}
+
+while (true) {
+  let msg = syscall("recv", 200);
+  if (!msg || msg.type != "sensor") continue;
+  if (msg.crashed) {
+    syscall("send", SCENE_PID, { type: "flight_control", collective: 0, pitch: 0, roll: 0, yaw: 0 });
+    continue;
+  }
+
+  let pos = msg.pos;
+  let vel = msg.vel;
+  let att = msg.att;       // { pitch, roll, yaw } 弧度
+  let angVel = msg.angVel; // { p, q, r } 弧度/秒
+  let tgt = msg.targetPos;
+  let goalHeadingDeg = msg.targetHeading != null ? msg.targetHeading : 0;
+
+  if (MISSION == "land_pad2" && msg.pad2) {
+    let p2 = msg.pad2;
+    let dx2 = p2.x - pos.x;
+    let dz2 = p2.z - pos.z;
+    let dist2 = sqrt(dx2 * dx2 + dz2 * dz2);
+    if (dist2 > 2.2) {
+      tgt = { x: p2.x, y: p2.y + 8.5, z: p2.z };
+    } else {
+      // 到达 2 号停机坪正上方后平稳下降
+      tgt = { x: p2.x, y: p2.y + 0.6, z: p2.z };
+    }
+  }
+
+  // 高度通道 -> 总距 (Collective)
+  let altErr = tgt.y - pos.y;
+  let coll = HOVER_COLL + KP_ALT * altErr - KD_ALT * vel.y;
+  coll = clamp(coll, 0.12, 1.0);
+
+  // 水平位置误差转机体系期望姿态角
+  let ex = tgt.x - pos.x;
+  let ez = tgt.z - pos.z;
+  let desVx = clamp(ex * 0.42, -9.0, 9.0);
+  let desVz = clamp(ez * 0.42, -9.0, 9.0);
+  let axCmd = clamp((desVx - vel.x) * KD_POS * 14.0, -3.8, 3.8);
+  let azCmd = clamp((desVz - vel.z) * KD_POS * 14.0, -3.8, 3.8);
+
+  let cy = cos(att.yaw);
+  let sy = sin(att.yaw);
+  // 机体前方为 +Z, 右方为 +X
+  let fwdCmd = axCmd * sy + azCmd * cy;
+  let rightCmd = axCmd * cy - azCmd * sy;
+
+  let desPitch = clamp(fwdCmd * 0.085, -0.34, 0.34);
+  let desRoll = clamp(rightCmd * 0.085, -0.34, 0.34);
+
+  // 姿态内环 PD 控制
+  let pitchCmd = clamp(KP_ATT * (desPitch - att.pitch) - KD_ATT * angVel.q, -1, 1);
+  let rollCmd = clamp(KP_ATT * (desRoll - att.roll) - KD_ATT * angVel.p, -1, 1);
+
+  // 航向控制
+  let goalRad = goalHeadingDeg * 3.1415926535 / 180.0;
+  let yawErr = wrapAngleRad(goalRad - att.yaw);
+  let yawCmd = clamp(yawErr * 1.4 - KD_YAW * angVel.r, -1, 1);
+
+  // 向场景进程写入本周期控制量
+  syscall("send", SCENE_PID, {
+    type: "flight_control",
+    collective: coll,
+    pitch: pitchCmd,
+    roll: rollCmd,
+    yaw: yawCmd
+  });
+}

@@ -1,0 +1,496 @@
+// Nested OS 子系统窗口管理器 (Window Manager)
+// 位置: /system/wm.sys
+// 说明: 窗口层叠顺序 (zOrder)、焦点归属、命中测试、拖动/缩放/贴靠、任务栏与输入分发
+//       全部由本程序决定并经显示接口提交。改写以下规则并重启子系统即可改变桌面行为。
+
+let args = syscall("get_args");
+let SYS_ID = args && len(args) > 0 ? args[0] : "inner";
+let SYS_NAME = args && len(args) > 1 ? args[1] : "子系统";
+let DEPTH = args && len(args) > 2 ? args[2] : 1;
+
+// =========================================================================
+// 可改写窗口管理策略区
+// =========================================================================
+
+// 点击窗口时是否置顶 (改为 false 后窗口保持原有层叠顺序，仅转移焦点或按自定义规则)
+let RAISE_ON_FOCUS = true;
+
+// 命中测试顺序: true = 从顶层向下查找 (标准遮挡); false = 从底层向上查找
+let HIT_TEST_TOP_DOWN = true;
+
+// 默认新窗口聚焦策略
+let FOCUS_NEW_WINDOW = true;
+
+// 自定义命中规则钩子: 返回 true 表示允许该窗口接收坐标 (x, y) 的输入
+function allowWindowHit(win, x, y) {
+  return true;
+}
+
+// 自定义层叠顺序规则: 对 zOrder 数组重排 (数组末尾为最顶层)
+function sortZOrder(order, winMap) {
+  return order;
+}
+
+// =========================================================================
+// 窗口状态与桌面布局
+// =========================================================================
+
+let vpW = 900;
+let vpH = 540;
+let TASKBAR_H = 38;
+let TITLEBAR_H = 30;
+
+let nextWinNum = 1;
+let windows = {};      // winId -> { id, appId, title, x, y, w, h, z, state, restoreRect, meta }
+let zOrder = [];       // bottom -> top
+let focusedWinId = null;
+let startMenuOpen = false;
+let contextMenu = null;
+let dragState = null;  // { mode: 'move'|'resize', winId, edge, startX, startY, origX, origY, origW, origH }
+let dirty = true;
+
+let DESKTOP_APPS = [
+  { appId: "player", title: "三维场景播放器", icon: "player" },
+  { appId: "charts", title: "图表工作台", icon: "charts" },
+  { appId: "files", title: "文件管理器", icon: "files" },
+  { appId: "editor", title: "文本与程序编辑器", icon: "editor" },
+  { appId: "tasks", title: "进程管理器", icon: "tasks" },
+  { appId: "system_new", title: "新建子系统", icon: "subsystem" },
+  { appId: "help", title: "操作说明", icon: "help" }
+];
+
+function hitRect(x, y, rx, ry, rw, rh) {
+  return x >= rx && x <= rx + rw && y >= ry && y <= ry + rh;
+}
+
+function hitTestWindow(x, y) {
+  let order = sortZOrder(clone(zOrder), windows);
+  let n = len(order);
+  if (HIT_TEST_TOP_DOWN) {
+    let i = n - 1;
+    while (i >= 0) {
+      let wid = order[i];
+      let w = windows[wid];
+      if (w && w.state != "minimized" && hitRect(x, y, w.x, w.y, w.w, w.h)) {
+        if (allowWindowHit(w, x, y)) return wid;
+      }
+      i--;
+    }
+  } else {
+    let i = 0;
+    while (i < n) {
+      let wid = order[i];
+      let w = windows[wid];
+      if (w && w.state != "minimized" && hitRect(x, y, w.x, w.y, w.w, w.h)) {
+        if (allowWindowHit(w, x, y)) return wid;
+      }
+      i++;
+    }
+  }
+  return null;
+}
+
+function syncZIndices() {
+  zOrder = sortZOrder(zOrder, windows);
+  let i = 0;
+  while (i < len(zOrder)) {
+    let wid = zOrder[i];
+    if (hasKey(windows, wid)) windows[wid].z = 10 + i * 2;
+    i++;
+  }
+}
+
+function focusWindow(winId) {
+  if (!winId || !hasKey(windows, winId)) {
+    focusedWinId = null;
+    dirty = true;
+    return;
+  }
+  let w = windows[winId];
+  if (w.state == "minimized") {
+    w.state = "normal";
+  }
+  focusedWinId = winId;
+  if (RAISE_ON_FOCUS) {
+    let nextOrder = [];
+    let i = 0;
+    while (i < len(zOrder)) {
+      if (zOrder[i] != winId) push(nextOrder, zOrder[i]);
+      i++;
+    }
+    push(nextOrder, winId);
+    zOrder = nextOrder;
+  }
+  syncZIndices();
+  dirty = true;
+}
+
+function clampRect(w) {
+  let maxH = max(140, vpH - TASKBAR_H);
+  w.w = clamp(w.w, 220, max(220, vpW));
+  w.h = clamp(w.h, 140, maxH);
+  w.x = clamp(w.x, 0, max(0, vpW - w.w));
+  w.y = clamp(w.y, 0, max(0, maxH - w.h));
+}
+
+function defaultRectForApp(appId, idx) {
+  let maxH = max(220, vpH - TASKBAR_H);
+  let off = (idx % 5) * 24;
+  let minLeft = vpW >= 780 ? 124 : 18;
+  let availW = max(320, vpW - minLeft - 14);
+  if (appId == "player") {
+    let pw = clamp(floor(vpW * 0.82), 340, availW);
+    let ph = clamp(floor(maxH * 0.84), 260, max(260, maxH - 20));
+    return { x: clamp(minLeft + off, 0, max(0, vpW - pw)), y: clamp(14 + off, 0, max(0, maxH - ph)), w: pw, h: ph };
+  }
+  if (appId == "charts") {
+    let cw = clamp(floor(vpW * 0.73), 320, availW);
+    let ch = clamp(floor(maxH * 0.74), 240, max(240, maxH - 20));
+    return { x: clamp(minLeft + 18 + off, 0, max(0, vpW - cw)), y: clamp(24 + off, 0, max(0, maxH - ch)), w: cw, h: ch };
+  }
+  if (appId == "subsystem") {
+    let sw = clamp(floor(vpW * 0.80), 380, vpW >= 780 ? availW : max(380, vpW - 20));
+    let sh = clamp(floor(maxH * 0.84), 280, max(280, maxH - 16));
+    return { x: clamp((vpW >= 780 ? minLeft : 26) + off, 0, max(0, vpW - sw)), y: clamp(18 + off, 0, max(0, maxH - sh)), w: sw, h: sh };
+  }
+  let dw = clamp(floor(vpW * 0.60), 300, availW);
+  let dh = clamp(floor(maxH * 0.72), 220, max(220, maxH - 20));
+  return { x: clamp(minLeft + 12 + off, 0, max(0, vpW - dw)), y: clamp(22 + off, 0, max(0, maxH - dh)), w: dw, h: dh };
+}
+
+function appTitleFor(appId, customTitle) {
+  if (customTitle) return customTitle;
+  if (appId == "player") return "三维场景播放器";
+  if (appId == "charts") return "图表工作台";
+  if (appId == "files") return "文件管理器";
+  if (appId == "editor") return "文本与程序编辑器";
+  if (appId == "tasks") return "进程管理器";
+  if (appId == "help") return "操作说明";
+  if (appId == "projection") return "跨层投送视图";
+  if (appId == "subsystem") return "子系统";
+  return appId;
+}
+
+function openWindow(appId, title, meta) {
+  let wid = SYS_ID + "-w" + toStr(nextWinNum);
+  nextWinNum++;
+  let rect = defaultRectForApp(appId, len(zOrder));
+  if (meta && meta.x != null) {
+    rect = { x: meta.x, y: meta.y, w: meta.w, h: meta.h };
+  }
+  let win = {
+    id: wid,
+    appId: appId,
+    title: appTitleFor(appId, title),
+    x: rect.x, y: rect.y, w: rect.w, h: rect.h,
+    z: 10,
+    state: meta && meta.maximized ? "maximized" : "normal",
+    restoreRect: clone(rect),
+    meta: meta ? clone(meta) : {}
+  };
+  clampRect(win);
+  windows[wid] = win;
+  push(zOrder, wid);
+  if (FOCUS_NEW_WINDOW) focusWindow(wid);
+  else syncZIndices();
+  startMenuOpen = false;
+  contextMenu = null;
+  dirty = true;
+
+  // 通知内核按应用类型拉起协作进程
+  if (appId == "player") {
+    let scPath = meta && meta.scene ? meta.scene : "/Demo/helicopter-24.scene";
+    let sceneRes = syscall("spawn", "/apps/player_scene.sys", "场景与飞行 (" + wid + ")", [wid, scPath], { kind: "app", appId: "player_scene", windowId: wid, priority: 3, quota: 24000 });
+    let fxRes = syscall("spawn", "/apps/player_fx.sys", "环境特效 (" + wid + ")", [wid], { kind: "app", appId: "player_fx", windowId: wid, priority: 2, quota: 12000 });
+    let tlRes = syscall("spawn", "/apps/player_timeline.sys", "播放时序 (" + wid + ")", [wid, scPath, sceneRes.pid, fxRes.pid], { kind: "app", appId: "player_timeline", windowId: wid, priority: 3, quota: 8000 });
+    win.meta.scenePid = sceneRes.pid;
+    win.meta.fxPid = fxRes.pid;
+    win.meta.timelinePid = tlRes.pid;
+    win.meta.scene = scPath;
+    if (sceneRes.ok && tlRes.ok) {
+      syscall("send", sceneRes.pid, { type: "init", windowId: wid, scenePath: scPath, fxPid: fxRes.pid, timelinePid: tlRes.pid });
+    }
+    if (fxRes.ok && tlRes.ok) {
+      syscall("send", fxRes.pid, { type: "init", windowId: wid, scenePath: scPath, timelinePid: tlRes.pid });
+    }
+  } else if (appId == "charts") {
+    let renderRes = syscall("spawn", "/apps/chart_render.sys", "图表绘制 (" + wid + ")", [wid], { kind: "app", appId: "chart_render", windowId: wid, priority: 2, quota: 16000 });
+    let recvRes = syscall("spawn", "/apps/chart_recv.sys", "数据接收 (" + wid + ")", [wid, renderRes.pid], { kind: "app", appId: "chart_recv", windowId: wid, priority: 2, quota: 10000 });
+    win.meta.renderPid = renderRes.pid;
+    win.meta.recvPid = recvRes.pid;
+  } else if (appId == "files") {
+    let fres = syscall("spawn", "/apps/files.sys", "文件管理器 (" + wid + ")", [wid, meta && meta.path ? meta.path : "/"], { kind: "app", appId: "files", windowId: wid, priority: 2, quota: 10000 });
+    win.meta.appPid = fres.pid;
+  }
+
+  syscall("outbox", { type: "wm_event", action: "opened", win: win });
+  return win;
+}
+
+function closeWindow(winId) {
+  if (!hasKey(windows, winId)) return;
+  let w = windows[winId];
+  // 终止源应用协作进程
+  if (w.meta) {
+    if (w.meta.timelinePid) syscall("kill", w.meta.timelinePid);
+    if (w.meta.scenePid) syscall("kill", w.meta.scenePid);
+    if (w.meta.fxPid) syscall("kill", w.meta.fxPid);
+    if (w.meta.ctrlPid) syscall("kill", w.meta.ctrlPid);
+    if (w.meta.recvPid) syscall("kill", w.meta.recvPid);
+    if (w.meta.renderPid) syscall("kill", w.meta.renderPid);
+    if (w.meta.appPid) syscall("kill", w.meta.appPid);
+  }
+  let nextOrder = [];
+  let i = 0;
+  while (i < len(zOrder)) {
+    if (zOrder[i] != winId) push(nextOrder, zOrder[i]);
+    i++;
+  }
+  zOrder = nextOrder;
+  syscall("host_noop_del", windows, winId);
+  if (focusedWinId == winId) {
+    focusedWinId = len(zOrder) > 0 ? zOrder[len(zOrder) - 1] : null;
+  }
+  syncZIndices();
+  dirty = true;
+  syscall("outbox", { type: "wm_event", action: "closed", winId: winId, appId: w.appId, meta: w.meta });
+}
+
+function toggleMinimize(winId) {
+  if (!hasKey(windows, winId)) return;
+  let w = windows[winId];
+  if (w.state == "minimized") {
+    w.state = w.prevState ? w.prevState : "normal";
+    focusWindow(winId);
+  } else {
+    w.prevState = w.state;
+    w.state = "minimized";
+    if (focusedWinId == winId) {
+      let i = len(zOrder) - 1;
+      focusedWinId = null;
+      while (i >= 0) {
+        let cand = windows[zOrder[i]];
+        if (cand && cand.state != "minimized") { focusedWinId = cand.id; break; }
+        i--;
+      }
+    }
+  }
+  dirty = true;
+}
+
+function toggleMaximize(winId) {
+  if (!hasKey(windows, winId)) return;
+  let w = windows[winId];
+  let maxH = max(140, vpH - TASKBAR_H);
+  if (w.state == "maximized") {
+    if (w.restoreRect) {
+      w.x = w.restoreRect.x; w.y = w.restoreRect.y;
+      w.w = w.restoreRect.w; w.h = w.restoreRect.h;
+    }
+    w.state = "normal";
+    clampRect(w);
+  } else {
+    if (w.state == "normal") w.restoreRect = { x: w.x, y: w.y, w: w.w, h: w.h };
+    w.x = 0; w.y = 0; w.w = vpW; w.h = maxH;
+    w.state = "maximized";
+  }
+  focusWindow(winId);
+  dirty = true;
+}
+
+function snapWindow(winId, side) {
+  if (!hasKey(windows, winId)) return;
+  let w = windows[winId];
+  let maxH = max(140, vpH - TASKBAR_H);
+  if (w.state == "normal") w.restoreRect = { x: w.x, y: w.y, w: w.w, h: w.h };
+  if (side == "left") {
+    w.x = 0; w.y = 0; w.w = floor(vpW / 2); w.h = maxH;
+  } else {
+    w.x = floor(vpW / 2); w.y = 0; w.w = vpW - floor(vpW / 2); w.h = maxH;
+  }
+  w.state = "normal";
+  focusWindow(winId);
+  dirty = true;
+}
+
+function handleMessage(msg) {
+  if (!msg) return;
+  let t = msg.type;
+  if (t == "resize_viewport") {
+    vpW = max(280, floor(toNum(msg.w)));
+    vpH = max(200, floor(toNum(msg.h)));
+    let i = 0;
+    while (i < len(zOrder)) {
+      let w = windows[zOrder[i]];
+      if (w) {
+        if (w.state == "maximized") {
+          w.x = 0; w.y = 0; w.w = vpW; w.h = max(140, vpH - TASKBAR_H);
+        } else {
+          clampRect(w);
+        }
+      }
+      i++;
+    }
+    dirty = true;
+  } else if (t == "open_window") {
+    openWindow(msg.appId, msg.title, msg.meta);
+  } else if (t == "close_window") {
+    closeWindow(msg.winId);
+  } else if (t == "focus_window") {
+    focusWindow(msg.winId);
+  } else if (t == "minimize_window") {
+    toggleMinimize(msg.winId);
+  } else if (t == "maximize_window") {
+    toggleMaximize(msg.winId);
+  } else if (t == "snap_window") {
+    snapWindow(msg.winId, msg.side);
+  } else if (t == "move_window") {
+    if (hasKey(windows, msg.winId)) {
+      let w = windows[msg.winId];
+      if (w.state == "maximized") w.state = "normal";
+      w.x = toNum(msg.x);
+      w.y = toNum(msg.y);
+      clampRect(w);
+      dirty = true;
+    }
+  } else if (t == "resize_window") {
+    if (hasKey(windows, msg.winId)) {
+      let w = windows[msg.winId];
+      w.state = "normal";
+      w.x = toNum(msg.x);
+      w.y = toNum(msg.y);
+      w.w = toNum(msg.w);
+      w.h = toNum(msg.h);
+      clampRect(w);
+      dirty = true;
+    }
+  } else if (t == "set_window_title") {
+    if (hasKey(windows, msg.winId)) {
+      windows[msg.winId].title = toStr(msg.title);
+      dirty = true;
+    }
+  } else if (t == "set_window_meta") {
+    if (hasKey(windows, msg.winId)) {
+      windows[msg.winId].meta = objectMerge(windows[msg.winId].meta, msg.meta);
+      dirty = true;
+    }
+  } else if (t == "toggle_start") {
+    startMenuOpen = msg.open != null ? msg.open : !startMenuOpen;
+    contextMenu = null;
+    dirty = true;
+  } else if (t == "set_context_menu") {
+    contextMenu = msg.menu;
+    dirty = true;
+  } else if (t == "raw_input") {
+    // 真实命中测试 & 焦点分配
+    if (msg.kind == "pointerdown") {
+      startMenuOpen = false;
+      contextMenu = null;
+      let hitId = hitTestWindow(toNum(msg.x), toNum(msg.y));
+      if (hitId != null) {
+        focusWindow(hitId);
+        let w = windows[hitId];
+        if (msg.localAction == "move") {
+          dragState = { mode: "move", winId: hitId, sx: msg.x, sy: msg.y, ox: w.x, oy: w.y, ow: w.w, oh: w.h };
+        } else if (msg.localAction == "resize") {
+          dragState = { mode: "resize", winId: hitId, edge: msg.edge, sx: msg.x, sy: msg.y, ox: w.x, oy: w.y, ow: w.w, oh: w.h };
+        }
+      } else {
+        focusedWinId = null;
+      }
+      dirty = true;
+    } else if (msg.kind == "pointermove" && dragState != null) {
+      let w = windows[dragState.winId];
+      if (w) {
+        let dx = msg.x - dragState.sx;
+        let dy = msg.y - dragState.sy;
+        if (dragState.mode == "move") {
+          if (w.state == "maximized" && (abs(dx) > 4 || abs(dy) > 4)) {
+            w.state = "normal";
+            if (w.restoreRect) {
+              w.w = w.restoreRect.w;
+              w.h = w.restoreRect.h;
+            }
+          }
+          w.x = dragState.ox + dx;
+          w.y = dragState.oy + dy;
+          clampRect(w);
+        } else if (dragState.mode == "resize") {
+          let e = dragState.edge;
+          let nx = dragState.ox; let ny = dragState.oy;
+          let nw = dragState.ow; let nh = dragState.oh;
+          if (indexOf(e, "e") >= 0) nw += dx;
+          if (indexOf(e, "s") >= 0) nh += dy;
+          if (indexOf(e, "w") >= 0) { nx += dx; nw -= dx; }
+          if (indexOf(e, "n") >= 0) { ny += dy; nh -= dy; }
+          w.x = nx; w.y = ny; w.w = nw; w.h = nh;
+          clampRect(w);
+        }
+        dirty = true;
+      }
+    } else if (msg.kind == "pointerup") {
+      if (dragState != null) {
+        let w = windows[dragState.winId];
+        if (w && dragState.mode == "move") {
+          if (msg.x <= 8) snapWindow(w.id, "left");
+          else if (msg.x >= vpW - 8) snapWindow(w.id, "right");
+        }
+        dragState = null;
+        dirty = true;
+      }
+    } else if (msg.kind == "escape") {
+      startMenuOpen = false;
+      contextMenu = null;
+      dirty = true;
+    }
+  } else if (t == "register_ctrl_pid") {
+    if (hasKey(windows, msg.winId)) {
+      windows[msg.winId].meta.ctrlPid = msg.ctrlPid;
+      dirty = true;
+    }
+  } else if (t == "ping_wm") {
+    dirty = true;
+  }
+}
+
+function submitWmDisplay() {
+  let list = [];
+  let i = 0;
+  while (i < len(zOrder)) {
+    let wid = zOrder[i];
+    if (hasKey(windows, wid)) push(list, windows[wid]);
+    i++;
+  }
+  syscall("display_submit_wm", {
+    sysId: SYS_ID,
+    sysName: SYS_NAME,
+    depth: DEPTH,
+    vpW: vpW,
+    vpH: vpH,
+    windows: list,
+    zOrder: zOrder,
+    focusedWinId: focusedWinId,
+    startMenuOpen: startMenuOpen,
+    contextMenu: contextMenu,
+    desktopApps: DESKTOP_APPS,
+    policy: { raiseOnFocus: RAISE_ON_FOCUS, hitTestTopDown: HIT_TEST_TOP_DOWN }
+  });
+  dirty = false;
+}
+
+// 初始提交一次干净桌面状态
+submitWmDisplay();
+
+while (true) {
+  let msg = syscall("recv", 250);
+  if (msg != null) {
+    handleMessage(msg);
+    // 批量处理队列中剩余消息，保证拖动流畅
+    while (syscall("peek_inbox") > 0) {
+      let m2 = syscall("recv", 0);
+      if (m2 == null) break;
+      handleMessage(m2);
+    }
+  }
+  if (dirty) submitWmDisplay();
+}

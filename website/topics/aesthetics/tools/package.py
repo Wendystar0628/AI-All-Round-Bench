@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 from PIL import Image
@@ -28,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 BENCH = HERE.parents[3]
 sys.path.insert(0, str(BENCH / 'orchestrator'))
 
+import common  # noqa: E402
 import layout  # noqa: E402
 import models  # noqa: E402
 from topic import topic as registered_topic  # noqa: E402
@@ -97,9 +99,16 @@ def compress_images(members, web, keep=()):
       打开压缩包内容时会 404，由 web_zip() 放进 keep。"""
     texts = {arc for arc, _ in members if Path(arc).suffix.lower() in TEXT_SUFFIXES}
     images = [arc for arc, _ in members if Path(arc).suffix.lower() in LOSSLESS_IMAGES and arc not in keep]
+    # 已有同名 WebP 或多个源图会落到同一个路径时保留原图，避免字典覆盖作品。
+    targets = Counter(Path(arc).with_suffix('.webp').as_posix().casefold() for arc in images)
+    existing = {arc.casefold() for arc, _ in members}
+    conflicts = {arc for arc in images if (out := Path(arc).with_suffix('.webp').as_posix().casefold()) in existing
+                 or targets[out] > 1}
     if web:   # 同名的图要么一起换、要么都不换，文本里的文件名才改得对
-        held = {Path(arc).name for arc in keep}
+        held = {Path(arc).name for arc in conflicts.union(keep)}
         images = [arc for arc in images if Path(arc).name not in held]
+    else:
+        images = [arc for arc in images if arc not in conflicts]
     data = dict(members)
     if not web:
         for arc in images:
@@ -235,6 +244,13 @@ def write_json(path: Path, data):
     os.replace(tmp, path)
 
 
+def intact(state, stem):
+    if not isinstance(state, dict) or state.get('file') not in (stem + '.html', stem + '.zip'):
+        return False
+    path = PACKAGES / state['file']
+    return path.is_file() and state.get('bytes') == path.stat().st_size > 0
+
+
 def package(ident, task, answer: Path, force):
     stem = f'{ident.id}_{task.key}'
     work = WORK / stem
@@ -243,10 +259,18 @@ def package(ident, task, answer: Path, force):
         shutil.rmtree(work, ignore_errors=True)
         return None, False
     fp = fingerprint(answer, files)
-    state = read_json(work / 'state.json')
-    if not force and state and state['fingerprint'] == fp and (PACKAGES / state['file']).is_file():
+    try:
+        state = None if force else read_json(work / 'state.json')
+    except ValueError:
+        state = None
+    if (intact(state, stem) and state.get('fingerprint') == fp
+            and (state.get('core_check') or {}).get('passed', True)
+            and (task.category not in MUST_SINGLE or state['kind'] == 'html')):
         return state, False
-    shutil.rmtree(work, ignore_errors=True)
+    # 重做失败时仍用旧状态配对旧包，避免之后局部刷新清单时漏掉它。
+    for name in ('files', 'single'):
+        if (work / name).exists():
+            shutil.rmtree(work / name)
     copy = work / 'files'
     for rel in files:
         (copy / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -301,6 +325,15 @@ def main():
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding='utf-8')
 
+    CACHE.mkdir(parents=True, exist_ok=True)
+    try:
+        with common.singleton(CACHE / 'package.lock', timeout_s=10):
+            return build_packages(args)
+    except TimeoutError as exc:
+        raise SystemExit('下载包正在由另一进程生成，请等它结束后重试。') from exc
+
+
+def build_packages(args):
     topic = registered_topic(TOPIC)
     identities = {m.key: m for m in models.identities(include_private=True)}
     people = [identities[key] for key in topic.participants(include_private=True)]
@@ -312,13 +345,18 @@ def main():
         if not any(value in (t.key, t.name) for t in tasks):
             raise SystemExit(f'没有可下载的题 {value}')
 
-    entries, stems, problems = [], set(), []
+    entries, problems = [], []
+    manifest = PACKAGES / 'manifest.json'
+    previous = {(e['model'], e['task']): e for e in (read_json(manifest) or {}).get('packages', [])}
+    retired = set()
     for ident in people:
         for task in tasks:
             stem, answer = f'{ident.id}_{task.key}', layout.answer_dir(task.ref(ident.key))
-            stems.add(stem)
             chosen = ((not args.model or any(v in (ident.key, ident.id) for v in args.model))
                       and (not args.task or any(v in (task.key, task.name) for v in args.task)))
+            prior = previous.get((ident.key, task.key))
+            if chosen and prior:
+                retired.add(prior['file'])
             # 作答目录清理掉以后沿用上次的包（同作品图）；要撤下一个包，删掉 package-work/<包名> 再运行
             if chosen and answer.is_dir():
                 state, built = package(ident, task, answer, args.force)
@@ -331,29 +369,30 @@ def main():
                 if core is not None:
                     result += '；压缩包' + ('只收打开要用的文件，比对通过' if core['passed']
                                           else '只收打开要用的文件时比对没过，退回整个作品目录：' + '；'.join(core['reasons']))
-                    if not core['passed']:
-                        problems.append(f'{state["file"]}：只收打开要用的文件时比对没过，包里是整个作品目录')
                 print(f'{"重做" if built else "沿用"}  {state["file"]:<48} {state["bytes"] / 1048576:7.2f} MB  {result}', flush=True)
-                if task.category in MUST_SINGLE and state['kind'] != 'html':
-                    problems.append(f'{state["file"]}：创意网页设计必须是单个 html，比对没过，先用了压缩包')
-                if state['bytes'] > MAX_BYTES:
-                    problems.append(f'{state["file"]}：超过 100 MB，GitHub Pages 放不下')
             else:
                 state = read_json(WORK / stem / 'state.json')
-                if not state or not (PACKAGES / state['file']).is_file():
+                if not state and not chosen:
+                    state = prior
+                if not state:
                     continue
+                if not intact(state, stem):
+                    problems.append(f'{stem}：包缺失或大小不符，未列入清单')
+                    continue
+            if not (state.get('core_check') or {}).get('passed', True):
+                problems.append(f'{state["file"]}：只收打开要用的文件时比对没过，包里是整个作品目录')
+            if task.category in MUST_SINGLE and state['kind'] != 'html':
+                problems.append(f'{state["file"]}：创意网页设计必须是单个 html，比对没过，先用了压缩包')
+            if state['bytes'] > MAX_BYTES:
+                problems.append(f'{state["file"]}：超过 100 MB，GitHub Pages 放不下')
             entries.append({k: state[k] for k in ('model', 'task', 'file', 'bytes', 'kind', 'note')})
 
     PACKAGES.mkdir(parents=True, exist_ok=True)
-    write_json(PACKAGES / 'manifest.json', {'packages': entries})
-    keep = {e['file'] for e in entries} | {'manifest.json'}
-    for path in PACKAGES.iterdir():
-        if path.name not in keep:
-            path.unlink()
-    if WORK.is_dir():
-        for path in WORK.iterdir():
-            if path.name not in stems:
-                shutil.rmtree(path)
+    write_json(manifest, {'packages': entries})
+    # 只回收上次清单中已被替换或撤下的包，其他文件及工作目录不由本次刷新处理。
+    for name in retired - {e['file'] for e in entries}:
+        if re.fullmatch(r'[a-zA-Z0-9_-]+\.(?:html|zip)', name):
+            (PACKAGES / name).unlink(missing_ok=True)
     print(f'{len(entries)} 个包，清单 {PACKAGES / "manifest.json"}')
     for line in problems:
         print('要处理：' + line)

@@ -21,7 +21,8 @@ export function createTimeBoard({ data }) {
   const cap = U.cap ?? 300; // the scale of a task's bar (minutes)
   const setCap = cap * data.tasks.length; // the scale of the whole set's bar
   let grain = getParam('tg') === 'task' ? 'task' : 'set';
-  const ids = () => [...U.ids].filter(isShown).sort((a, b) => U.time(b).ratio - U.time(a).ratio || U.time(b).total - U.time(a).total);
+  const ids = () => U.ids.filter((id) => isShown(id) && (grain === 'task' || U.time(id)))
+    .sort((a, b) => (U.time(b)?.ratio ?? -1) - (U.time(a)?.ratio ?? -1) || (U.time(b)?.total ?? 0) - (U.time(a)?.total ?? 0));
 
   const grainChoice = createChoice({
     label: t('unlimited.time.grain'),

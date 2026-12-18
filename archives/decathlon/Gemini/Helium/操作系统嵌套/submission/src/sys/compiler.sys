@@ -1,0 +1,913 @@
+// Nested OS 自托管编译器 (SysScript -> SysBC v1 字节码)
+// 位置: /system/compiler.sys
+// 说明: 本程序用 SysScript 自身编写，可将任何 SysScript 源文件编译为虚拟机字节码。
+//       修改本文件后执行“自编译编译器”，新编译器将接管此后所有启动程序的编译。
+
+let COMPILER_TAG = "sys-compiler-v1";
+
+let OP = {
+  PUSH_CONST: 1, PUSH_NULL: 2, PUSH_TRUE: 3, PUSH_FALSE: 4,
+  POP: 5, DUP: 6, LOAD_LOCAL: 7, STORE_LOCAL: 8,
+  LOAD_UP: 9, STORE_UP: 10, LOAD_GLOBAL: 11, STORE_GLOBAL: 12,
+  DEF_GLOBAL: 13, ADD: 14, SUB: 15, MUL: 16, DIV: 17, MOD: 18,
+  NEG: 19, NOT: 20, EQ: 21, NE: 22, LT: 23, LE: 24, GT: 25, GE: 26,
+  JMP: 27, JMP_IF_FALSE: 28, JMP_IF_TRUE: 29,
+  NEW_ARRAY: 30, NEW_OBJECT: 31, GET_PROP: 32, SET_PROP: 33,
+  MAKE_CLOSURE: 34, CALL: 35, RET: 36, SYSCALL: 37, BUILTIN: 38,
+  TRY: 39, END_TRY: 40, THROW: 41, DEL_PROP: 42, HAS_PROP: 43,
+  SET_LOCAL_ENV: 44, SWAP: 45
+};
+
+let BUILTIN_ID = {
+  len: 0, typeof: 1, keys: 2, push: 3, pop: 4, shift: 5, splice: 6, slice: 7,
+  concat: 8, indexOf: 9, join: 10, split: 11, substr: 12, charAt: 13, charCodeAt: 14,
+  fromCharCode: 15, toLower: 16, toUpper: 17, trim: 18, startsWith: 19, endsWith: 20,
+  replace: 21, floor: 22, ceil: 23, round: 24, abs: 25, sqrt: 26, sin: 27, cos: 28, tan: 29,
+  asin: 30, acos: 31, atan2: 32, pow: 33, exp: 34, log: 35, min: 36, max: 37, clamp: 38,
+  rand: 39, toNum: 40, toStr: 41, isNaN: 42, isFinite: 43, isArray: 44, parseInt: 45,
+  jsonParse: 46, jsonStringify: 47, clone: 48, deepEq: 49, sortBy: 50, hasKey: 51,
+  formatNum: 52, bitAnd: 53, bitOr: 54, bitXor: 55, bitShl: 56, bitShr: 57,
+  arrayNew: 58, objectMerge: 59, strFind: 60, strPad: 61
+};
+
+let KEYWORDS = {
+  let: 1, const: 1, var: 1, function: 1, return: 1, if: 1, else: 1,
+  while: 1, for: 1, break: 1, continue: 1, true: 1, false: 1, null: 1,
+  try: 1, catch: 1, throw: 1, switch: 1, case: 1, default: 1, syscall: 1
+};
+
+function isDigit(ch) {
+  let c = charCodeAt(ch, 0);
+  return c >= 48 && c <= 57;
+}
+
+function isHex(ch) {
+  let c = charCodeAt(ch, 0);
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
+
+function isAlpha(ch) {
+  let c = charCodeAt(ch, 0);
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36;
+}
+
+function isAlnum(ch) {
+  return isAlpha(ch) || isDigit(ch);
+}
+
+function hashText(s) {
+  let h = 5381;
+  let n = len(s);
+  let i = 0;
+  while (i < n) {
+    h = (h * 33 + charCodeAt(s, i)) % 2147483647;
+    i++;
+  }
+  return toStr(floor(abs(h))) + "-" + toStr(n);
+}
+
+function tokenize(src) {
+  let tokens = [];
+  let i = 0;
+  let line = 1;
+  let n = len(src);
+  while (i < n) {
+    let ch = charAt(src, i);
+    if (ch == " " || ch == "\t" || ch == "\r") { i++; continue; }
+    if (ch == "\n") { line++; i++; continue; }
+    if (ch == "/" && charAt(src, i + 1) == "/") {
+      i += 2;
+      while (i < n && charAt(src, i) != "\n") i++;
+      continue;
+    }
+    if (ch == "/" && charAt(src, i + 1) == "*") {
+      i += 2;
+      while (i < n && !(charAt(src, i) == "*" && charAt(src, i + 1) == "/")) {
+        if (charAt(src, i) == "\n") line++;
+        i++;
+      }
+      if (i >= n) throw "第 " + toStr(line) + " 行：块注释未闭合";
+      i += 2;
+      continue;
+    }
+    if (isDigit(ch)) {
+      let start = i;
+      if (ch == "0" && (charAt(src, i + 1) == "x" || charAt(src, i + 1) == "X")) {
+        i += 2;
+        while (i < n && isHex(charAt(src, i))) i++;
+        push(tokens, { t: "num", v: parseInt(substr(src, start, i - start), 16), line: line });
+      } else {
+        while (i < n && isDigit(charAt(src, i))) i++;
+        if (charAt(src, i) == "." && isDigit(charAt(src, i + 1))) {
+          i++;
+          while (i < n && isDigit(charAt(src, i))) i++;
+        }
+        if (charAt(src, i) == "e" || charAt(src, i) == "E") {
+          i++;
+          if (charAt(src, i) == "+" || charAt(src, i) == "-") i++;
+          while (i < n && isDigit(charAt(src, i))) i++;
+        }
+        push(tokens, { t: "num", v: toNum(substr(src, start, i - start)), line: line });
+      }
+      continue;
+    }
+    if (ch == "\"" || ch == "'") {
+      let q = ch;
+      let startLine = line;
+      i++;
+      let parts = [];
+      while (i < n && charAt(src, i) != q) {
+        let c = charAt(src, i);
+        if (c == "\\") {
+          i++;
+          let e = charAt(src, i);
+          if (e == "n") push(parts, "\n");
+          else if (e == "r") push(parts, "\r");
+          else if (e == "t") push(parts, "\t");
+          else if (e == "\\") push(parts, "\\");
+          else if (e == "\"") push(parts, "\"");
+          else if (e == "'") push(parts, "'");
+          else if (e == "0") push(parts, fromCharCode(0));
+          else if (e == "u") {
+            let hx = substr(src, i + 1, 4);
+            push(parts, fromCharCode(parseInt(hx, 16)));
+            i += 4;
+          } else push(parts, e);
+        } else {
+          if (c == "\n") line++;
+          push(parts, c);
+        }
+        i++;
+      }
+      if (i >= n) throw "第 " + toStr(startLine) + " 行：字符串未闭合";
+      i++;
+      push(tokens, { t: "str", v: join(parts, ""), line: startLine });
+      continue;
+    }
+    if (isAlpha(ch)) {
+      let start = i;
+      i++;
+      while (i < n && isAlnum(charAt(src, i))) i++;
+      let w = substr(src, start, i - start);
+      let kind = hasKey(KEYWORDS, w) ? "kw" : "id";
+      push(tokens, { t: kind, v: w, line: line });
+      continue;
+    }
+    let three = substr(src, i, 3);
+    if (three == "===" || three == "!==") {
+      push(tokens, { t: "op", v: three == "===" ? "==" : "!=", line: line });
+      i += 3;
+      continue;
+    }
+    let two = substr(src, i, 2);
+    if (two == "==" || two == "!=" || two == "<=" || two == ">=" ||
+        two == "&&" || two == "||" || two == "+=" || two == "-=" ||
+        two == "*=" || two == "/=" || two == "%=" || two == "++" || two == "--") {
+      push(tokens, { t: "op", v: two, line: line });
+      i += 2;
+      continue;
+    }
+    if (indexOf("+-*/%<>=!(),;:{}.[]?", ch) >= 0) {
+      push(tokens, { t: "op", v: ch, line: line });
+      i++;
+      continue;
+    }
+    throw "第 " + toStr(line) + " 行：无法识别的字符 '" + ch + "'";
+  }
+  push(tokens, { t: "eof", v: "", line: line });
+  return tokens;
+}
+
+// 修改此处可定制编译变换 (例如注入常量变换或改写字面量行为)
+function transformNumberLiteral(val) {
+  return val;
+}
+
+function compileSource(src, name) {
+  if (!name) name = "<script>";
+  let tokens = tokenize(src);
+  let pos = 0;
+  let consts = [];
+  let constMap = {};
+  let funcs = [];
+  let cur = null;
+  let loopStack = [];
+
+  function peek(off) {
+    if (!off) off = 0;
+    let idx = pos + off;
+    if (idx >= len(tokens)) idx = len(tokens) - 1;
+    return tokens[idx];
+  }
+  function next() {
+    let tk = tokens[pos];
+    pos++;
+    return tk;
+  }
+  function match(t, v) {
+    let tk = peek(0);
+    if (tk.t == t && (v == null || tk.v == v)) {
+      pos++;
+      return tk;
+    }
+    return null;
+  }
+  function expect(t, v, msg) {
+    let tk = match(t, v);
+    if (!tk) {
+      let c = peek(0);
+      throw "第 " + toStr(c.line) + " 行：期望 " + (msg ? msg : (v ? v : t)) + "，实际 '" + c.v + "'";
+    }
+    return tk;
+  }
+  function addConst(val) {
+    let key = typeof(val) + ":" + toStr(val);
+    if (hasKey(constMap, key)) return constMap[key];
+    let idx = len(consts);
+    push(consts, val);
+    constMap[key] = idx;
+    return idx;
+  }
+  function createFn(fnName, parent, params) {
+    let slots = {};
+    let i = 0;
+    while (i < len(params)) {
+      slots[params[i]] = i;
+      i++;
+    }
+    let fn = {
+      name: fnName,
+      numParams: len(params),
+      numLocals: len(params),
+      code: [],
+      lines: [],
+      slots: slots,
+      parent: parent,
+      isTop: parent == null
+    };
+    let idx = len(funcs);
+    push(funcs, fn);
+    return { fn: fn, idx: idx };
+  }
+  function emit(op, a, b, line) {
+    let ln = line != null ? line : peek(0).line;
+    let ins = b != null ? [op, a, b] : (a != null ? [op, a] : [op]);
+    push(cur.code, ins);
+    push(cur.lines, ln);
+    return len(cur.code) - 1;
+  }
+  function patch(idx, target) {
+    cur.code[idx][1] = target;
+  }
+  function declareVar(varName) {
+    if (cur.isTop) return { kind: "global", name: varName };
+    if (hasKey(cur.slots, varName)) return { kind: "local", slot: cur.slots[varName] };
+    let slot = cur.numLocals;
+    cur.numLocals++;
+    cur.slots[varName] = slot;
+    return { kind: "local", slot: slot };
+  }
+  function resolveVar(varName) {
+    let f = cur;
+    let depth = 0;
+    while (f != null && !f.isTop) {
+      if (hasKey(f.slots, varName)) {
+        if (depth == 0) return { kind: "local", slot: f.slots[varName] };
+        return { kind: "up", depth: depth, slot: f.slots[varName] };
+      }
+      f = f.parent;
+      depth++;
+    }
+    return { kind: "global", name: varName };
+  }
+  function emitLoad(varName, line) {
+    let r = resolveVar(varName);
+    if (r.kind == "local") emit(OP.LOAD_LOCAL, r.slot, null, line);
+    else if (r.kind == "up") emit(OP.LOAD_UP, r.depth, r.slot, line);
+    else emit(OP.LOAD_GLOBAL, addConst(r.name), null, line);
+  }
+  function emitStore(varName, line) {
+    let r = resolveVar(varName);
+    if (r.kind == "local") emit(OP.STORE_LOCAL, r.slot, null, line);
+    else if (r.kind == "up") emit(OP.STORE_UP, r.depth, r.slot, line);
+    else emit(OP.STORE_GLOBAL, addConst(r.name), null, line);
+  }
+  function emitDeclStore(decl, line) {
+    if (decl.kind == "global") emit(OP.DEF_GLOBAL, addConst(decl.name), null, line);
+    else emit(OP.STORE_LOCAL, decl.slot, null, line);
+  }
+
+  function hoistBlockFunctions() {
+    if (cur.isTop) return;
+    let depth = 0;
+    let k = pos;
+    while (k < len(tokens)) {
+      let tk = tokens[k];
+      if (tk.t == "eof") break;
+      if (tk.t == "op" && tk.v == "{") depth++;
+      else if (tk.t == "op" && tk.v == "}") {
+        if (depth == 0) break;
+        depth--;
+      } else if (depth == 0 && tk.t == "kw" && tk.v == "function") {
+        let nxt = tokens[k + 1];
+        if (nxt && nxt.t == "id") declareVar(nxt.v);
+      }
+      k++;
+    }
+  }
+
+  function parseBlock() {
+    expect("op", "{", "'{'");
+    hoistBlockFunctions();
+    while (!(peek(0).t == "op" && peek(0).v == "}") && peek(0).t != "eof") {
+      parseStatement();
+    }
+    expect("op", "}", "'}'");
+  }
+
+  function parseFunctionBody(fnName, isExpr) {
+    let line = peek(0).line;
+    expect("op", "(", "'('");
+    let params = [];
+    if (!(peek(0).t == "op" && peek(0).v == ")")) {
+      let more = true;
+      while (more) {
+        let pt = expect("id", null, "参数名");
+        push(params, pt.v);
+        more = match("op", ",") != null;
+      }
+    }
+    expect("op", ")", "')'");
+    let prev = cur;
+    let created = createFn(fnName ? fnName : "<anon>", prev, params);
+    cur = created.fn;
+    parseBlock();
+    emit(OP.PUSH_NULL, null, null, line);
+    emit(OP.RET, null, null, line);
+    cur = prev;
+    emit(OP.MAKE_CLOSURE, created.idx, null, line);
+    if (!isExpr && fnName) {
+      let decl = declareVar(fnName);
+      emitDeclStore(decl, line);
+      emit(OP.POP, null, null, line);
+    }
+  }
+
+  function parseVarDecl(allowSemi) {
+    let line = peek(0).line;
+    next();
+    let more = true;
+    while (more) {
+      let id = expect("id", null, "变量名");
+      let decl = declareVar(id.v);
+      if (match("op", "=")) parseExpr();
+      else emit(OP.PUSH_NULL, null, null, line);
+      emitDeclStore(decl, line);
+      emit(OP.POP, null, null, line);
+      more = match("op", ",") != null;
+    }
+    if (allowSemi) match("op", ";");
+  }
+
+  function parseStatement() {
+    let tk = peek(0);
+    if (tk.t == "op" && tk.v == ";") { next(); return; }
+    if (tk.t == "op" && tk.v == "{") { parseBlock(); return; }
+    if (tk.t == "kw" && (tk.v == "let" || tk.v == "const" || tk.v == "var")) {
+      parseVarDecl(true);
+      return;
+    }
+    if (tk.t == "kw" && tk.v == "function") {
+      next();
+      let nt = expect("id", null, "函数名");
+      if (!cur.isTop) declareVar(nt.v);
+      parseFunctionBody(nt.v, false);
+      return;
+    }
+    if (tk.t == "kw" && tk.v == "return") {
+      let line = next().line;
+      if ((peek(0).t == "op" && (peek(0).v == ";" || peek(0).v == "}")) || peek(0).t == "eof") {
+        emit(OP.PUSH_NULL, null, null, line);
+      } else {
+        parseExpr();
+      }
+      match("op", ";");
+      emit(OP.RET, null, null, line);
+      return;
+    }
+    if (tk.t == "kw" && tk.v == "if") {
+      let line = next().line;
+      expect("op", "(", "'('");
+      parseExpr();
+      expect("op", ")", "')'");
+      let jFalse = emit(OP.JMP_IF_FALSE, 0, null, line);
+      parseStatement();
+      if (match("kw", "else")) {
+        let jEnd = emit(OP.JMP, 0, null, line);
+        patch(jFalse, len(cur.code));
+        parseStatement();
+        patch(jEnd, len(cur.code));
+      } else {
+        patch(jFalse, len(cur.code));
+      }
+      return;
+    }
+    if (tk.t == "kw" && tk.v == "while") {
+      let line = next().line;
+      let start = len(cur.code);
+      let loop = { breaks: [], continues: [] };
+      push(loopStack, loop);
+      expect("op", "(", "'('");
+      parseExpr();
+      expect("op", ")", "')'");
+      let jEnd = emit(OP.JMP_IF_FALSE, 0, null, line);
+      parseStatement();
+      emit(OP.JMP, start, null, line);
+      let endPos = len(cur.code);
+      patch(jEnd, endPos);
+      let bi = 0; while (bi < len(loop.breaks)) { patch(loop.breaks[bi], endPos); bi++; }
+      let ci = 0; while (ci < len(loop.continues)) { patch(loop.continues[ci], start); ci++; }
+      pop(loopStack);
+      return;
+    }
+    if (tk.t == "kw" && tk.v == "for") {
+      let line = next().line;
+      expect("op", "(", "'('");
+      if (peek(0).t == "kw" && (peek(0).v == "let" || peek(0).v == "const" || peek(0).v == "var")) {
+        parseVarDecl(false);
+        expect("op", ";", "';'");
+      } else if (!(peek(0).t == "op" && peek(0).v == ";")) {
+        parseExpr();
+        emit(OP.POP, null, null, line);
+        expect("op", ";", "';'");
+      } else next();
+      let condPos = len(cur.code);
+      let jEnd = -1;
+      if (!(peek(0).t == "op" && peek(0).v == ";")) {
+        parseExpr();
+        jEnd = emit(OP.JMP_IF_FALSE, 0, null, line);
+      }
+      expect("op", ";", "';'");
+      let jBody = emit(OP.JMP, 0, null, line);
+      let updPos = len(cur.code);
+      if (!(peek(0).t == "op" && peek(0).v == ")")) {
+        parseExpr();
+        emit(OP.POP, null, null, line);
+      }
+      emit(OP.JMP, condPos, null, line);
+      expect("op", ")", "')'");
+      patch(jBody, len(cur.code));
+      let loop = { breaks: [], continues: [] };
+      push(loopStack, loop);
+      parseStatement();
+      emit(OP.JMP, updPos, null, line);
+      let endPos = len(cur.code);
+      if (jEnd >= 0) patch(jEnd, endPos);
+      let bi = 0; while (bi < len(loop.breaks)) { patch(loop.breaks[bi], endPos); bi++; }
+      let ci = 0; while (ci < len(loop.continues)) { patch(loop.continues[ci], updPos); ci++; }
+      pop(loopStack);
+      return;
+    }
+    if (tk.t == "kw" && tk.v == "switch") {
+      let line = next().line;
+      expect("op", "(", "'('");
+      parseExpr();
+      let tmp = declareVar("__sw_" + toStr(len(cur.code)));
+      emitDeclStore(tmp, line);
+      emit(OP.POP, null, null, line);
+      expect("op", ")", "')'");
+      expect("op", "{", "'{'");
+      let loop = { breaks: [], continues: null };
+      push(loopStack, loop);
+      let flag = null;
+      while (!(peek(0).t == "op" && peek(0).v == "}") && peek(0).t != "eof") {
+        if (match("kw", "case")) {
+          let vl = peek(0).line;
+          if (flag == null) {
+            flag = declareVar("__sm_" + toStr(len(cur.code)));
+            emit(OP.PUSH_FALSE, null, null, vl);
+            emitDeclStore(flag, vl);
+            emit(OP.POP, null, null, vl);
+          }
+          if (flag.kind == "global") emit(OP.LOAD_GLOBAL, addConst(flag.name), null, vl);
+          else emit(OP.LOAD_LOCAL, flag.slot, null, vl);
+          let jFall = emit(OP.JMP_IF_TRUE, 0, null, vl);
+          if (tmp.kind == "global") emit(OP.LOAD_GLOBAL, addConst(tmp.name), null, vl);
+          else emit(OP.LOAD_LOCAL, tmp.slot, null, vl);
+          parseExpr();
+          expect("op", ":", "':'");
+          emit(OP.EQ, null, null, vl);
+          let jSkip = emit(OP.JMP_IF_FALSE, 0, null, vl);
+          emit(OP.PUSH_TRUE, null, null, vl);
+          if (flag.kind == "global") emit(OP.STORE_GLOBAL, addConst(flag.name), null, vl);
+          else emit(OP.STORE_LOCAL, flag.slot, null, vl);
+          emit(OP.POP, null, null, vl);
+          patch(jFall, len(cur.code));
+          while (peek(0).t != "eof" && !(peek(0).t == "kw" && (peek(0).v == "case" || peek(0).v == "default")) && !(peek(0).t == "op" && peek(0).v == "}")) {
+            parseStatement();
+          }
+          patch(jSkip, len(cur.code));
+        } else if (match("kw", "default")) {
+          let dl = peek(0).line;
+          expect("op", ":", "':'");
+          let jSkipDef = -1;
+          if (flag != null) {
+            if (flag.kind == "global") emit(OP.LOAD_GLOBAL, addConst(flag.name), null, dl);
+            else emit(OP.LOAD_LOCAL, flag.slot, null, dl);
+            jSkipDef = emit(OP.JMP_IF_TRUE, 0, null, dl);
+          }
+          while (peek(0).t != "eof" && !(peek(0).t == "kw" && (peek(0).v == "case" || peek(0).v == "default")) && !(peek(0).t == "op" && peek(0).v == "}")) {
+            parseStatement();
+          }
+          if (jSkipDef >= 0) patch(jSkipDef, len(cur.code));
+        } else throw "switch 内期望 case 或 default";
+      }
+      expect("op", "}", "'}'");
+      let endPos = len(cur.code);
+      let bi = 0; while (bi < len(loop.breaks)) { patch(loop.breaks[bi], endPos); bi++; }
+      pop(loopStack);
+      return;
+    }
+    if (tk.t == "kw" && tk.v == "break") {
+      let line = next().line;
+      match("op", ";");
+      push(loopStack[len(loopStack) - 1].breaks, emit(OP.JMP, 0, null, line));
+      return;
+    }
+    if (tk.t == "kw" && tk.v == "continue") {
+      let line = next().line;
+      match("op", ";");
+      let k = len(loopStack) - 1;
+      while (k >= 0 && loopStack[k].continues == null) k--;
+      push(loopStack[k].continues, emit(OP.JMP, 0, null, line));
+      return;
+    }
+    if (tk.t == "kw" && tk.v == "try") {
+      let line = next().line;
+      let jCatch = emit(OP.TRY, 0, null, line);
+      parseBlock();
+      emit(OP.END_TRY, null, null, line);
+      let jEnd = emit(OP.JMP, 0, null, line);
+      expect("kw", "catch", "catch");
+      expect("op", "(", "'('");
+      let errId = expect("id", null, "异常变量");
+      expect("op", ")", "')'");
+      patch(jCatch, len(cur.code));
+      emitDeclStore(declareVar(errId.v), line);
+      emit(OP.POP, null, null, line);
+      parseBlock();
+      patch(jEnd, len(cur.code));
+      return;
+    }
+    if (tk.t == "kw" && tk.v == "throw") {
+      let line = next().line;
+      parseExpr();
+      match("op", ";");
+      emit(OP.THROW, null, null, line);
+      return;
+    }
+    parseExpr();
+    match("op", ";");
+    emit(OP.POP, null, null, tk.line);
+  }
+
+  function parseExpr() { parseAssign(); }
+
+  function parseAssign() {
+    let startLen = len(cur.code);
+    parseTernary();
+    let op = peek(0);
+    if (op.t == "op" && (op.v == "=" || op.v == "+=" || op.v == "-=" || op.v == "*=" || op.v == "/=" || op.v == "%=")) {
+      let line = next().line;
+      let last = cur.code[len(cur.code) - 1];
+      let compound = op.v != "=";
+      let aop = op.v == "+=" ? OP.ADD : (op.v == "-=" ? OP.SUB : (op.v == "*=" ? OP.MUL : (op.v == "/=" ? OP.DIV : OP.MOD)));
+      if (last && (last[0] == OP.LOAD_LOCAL || last[0] == OP.LOAD_UP || last[0] == OP.LOAD_GLOBAL)) {
+        if (!compound) {
+          pop(cur.code); pop(cur.lines);
+          parseAssign();
+        } else {
+          parseAssign();
+          emit(aop, null, null, line);
+        }
+        if (last[0] == OP.LOAD_LOCAL) emit(OP.STORE_LOCAL, last[1], null, line);
+        else if (last[0] == OP.LOAD_UP) emit(OP.STORE_UP, last[1], last[2], line);
+        else emit(OP.STORE_GLOBAL, last[1], null, line);
+        return;
+      }
+      if (last && last[0] == OP.GET_PROP) {
+        if (!compound) {
+          pop(cur.code); pop(cur.lines);
+          parseAssign();
+          emit(OP.SET_PROP, null, null, line);
+        } else {
+          pop(cur.code); pop(cur.lines);
+          let kt = declareVar("__ck_" + toStr(startLen));
+          let ot = declareVar("__co_" + toStr(startLen));
+          emitDeclStore(kt, line);
+          emit(OP.POP, null, null, line);
+          emitDeclStore(ot, line);
+          if (kt.kind == "global") emit(OP.LOAD_GLOBAL, addConst(kt.name), null, line);
+          else emit(OP.LOAD_LOCAL, kt.slot, null, line);
+          emit(OP.GET_PROP, null, null, line);
+          parseAssign();
+          emit(aop, null, null, line);
+          let vt = declareVar("__cv_" + toStr(startLen));
+          emitDeclStore(vt, line);
+          emit(OP.POP, null, null, line);
+          if (ot.kind == "global") emit(OP.LOAD_GLOBAL, addConst(ot.name), null, line);
+          else emit(OP.LOAD_LOCAL, ot.slot, null, line);
+          if (kt.kind == "global") emit(OP.LOAD_GLOBAL, addConst(kt.name), null, line);
+          else emit(OP.LOAD_LOCAL, kt.slot, null, line);
+          if (vt.kind == "global") emit(OP.LOAD_GLOBAL, addConst(vt.name), null, line);
+          else emit(OP.LOAD_LOCAL, vt.slot, null, line);
+          emit(OP.SET_PROP, null, null, line);
+        }
+        return;
+      }
+      throw "第 " + toStr(line) + " 行：无效赋值目标";
+    }
+  }
+
+  function parseTernary() {
+    parseOr();
+    if (match("op", "?")) {
+      let line = peek(0).line;
+      let jF = emit(OP.JMP_IF_FALSE, 0, null, line);
+      parseAssign();
+      let jE = emit(OP.JMP, 0, null, line);
+      expect("op", ":", "':'");
+      patch(jF, len(cur.code));
+      parseAssign();
+      patch(jE, len(cur.code));
+    }
+  }
+  function parseOr() {
+    parseAnd();
+    while (match("op", "||")) {
+      let line = peek(0).line;
+      emit(OP.DUP, null, null, line);
+      let jE = emit(OP.JMP_IF_TRUE, 0, null, line);
+      emit(OP.POP, null, null, line);
+      parseAnd();
+      patch(jE, len(cur.code));
+    }
+  }
+  function parseAnd() {
+    parseEq();
+    while (match("op", "&&")) {
+      let line = peek(0).line;
+      emit(OP.DUP, null, null, line);
+      let jE = emit(OP.JMP_IF_FALSE, 0, null, line);
+      emit(OP.POP, null, null, line);
+      parseEq();
+      patch(jE, len(cur.code));
+    }
+  }
+  function parseEq() {
+    parseRel();
+    while (peek(0).t == "op" && (peek(0).v == "==" || peek(0).v == "!=")) {
+      let op = next();
+      parseRel();
+      emit(op.v == "==" ? OP.EQ : OP.NE, null, null, op.line);
+    }
+  }
+  function parseRel() {
+    parseAdd();
+    while (peek(0).t == "op" && (peek(0).v == "<" || peek(0).v == "<=" || peek(0).v == ">" || peek(0).v == ">=")) {
+      let op = next();
+      parseAdd();
+      emit(op.v == "<" ? OP.LT : (op.v == "<=" ? OP.LE : (op.v == ">" ? OP.GT : OP.GE)), null, null, op.line);
+    }
+  }
+  function parseAdd() {
+    parseMul();
+    while (peek(0).t == "op" && (peek(0).v == "+" || peek(0).v == "-")) {
+      let op = next();
+      parseMul();
+      emit(op.v == "+" ? OP.ADD : OP.SUB, null, null, op.line);
+    }
+  }
+  function parseMul() {
+    parseUnary();
+    while (peek(0).t == "op" && (peek(0).v == "*" || peek(0).v == "/" || peek(0).v == "%")) {
+      let op = next();
+      parseUnary();
+      emit(op.v == "*" ? OP.MUL : (op.v == "/" ? OP.DIV : OP.MOD), null, null, op.line);
+    }
+  }
+  function parseUnary() {
+    let tk = peek(0);
+    if (tk.t == "op" && tk.v == "!") { next(); parseUnary(); emit(OP.NOT, null, null, tk.line); return; }
+    if (tk.t == "op" && tk.v == "-") { next(); parseUnary(); emit(OP.NEG, null, null, tk.line); return; }
+    if (tk.t == "op" && tk.v == "+") { next(); parseUnary(); return; }
+    if (tk.t == "op" && (tk.v == "++" || tk.v == "--")) {
+      next();
+      let d = tk.v == "++" ? OP.ADD : OP.SUB;
+      parseUnary();
+      let last = cur.code[len(cur.code) - 1];
+      emit(OP.PUSH_CONST, addConst(1), null, tk.line);
+      emit(d, null, null, tk.line);
+      if (last[0] == OP.LOAD_LOCAL) emit(OP.STORE_LOCAL, last[1], null, tk.line);
+      else if (last[0] == OP.LOAD_UP) emit(OP.STORE_UP, last[1], last[2], tk.line);
+      else emit(OP.STORE_GLOBAL, last[1], null, tk.line);
+      return;
+    }
+    parsePostfix();
+  }
+  function parsePostfix() {
+    parsePrimary();
+    while (true) {
+      let tk = peek(0);
+      if (tk.t == "op" && tk.v == ".") {
+        next();
+        let pr = next();
+        emit(OP.PUSH_CONST, addConst(pr.v), null, tk.line);
+        emit(OP.GET_PROP, null, null, tk.line);
+      } else if (tk.t == "op" && tk.v == "[") {
+        next();
+        parseExpr();
+        expect("op", "]", "']'");
+        emit(OP.GET_PROP, null, null, tk.line);
+      } else if (tk.t == "op" && tk.v == "(") {
+        let last = cur.code[len(cur.code) - 1];
+        let bName = null;
+        if (last && last[0] == OP.LOAD_GLOBAL) {
+          let gn = consts[last[1]];
+          if (hasKey(BUILTIN_ID, gn)) {
+            bName = gn;
+            pop(cur.code); pop(cur.lines);
+          }
+        }
+        next();
+        let argc = 0;
+        if (!(peek(0).t == "op" && peek(0).v == ")")) {
+          let more = true;
+          while (more) { parseExpr(); argc++; more = match("op", ",") != null; }
+        }
+        expect("op", ")", "')'");
+        if (bName != null) emit(OP.BUILTIN, BUILTIN_ID[bName], argc, tk.line);
+        else emit(OP.CALL, argc, null, tk.line);
+      } else if (tk.t == "op" && (tk.v == "++" || tk.v == "--")) {
+        let last = cur.code[len(cur.code) - 1];
+        if (last && (last[0] == OP.LOAD_LOCAL || last[0] == OP.LOAD_UP || last[0] == OP.LOAD_GLOBAL)) {
+          next();
+          let d = tk.v == "++" ? OP.ADD : OP.SUB;
+          emit(OP.DUP, null, null, tk.line);
+          emit(OP.PUSH_CONST, addConst(1), null, tk.line);
+          emit(d, null, null, tk.line);
+          if (last[0] == OP.LOAD_LOCAL) emit(OP.STORE_LOCAL, last[1], null, tk.line);
+          else if (last[0] == OP.LOAD_UP) emit(OP.STORE_UP, last[1], last[2], tk.line);
+          else emit(OP.STORE_GLOBAL, last[1], null, tk.line);
+          emit(OP.POP, null, null, tk.line);
+        } else if (last && last[0] == OP.GET_PROP) {
+          next();
+          let d = tk.v == "++" ? OP.ADD : OP.SUB;
+          pop(cur.code); pop(cur.lines);
+          let tag = toStr(len(cur.code));
+          let kt = declareVar("__pk_" + tag);
+          let ot = declareVar("__po_" + tag);
+          let vt = declareVar("__pv_" + tag);
+          emitDeclStore(kt, tk.line);
+          emit(OP.POP, null, null, tk.line);
+          emitDeclStore(ot, tk.line);
+          if (kt.kind == "global") emit(OP.LOAD_GLOBAL, addConst(kt.name), null, tk.line);
+          else emit(OP.LOAD_LOCAL, kt.slot, null, tk.line);
+          emit(OP.GET_PROP, null, null, tk.line);
+          emitDeclStore(vt, tk.line);
+          emit(OP.POP, null, null, tk.line);
+          if (ot.kind == "global") emit(OP.LOAD_GLOBAL, addConst(ot.name), null, tk.line);
+          else emit(OP.LOAD_LOCAL, ot.slot, null, tk.line);
+          if (kt.kind == "global") emit(OP.LOAD_GLOBAL, addConst(kt.name), null, tk.line);
+          else emit(OP.LOAD_LOCAL, kt.slot, null, tk.line);
+          if (vt.kind == "global") emit(OP.LOAD_GLOBAL, addConst(vt.name), null, tk.line);
+          else emit(OP.LOAD_LOCAL, vt.slot, null, tk.line);
+          emit(OP.PUSH_CONST, addConst(1), null, tk.line);
+          emit(d, null, null, tk.line);
+          emit(OP.SET_PROP, null, null, tk.line);
+          emit(OP.POP, null, null, tk.line);
+          if (vt.kind == "global") emit(OP.LOAD_GLOBAL, addConst(vt.name), null, tk.line);
+          else emit(OP.LOAD_LOCAL, vt.slot, null, tk.line);
+        } else break;
+      } else break;
+    }
+  }
+  function parsePrimary() {
+    let tk = peek(0);
+    if (tk.t == "num") { next(); emit(OP.PUSH_CONST, addConst(transformNumberLiteral(tk.v)), null, tk.line); return; }
+    if (tk.t == "str") { next(); emit(OP.PUSH_CONST, addConst(tk.v), null, tk.line); return; }
+    if (tk.t == "kw" && tk.v == "true") { next(); emit(OP.PUSH_TRUE, null, null, tk.line); return; }
+    if (tk.t == "kw" && tk.v == "false") { next(); emit(OP.PUSH_FALSE, null, null, tk.line); return; }
+    if (tk.t == "kw" && tk.v == "null") { next(); emit(OP.PUSH_NULL, null, null, tk.line); return; }
+    if (tk.t == "kw" && tk.v == "syscall") {
+      next();
+      expect("op", "(", "'('");
+      parseExpr();
+      let argc = 0;
+      while (match("op", ",")) { parseExpr(); argc++; }
+      expect("op", ")", "')'");
+      emit(OP.SYSCALL, argc, null, tk.line);
+      return;
+    }
+    if (tk.t == "kw" && tk.v == "function") {
+      next();
+      let fnName = "<anon>";
+      if (peek(0).t == "id") fnName = next().v;
+      parseFunctionBody(fnName, true);
+      return;
+    }
+    if (tk.t == "id") { next(); emitLoad(tk.v, tk.line); return; }
+    if (tk.t == "op" && tk.v == "(") { next(); parseExpr(); expect("op", ")", "')'"); return; }
+    if (tk.t == "op" && tk.v == "[") {
+      next();
+      let cnt = 0;
+      if (!(peek(0).t == "op" && peek(0).v == "]")) {
+        let more = true;
+        while (more) {
+          if (peek(0).t == "op" && peek(0).v == "]") break;
+          parseExpr(); cnt++;
+          more = match("op", ",") != null;
+        }
+      }
+      expect("op", "]", "']'");
+      emit(OP.NEW_ARRAY, cnt, null, tk.line);
+      return;
+    }
+    if (tk.t == "op" && tk.v == "{") {
+      next();
+      let cnt = 0;
+      if (!(peek(0).t == "op" && peek(0).v == "}")) {
+        let more = true;
+        while (more) {
+          if (peek(0).t == "op" && peek(0).v == "}") break;
+          let kt = next();
+          emit(OP.PUSH_CONST, addConst(toStr(kt.v)), null, kt.line);
+          if (match("op", ":")) parseExpr();
+          else emitLoad(kt.v, kt.line);
+          cnt++;
+          more = match("op", ",") != null;
+        }
+      }
+      expect("op", "}", "'}'");
+      emit(OP.NEW_OBJECT, cnt, null, tk.line);
+      return;
+    }
+    throw "第 " + toStr(tk.line) + " 行：意外符号 '" + tk.v + "'";
+  }
+
+  let root = createFn("<main>", null, []);
+  cur = root.fn;
+  while (peek(0).t != "eof") parseStatement();
+  emit(OP.PUSH_NULL, null, null, peek(0).line);
+  emit(OP.RET, null, null, peek(0).line);
+
+  let outFuncs = [];
+  let fi = 0;
+  while (fi < len(funcs)) {
+    let f = funcs[fi];
+    push(outFuncs, {
+      name: f.name,
+      numParams: f.numParams,
+      numLocals: f.numLocals,
+      code: f.code,
+      lines: f.lines
+    });
+    fi++;
+  }
+  return {
+    format: "sysbc-v1",
+    compilerTag: COMPILER_TAG,
+    name: name,
+    hash: hashText(src),
+    consts: consts,
+    funcs: outFuncs
+  };
+}
+
+// 编译器服务入口：等待编译请求消息并返回字节码对象
+function main(req) {
+  if (req && req.mode == "once") {
+    return compileSource(req.source, req.name);
+  }
+  let self = syscall("self");
+  while (true) {
+    let msg = syscall("recv", 5000);
+    if (msg && msg.type == "compile") {
+      try {
+        let bc = compileSource(msg.source, msg.name);
+        syscall("send", msg.from, { type: "compile_result", id: msg.id, ok: true, bytecode: bc, compilerTag: COMPILER_TAG });
+      } catch (err) {
+        syscall("send", msg.from, { type: "compile_result", id: msg.id, ok: false, error: toStr(err) });
+      }
+    }
+  }
+}
+
+// 支持被 syscall("exec_vm") 以参数表直接调用，或无参常驻运行
+let _bootArg = syscall("get_args");
+if (_bootArg && len(_bootArg) > 0 && _bootArg[0] && _bootArg[0].source != null) {
+  let _res = compileSource(_bootArg[0].source, _bootArg[0].name);
+  return _res;
+} else {
+  main(null);
+}

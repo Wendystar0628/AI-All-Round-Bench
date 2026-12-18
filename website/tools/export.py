@@ -56,7 +56,8 @@ def write_hub(out, cards):
 def update_index(folder, cards, eligible):
     path = folder / 'topics.json'
     existing = core.read_json(path)['topics'] if path.is_file() else []
-    by_id = {card['id']: card for card in existing}
+    # Announcements have no update date. Recreate them from the current manifest.
+    by_id = {card['id']: card for card in existing if card.get('status') != 'soon'}
     by_id.update(cards)
     write_hub(folder, (by_id[key] for key in eligible if key in by_id))
 

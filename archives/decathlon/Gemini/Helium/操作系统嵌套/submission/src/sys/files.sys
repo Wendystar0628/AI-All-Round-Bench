@@ -1,0 +1,155 @@
+// Nested OS 子系统文件管理器应用 (Files)
+// 位置: /apps/files.sys
+// 说明: 目录浏览、排序规则与文件操作由本程序决定并经显示接口提交。
+//       修改 sortEntries() 或 filterEntry() 并重启/重开应用即可改变文件列表行为。
+
+let args = syscall("get_args");
+let WIN_ID = args && len(args) > 0 ? args[0] : "files-1";
+let curPath = args && len(args) > 1 ? args[1] : "/";
+let selectedPaths = [];
+let clipboard = null; // { mode: 'copy'|'cut', paths: [...] }
+let sortField = "name"; // name | size | mtime
+let sortDir = "asc";
+let lastError = null;
+let lastMsg = null;
+
+// =========================================================================
+// 可改写的文件管理器排序与过滤规则
+// =========================================================================
+function filterEntry(entry) {
+  return true;
+}
+
+function sortEntries(entries, field, dir) {
+  let dirs = [];
+  let files = [];
+  let i = 0;
+  while (i < len(entries)) {
+    let e = entries[i];
+    if (filterEntry(e)) {
+      if (e.type == "dir") push(dirs, e);
+      else push(files, e);
+    }
+    i++;
+  }
+  dirs = sortBy(dirs, field, dir);
+  files = sortBy(files, field, dir);
+  return concat(dirs, files);
+}
+
+function parentOf(p) {
+  if (!p || p == "/") return "/";
+  let parts = split(p, "/");
+  pop(parts);
+  let r = join(parts, "/");
+  return r == "" ? "/" : r;
+}
+
+function baseOf(p) {
+  if (!p || p == "/") return "/";
+  let parts = split(p, "/");
+  return parts[len(parts) - 1];
+}
+
+function submitView() {
+  let res = syscall("fs_list", curPath);
+  let entries = [];
+  if (res && res.ok) {
+    entries = sortEntries(res.entries, sortField, sortDir);
+  } else {
+    lastError = res && res.error ? res.error : "无法读取目录";
+  }
+  syscall("display_submit_app", {
+    appId: "files",
+    windowId: WIN_ID,
+    path: curPath,
+    entries: entries,
+    selectedPaths: selectedPaths,
+    sortField: sortField,
+    sortDir: sortDir,
+    hasClipboard: clipboard != null,
+    clipboardMode: clipboard ? clipboard.mode : null,
+    error: lastError,
+    message: lastMsg
+  });
+}
+
+function handleCmd(msg) {
+  lastError = null;
+  lastMsg = null;
+  let cmd = msg.cmd;
+  if (cmd == "nav") {
+    curPath = msg.path ? msg.path : "/";
+    selectedPaths = [];
+  } else if (cmd == "up") {
+    curPath = parentOf(curPath);
+    selectedPaths = [];
+  } else if (cmd == "sort") {
+    if (sortField == msg.field) sortDir = sortDir == "asc" ? "desc" : "asc";
+    else { sortField = msg.field; sortDir = "asc"; }
+  } else if (cmd == "select") {
+    selectedPaths = msg.paths ? msg.paths : [];
+  } else if (cmd == "new_file") {
+    let fname = msg.name ? msg.name : "untitled.txt";
+    let target = (curPath == "/" ? "/" : curPath + "/") + fname;
+    let r = syscall("fs_write", target, msg.content != null ? msg.content : "");
+    if (!r.ok) lastError = r.error;
+    else lastMsg = "已新建文件: " + fname;
+  } else if (cmd == "new_folder") {
+    let dname = msg.name ? msg.name : "新建文件夹";
+    let target = (curPath == "/" ? "/" : curPath + "/") + dname;
+    let r = syscall("fs_mkdir", target);
+    if (!r.ok) lastError = "创建文件夹失败";
+    else lastMsg = "已新建文件夹: " + dname;
+  } else if (cmd == "rename") {
+    let np = (parentOf(msg.path) == "/" ? "/" : parentOf(msg.path) + "/") + msg.newName;
+    let r = syscall("fs_rename", msg.path, np);
+    if (!r.ok) lastError = r.error;
+    else lastMsg = "已重命名为: " + msg.newName;
+  } else if (cmd == "delete") {
+    let targets = msg.paths ? msg.paths : selectedPaths;
+    let i = 0;
+    while (i < len(targets)) {
+      let r = syscall("fs_delete", targets[i]);
+      if (!r.ok) lastError = r.error;
+      i++;
+    }
+    selectedPaths = [];
+    if (!lastError) lastMsg = "已删除所选项";
+  } else if (cmd == "copy") {
+    clipboard = { mode: "copy", paths: msg.paths ? msg.paths : selectedPaths };
+    lastMsg = "已复制 " + toStr(len(clipboard.paths)) + " 项";
+  } else if (cmd == "cut") {
+    clipboard = { mode: "cut", paths: msg.paths ? msg.paths : selectedPaths };
+    lastMsg = "已剪切 " + toStr(len(clipboard.paths)) + " 项";
+  } else if (cmd == "paste") {
+    if (clipboard) {
+      let i = 0;
+      while (i < len(clipboard.paths)) {
+        let src = clipboard.paths[i];
+        let name = baseOf(src);
+        let dst = (curPath == "/" ? "/" : curPath + "/") + name;
+        if (clipboard.mode == "copy") {
+          let r = syscall("fs_copy", src, dst);
+          if (!r.ok) lastError = r.error;
+        } else {
+          let r = syscall("fs_rename", src, dst);
+          if (!r.ok) lastError = r.error;
+        }
+        i++;
+      }
+      if (clipboard.mode == "cut") clipboard = null;
+      if (!lastError) lastMsg = "粘贴完成";
+    }
+  } else if (cmd == "refresh") {
+    // just re-submit
+  }
+  submitView();
+}
+
+submitView();
+while (true) {
+  let msg = syscall("recv", 800);
+  if (msg != null) handleCmd(msg);
+  else submitView();
+}

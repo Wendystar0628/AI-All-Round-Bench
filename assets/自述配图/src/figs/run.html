@@ -22,7 +22,7 @@
   .lane { font-size: 15px; font-weight: 700; line-height: 22px; }
   .sub { font-family: var(--font-text); font-size: 13px; line-height: 18px; color: var(--ink-2); }
 
-  /* One bar per round; the idle tail is hatched; the deadline is an ink stop. */
+  /* One bar per round. The deadline is an ink stop. */
   .turn { height: 14px; background: var(--violet); }
   .idle { height: 14px; background: var(--hatch); }
   .last { background: var(--cyan-100); border-left: 1px solid var(--cyan-800); }
@@ -64,22 +64,22 @@
 <script>
 const EN = document.documentElement.lang === 'en';
 const T = (zh, en) => EN ? en : zh;
-// Timed Decathlon prompts are uncapped while more than 60 s remain.
+// Timed Decathlon design tasks cap prompts at five. Standard tasks continue to the deadline.
 // Aesthetics keeps its separate pre-minimum cap of five.
 const LANES = [
   { name: T('只设最长时长', 'Maximum time only'), sub: [T('以 60 分钟为例', 'e.g. 60 minutes')], end: 60,
-    turns: [[0, 21], [21, 38], [38, 59.4]], idle: [59.4, 60],
+    turns: [[0, 21], [21, 38], [38, 60]],
     below: [[0, T('开场提示', 'Opening prompt')], [21, T('叫回', 'Call back')], [38, T('叫回', 'Call back')]],
-    above: [[30, T('半程提醒（专题可设）', 'Halfway reminder (if set)')]], note: [57.2, T('不再叫回', 'No call back')],
+    above: [[30, T('半程提醒（专题可设）', 'Halfway reminder (if set)')]], note: [55, T('叫回至截止', 'Until deadline')],
     endText: T('到时中止', 'Stopped') },
   { name: T('另设最短时长', 'With a minimum time'), sub: [T('最长 60、最短 40 分钟为例', 'e.g. max 60, min 40'), T('未满最短时长最多叫回 5 次', 'at most 5 call backs before it')], end: 47, min: 40,
     turns: [[0, 24], [24, 47]],
     below: [[0, T('开场提示', 'Opening prompt')], [24, T('叫回', 'Call back')]],
     above: [], endText: T('一轮正常结束即交卷', 'Round ends: submitted') },
   { name: T('中断后续做', 'Resumed after a failure'), sub: [T('同一道 60 分钟题', 'the same 60-minute task')], end: 60, cut: 22,
-    turns: [[0, 22], [22, 45], [45, 59.4]], idle: [59.4, 60],
+    turns: [[0, 22], [22, 45], [45, 60]],
     below: [[0, T('开场提示', 'Opening prompt')], [22, T('续做提示', 'Resume prompt')], [45, T('叫回', 'Call back')]],
-    above: [[30, T('半程提醒', 'Halfway reminder')]], note: [57.2, T('不再叫回', 'No call back')],
+    above: [[30, T('半程提醒', 'Halfway reminder')]], note: [55, T('叫回至截止', 'Until deadline')],
     endText: T('到时中止', 'Stopped'),
     brackets: [[0, 22, T('API 错误、额度用尽或宿主崩溃', 'API error, quota out or host crash')],
                [22, 60, T('用剩余的 38 分钟接回原会话，故障处理的时间不计', 'same session, the 38 minutes left; downtime not counted')]] },
@@ -159,13 +159,13 @@ plot.style.height = `${y + 1}px`;
 
 const NOTES = [
   ['<span class="sw"><span class="star"></span></span>', T('叫回', 'Call back'),
-   T('星在条下方。十项全能限时题剩余超过 60 秒，每次正常停轮都叫回。不限次数，没用工具也一样。',
-     'Decathlon calls back after every normal turn with over 60 seconds left, even without tool use.')],
+   T('星标在横条下方。十项全能的标准评判题每次正常停轮都叫回，直至截止。',
+     'On timed Decathlon tasks with standard judging, every normal turn ends with a prompt to continue until time runs out.')],
   ['<span class="sw"><span class="star"></span></span>', T('提醒', 'Reminder'),
-   T('星在条上方。运行中在下一次调用工具时插入（Claude Code 经钩子，Codex 经 turn/steer）；每种只发一次',
-     'Star over the bar: inserted at the next tool call (a hook in Claude Code, turn/steer in Codex); each kind once')],
-  ['<i class="last"></i>', T('最后 1 分钟', 'Last minute'),
-   T('正在作答可继续到截止，停轮后不再叫回。斜线表示空闲。', 'Active turns can run until the deadline. No new call back. Hatching shows idle time.')],
+   T('星标在横条上方。运行中在下一次调用工具时插入，每种提醒只发一次。',
+     'Stars above the bar mark reminders. Each kind appears once, at the next tool call.')],
+  ['<span class="sw"><span class="star"></span></span>', T('叫回上限', 'Prompt cap'),
+   T('十项全能的主动设计题每题最多叫回 5 次。第 5 次叫回后正常停轮即交卷，最迟到截止时间。', 'Open design tasks in AI Decathlon get up to five prompts. Work is collected when that turn ends or time runs out.')],
   ['<span class="sw"><span class="star"></span></span>', T('续做', 'Resume'),
    T('把已用时间向上取整到分钟，从本段限时扣除。故障处理时间不计入作答时长。',
      'Round elapsed time up to whole minutes and subtract it from the budget. Downtime is excluded.')],

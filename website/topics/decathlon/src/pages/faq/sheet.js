@@ -11,8 +11,7 @@
 //   const { sheets, report, destroy } = await layoutSheets(faq, ctx)   排好的画布（调试、检查用）
 //   const blobs = await renderSheets(faq, ctx)                       每页一张 PNG Blob
 import './sheet.css';
-import { h, svg, t, fmtPct } from '../../core/index.js';
-import { starPath } from '../../charts/star.js';
+import { h, t, fmtPct } from '../../core/index.js';
 import { svgToPNG } from '../../charts/export.js';
 import { sheetToSVG, lines } from './sheet-svg.js';
 import { rich } from './model.js';
@@ -20,13 +19,6 @@ import { rich } from './model.js';
 export const SHEET_W = 1920;
 export const SHEET_H = 1080;
 const BOTTOM = 1000;
-// 页眉右侧空白处的四角星点缀（同 faq.html）：[x, y, 尖长, 颜色]
-const STARS = [
-  [1500, 92, 30, '--v-300'],
-  [1580, 150, 16, '--v-500'],
-  [1420, 160, 13, '--v-600'],
-  [1236, 70, 14, '--v-300'],
-];
 const no2 = (n) => String(n).padStart(2, '0');
 
 // ---------- pieces ----------
@@ -108,15 +100,17 @@ function rowsOf(items) {
 const rowEl = (row, vars) => (row[0].type === 'qa' ? h('div.fs-row', row.map((it) => card(it, vars, true))) : h('div.fs-row.is-band', card(row[0], vars, true)));
 
 function sheetEl() {
-  const stars = svg('svg', { class: 'fs-stars', viewBox: `0 0 ${SHEET_W} ${SHEET_H}`, width: SHEET_W, height: SHEET_H, 'aria-hidden': 'true' });
-  for (const [x, y, r, c] of STARS) stars.append(svg('path', { d: starPath(x, y, r), style: `fill: var(${c})` }));
   const pager = h('div.fs-pager');
   const footR = h('span.fs-foot-r');
   const body = h('div.fs-body');
   const el = h(
     'section.faq-sheet',
-    stars,
-    h('header.fs-head', h('div', h('div.fs-eb', h('span.fs-faq', 'FAQ'), h('span.fs-ebt', t('faq.sheet.eyebrow'))), rich('h1.fs-title', t('faq.sheet.title'))), pager),
+    h(
+      'header.fs-head',
+      h('div', h('div.fs-eb', h('span.fs-faq', 'FAQ'), h('span.fs-ebt', t('faq.sheet.eyebrow'))), rich('h1.fs-title', t('faq.sheet.title'))),
+      h('div.fs-rank-notice', h('div', t('common.rankNotice.title')), h('div', t('common.rankNotice.scope'))),
+      pager,
+    ),
     body,
     h('footer.fs-foot', h('span', t('faq.sheet.foot')), footR),
   );

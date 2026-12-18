@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>果冻冲击与造浪水槽 · WebGPU 物理模拟</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23f04b66'/%3E%3Cstop offset='1' stop-color='%2338bdf8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='%23161d28'/%3E%3Ccircle cx='16' cy='16' r='9' fill='url(%23g)'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <canvas id="gpu-canvas"></canvas>
+
+  <div id="ui-root">
+    <!-- Top Left: Brand & Scene Switcher -->
+    <header class="hud-top-left">
+      <div class="brand-badge">
+        <span class="brand-dot"></span>
+        <span class="brand-title">果冻冲击与造浪水槽</span>
+        <span class="brand-tag">WebGPU</span>
+      </div>
+      <nav class="scene-tabs" aria-label="场景切换">
+        <button id="tab-jelly" class="tab-btn active" data-scene="jelly">场景一 · 果冻冲击</button>
+        <button id="tab-tank" class="tab-btn" data-scene="tank">场景二 · 造浪水槽</button>
+      </nav>
+    </header>
+
+    <!-- Top Right: Utility Controls -->
+    <div class="hud-top-right">
+      <button id="btn-audio" class="icon-btn" title="音效开关（需点击激活）" aria-pressed="false">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
+          <path class="wave-on" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          <path class="wave-off" d="M22 9l-6 6M16 9l6 6"></path>
+        </svg>
+        <span id="audio-label">静音</span>
+      </button>
+      <button id="btn-cam-reset" class="icon-btn" title="重置镜头 (R)">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+          <circle cx="12" cy="13" r="4"></circle>
+        </svg>
+        <span>视角</span>
+      </button>
+      <button id="btn-drawer-toggle" class="icon-btn" title="折叠/展开参数面板 (H)">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="4" y1="6" x2="20" y2="6"></line>
+          <line x1="4" y1="12" x2="20" y2="12"></line>
+          <line x1="4" y1="18" x2="20" y2="18"></line>
+          <circle cx="9" cy="6" r="2" fill="currentColor"></circle>
+          <circle cx="15" cy="12" r="2" fill="currentColor"></circle>
+          <circle cx="10" cy="18" r="2" fill="currentColor"></circle>
+        </svg>
+        <span>参数</span>
+      </button>
+    </div>
+
+    <!-- Right Collapsible Parameter Drawer -->
+    <aside id="param-drawer" class="param-drawer">
+      <div class="drawer-header">
+        <span id="drawer-title">软体与冲击参数</span>
+        <span id="sim-status-pill" class="status-pill">运行中</span>
+      </div>
+
+      <!-- Scene 1 Controls -->
+      <div id="params-jelly" class="param-section">
+        <div class="param-group">
+          <div class="group-label">果冻材料</div>
+          <label class="slider-row">
+            <span>软硬程度</span>
+            <span id="val-jelly-stiffness" class="val-num">1.00</span>
+            <input id="inp-jelly-stiffness" type="range" min="0.25" max="2.60" step="0.05" value="1.00" />
+          </label>
+          <label class="slider-row">
+            <span>结实程度</span>
+            <span id="val-jelly-toughness" class="val-num">1.00</span>
+            <input id="inp-jelly-toughness" type="range" min="0.25" max="2.60" step="0.05" value="1.00" />
+          </label>
+          <label class="slider-row">
+            <span>阻尼衰减</span>
+            <span id="val-jelly-damping" class="val-num">0.28</span>
+            <input id="inp-jelly-damping" type="range" min="0.05" max="1.00" step="0.02" value="0.28" />
+          </label>
+        </div>
+
+        <div class="param-group">
+          <div class="group-label">重球设定</div>
+          <div class="target-pills" role="group" aria-label="目标果冻">
+            <button class="target-pill active" data-target="0">树莓圆顶</button>
+            <button class="target-pill" data-target="1">芒果方砖</button>
+            <button class="target-pill" data-target="2">青柠高筒</button>
+          </div>
+          <label class="slider-row">
+            <span>重球质量 (kg)</span>
+            <span id="val-ball-mass" class="val-num">14.0</span>
+            <input id="inp-ball-mass" type="range" min="2.0" max="42.0" step="0.5" value="14.0" />
+          </label>
+          <label class="slider-row">
+            <span>下落高度 (m)</span>
+            <span id="val-ball-height" class="val-num">2.45</span>
+            <input id="inp-ball-height" type="range" min="1.25" max="4.40" step="0.05" value="2.45" />
+          </label>
+        </div>
+
+        <div class="param-group">
+          <div class="group-label">预置演示</div>
+          <div class="demo-grid">
+            <button class="demo-chip" data-run="jelly-center">正中单击</button>
+            <button class="demo-chip" data-run="jelly-multi">连击砸裂</button>
+            <button class="demo-chip" data-run="jelly-offset">偏心滑移</button>
+          </div>
+        </div>
+
+        <div class="param-hint">
+          拖拽旋转视角 · 滚轮缩放 · 右键平移<br />
+          调节「软硬 / 结实 / 质量」对比变形与开裂
+        </div>
+      </div>
+
+      <!-- Scene 2 Controls -->
+      <div id="params-tank" class="param-section hidden">
+        <div class="param-group">
+          <div class="group-label">造浪装置</div>
+          <div class="inline-actions">
+            <button id="btn-wave-toggle" class="action-btn accent">开始造浪</button>
+            <button id="btn-drop-balls" class="action-btn">重放小球</button>
+          </div>
+          <label class="slider-row">
+            <span>造浪幅度</span>
+            <span id="val-wave-amp" class="val-num">0.62</span>
+            <input id="inp-wave-amp" type="range" min="0.08" max="1.00" step="0.02" value="0.62" />
+          </label>
+          <label class="slider-row">
+            <span>造浪频率 (Hz)</span>
+            <span id="val-wave-freq" class="val-num">0.68</span>
+            <input id="inp-wave-freq" type="range" min="0.28" max="1.25" step="0.02" value="0.68" />
+          </label>
+        </div>
+
+        <div class="param-group">
+          <div class="group-label">五组小球密度 (g/cm³)</div>
+          <label class="slider-row density-row">
+            <span><i class="swatch" style="--c:#f25435"></i>轻量浮球</span>
+            <span id="val-d0" class="val-num">0.22</span>
+            <input id="inp-d0" type="range" min="0.10" max="3.20" step="0.02" value="0.22" />
+          </label>
+          <label class="slider-row density-row">
+            <span><i class="swatch" style="--c:#f2b629"></i>轻质浮球</span>
+            <span id="val-d1" class="val-num">0.58</span>
+            <input id="inp-d1" type="range" min="0.10" max="3.20" step="0.02" value="0.58" />
+          </label>
+          <label class="slider-row density-row">
+            <span><i class="swatch" style="--c:#2ad0a0"></i>中性悬浮</span>
+            <span id="val-d2" class="val-num">1.00</span>
+            <input id="inp-d2" type="range" min="0.10" max="3.20" step="0.02" value="1.00" />
+          </label>
+          <label class="slider-row density-row">
+            <span><i class="swatch" style="--c:#3c7bf2"></i>偏重缓沉</span>
+            <span id="val-d3" class="val-num">1.48</span>
+            <input id="inp-d3" type="range" min="0.10" max="3.20" step="0.02" value="1.48" />
+          </label>
+          <label class="slider-row density-row">
+            <span><i class="swatch" style="--c:#5c6878"></i>高密沉球</span>
+            <span id="val-d4" class="val-num">2.90</span>
+            <input id="inp-d4" type="range" min="0.10" max="3.20" step="0.02" value="2.90" />
+          </label>
+        </div>
+
+        <div class="param-group">
+          <div class="group-label">预置演示</div>
+          <div class="demo-grid">
+            <button class="demo-chip wide" data-run="tank-full">风浪全程演示</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="telemetry-bar">
+        <span id="tel-main">四面体网格</span>
+        <span id="tel-sub" class="val-num">--</span>
+      </div>
+    </aside>
+
+    <!-- Bottom Transport & Trigger Dock -->
+    <footer class="hud-bottom">
+      <div id="dock-triggers-jelly" class="dock-triggers">
+        <button id="btn-hit-center" class="dock-btn trigger primary">正中冲击</button>
+        <button id="btn-hit-offset" class="dock-btn trigger">偏心斜击</button>
+        <button id="btn-hit-multi" class="dock-btn trigger">连续重击</button>
+      </div>
+      <div id="dock-triggers-tank" class="dock-triggers hidden">
+        <button id="btn-dock-drop" class="dock-btn trigger primary">释放小球</button>
+        <button id="btn-dock-wave" class="dock-btn trigger">造浪：关</button>
+      </div>
+
+      <div class="dock-divider"></div>
+
+      <div class="dock-playback">
+        <button id="btn-play" class="dock-btn" title="暂停 / 继续 (Space)">暂停</button>
+        <button id="btn-speed" class="dock-btn speed-btn" title="切换慢放倍率">1.0× 速度</button>
+        <button id="btn-reset" class="dock-btn" title="重置当前场景">重置</button>
+      </div>
+    </footer>
+
+    <!-- Demo Playback Indicator (shown when user plays a preset interactively, NOT during export) -->
+    <div id="demo-banner" class="demo-banner hidden">
+      <span id="demo-banner-name">演示中</span>
+      <span id="demo-banner-time" class="val-num">0.0 / 0.0 s</span>
+      <button id="btn-demo-stop" class="demo-stop-btn">退出演示</button>
+    </div>
+  </div>
+
+  <!-- Minimal Loading Screen -->
+  <div id="loading-overlay" class="loading-overlay">
+    <div class="loading-card">
+      <div class="loading-spinner"></div>
+      <div class="loading-title">正在初始化 WebGPU 物理引擎</div>
+      <div id="loading-sub" class="loading-sub">编译着色器与构建三维离散网格…</div>
+    </div>
+  </div>
+
+  <!-- Fatal Fallback (only if WebGPU unavailable) -->
+  <div id="error-overlay" class="error-overlay hidden">
+    <div class="loading-card">
+      <div class="loading-title">无法启动 WebGPU</div>
+      <div id="error-message" class="loading-sub"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

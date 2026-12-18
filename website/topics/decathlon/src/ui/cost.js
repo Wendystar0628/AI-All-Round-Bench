@@ -157,9 +157,12 @@ export function costNotes(data, id) {
   const cost = costOf(data, id);
   const out = [];
   if (!cost || cost.cny == null) return out;
-  if (cost.method === 'api_price' && cost.basis === 'api') out.push(t('common.cost.noteApiDirect'));
+  if (cost.method === 'api_price' && cost.basis === 'api') {
+    out.push(t(cost.api_period === 'offpeak' ? 'common.cost.noteApiOffpeak' : 'common.cost.noteApiDirect'));
+  }
   else if (cost.method === 'api_price') out.push(cost.api_usd == null ? t('common.cost.noteApiPrice') : t('common.cost.noteApiPriceUsd', { usd: fmtUSD(cost.api_usd) }));
-  else if (cost.method === 'credits') out.push(t('common.cost.noteCredits'));
+  else if (cost.method === 'credits') out.push(t(cost.api_period === 'offpeak'
+    ? 'common.cost.noteCreditsOffpeak' : 'common.cost.noteCredits'));
   else if (cost.method === 'quota') out.push(t('common.cost.noteQuota'));
   else if (cost.method === 'quota_usage') out.push(t('common.cost.noteQuotaUsage'));
   return out;

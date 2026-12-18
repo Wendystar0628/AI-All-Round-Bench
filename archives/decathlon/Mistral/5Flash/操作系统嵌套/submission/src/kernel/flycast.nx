@@ -1,0 +1,110 @@
+; =====================================================================
+; 飞控程序 (flycast.nx) — 子系统普通程序（可在编辑器中查看修改）
+; 排演中的直升机是不稳定的被控对象：本程序读取带时间戳的传感器消息，
+; 计算总距与舵面控制量，通过消息写入飞行场景进程。
+; 控制量保持到下一次写入；错过周期的控制不补发。
+; 接口：
+;   输入消息 {type:"sensors", t,x,y,z,vx,vy,vz,yaw,pitch,roll,rpm,alt,ground,crashed,fault}
+;   输出消息 {type:"live-controls", col,cp,cr,ped,rpmT,fault} 发往时序进程
+;   命令消息 {type:"cmd", cmd:"heading"|"wind"|"fault"|"land", value}
+; 默认控制器：姿态稳定 + 高度保持 + 航向保持；靠近 2 号停机坪且高度低时自动降落。
+; =====================================================================
+
+(define *my-pid* my-pid)
+(define *tl-pid* nil)          ; 时序进程（控制输出目标）
+(define *target-heading* 0)
+(define *target-alt* 12)
+(define *wind* 0)
+(define *fault-cmd* 0)
+(define *land-mode* false)
+(define *last-t* 0)
+(define *status* "待命")
+
+; 状态估计
+(define *s-yaw* 0) (define *s-pitch* 0) (define *s-roll* 0)
+(define *s-alt* 0) (define *s-vy* 0) (define *s-yaw-rate* 0)
+(define *s-x* 0) (define *s-z* 0)
+(define *s-crashed* false)
+
+(define (clamp v lo hi)
+  (if (< v lo) lo (if (> v hi) hi v)))
+
+(define (angle-diff a b)
+  ; 归一化到 [-pi, pi]
+  (let ((d (- a b)))
+    (while (> d 3.14159) (set! d (- d 6.28318)))
+    (while (< d -3.14159) (set! d (+ d 6.28318)))
+    d))
+
+; ---------- 控制律 ----------
+(define (compute-controls)
+  ; 姿态稳定：俯仰/横滚回中 + 航向保持
+  (let ((cp (clamp (+ (* -1.6 *s-pitch*) (* -0.5 (angle-diff *s-yaw* *target-heading*))) -1 1))
+        (cr (clamp (* -1.8 *s-roll*) -1 1))
+        (ped (clamp (* 1.2 (angle-diff *target-heading* *s-yaw*)) -1 1)))
+    ; 高度保持 / 降落
+    (let ((col (if *land-mode*
+                 (clamp (+ 0.30 (* -0.06 *s-alt*) (* -0.25 *s-vy*)) 0.05 0.6)
+                 (clamp (+ 0.46 (* 0.035 (- *target-alt* *s-alt*)) (* -0.22 *s-vy*)) 0.1 0.85))))
+      ; 风扰动补偿
+      (set! cp (clamp (+ cp (* *wind* 0.15)) -1 1))
+      (dict "type" "live-controls" "col" col "cp" cp "cr" cr "ped" ped
+            "rpmT" 100 "fault" *fault-cmd*))))
+
+(define (send-controls)
+  (if (not (nil? *tl-pid*))
+    (sys-send *tl-pid* (compute-controls))
+    false))
+
+; ---------- 传感器处理 ----------
+(define (on-sensors msg)
+  (set! *s-yaw* (dict-get msg "yaw" 0))
+  (set! *s-pitch* (dict-get msg "pitch" 0))
+  (set! *s-roll* (dict-get msg "roll" 0))
+  (set! *s-alt* (dict-get msg "alt" 0))
+  (set! *s-vy* (dict-get msg "vy" 0))
+  (set! *s-x* (dict-get msg "x" 0))
+  (set! *s-z* (dict-get msg "z" 0))
+  (set! *s-crashed* (dict-get msg "crashed" false))
+  (set! *last-t* (dict-get msg "t" 0))
+  ; 靠近 2 号停机坪（90,-60）且低空 → 进入降落模式
+  (let ((dx (- *s-x* 90)) (dz (+ *s-z* 60)))
+    (if (and (< (* dx dx) (* dz dz)) 400) ; 20m 内
+      (if (< *s-alt* 14) (set! *land-mode* true) false)
+      false))
+  (if *s-crashed*
+    (set! *status* "已坠毁")
+    (set! *status* (concat "alt=" (number->string (floor *s-alt*)) "m heading=" (number->string (floor (* *s-yaw* 57.3))) "°")))
+  (send-controls))
+
+; ---------- 命令 ----------
+(define (on-cmd msg)
+  (let ((c (dict-get msg "cmd")))
+    (cond
+      ((equal? c "heading") (set! *target-heading* (* (dict-get msg "value" 0) 0.017453)))
+      ((equal? c "wind") (set! *wind* (dict-get msg "value" 0)))
+      ((equal? c "fault") (set! *fault-cmd* (dict-get msg "value" 0)))
+      ((equal? c "land") (set! *land-mode* (dict-get msg "value" true)))
+      ((equal? c "alt") (set! *target-alt* (dict-get msg "value" 12)))
+      (else false))))
+
+; ---------- 主流程 ----------
+(define (handle-message msg)
+  (if (not (dict? msg)) false
+    (let ((t (dict-get msg "type")))
+      (cond
+        ((equal? t "init") (set! *tl-pid* (dict-get msg "tl-pid" nil)))
+        ((equal? t "sensors") (on-sensors msg))
+        ((equal? t "cmd") (on-cmd msg))
+        (else false)))))
+
+(define (fc-main)
+  (while true
+    (let ((msg (sys-recv)))
+      (handle-message msg))
+    (let ((m2 (sys-try-recv)))
+      (while (not (nil? m2))
+        (handle-message m2)
+        (set! m2 (sys-try-recv))))))
+
+(fc-main)

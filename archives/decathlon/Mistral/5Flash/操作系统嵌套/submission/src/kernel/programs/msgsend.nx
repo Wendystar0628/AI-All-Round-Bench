@@ -1,0 +1,9 @@
+; 消息发送程序：向 args 中第一个参数指定的进程发送消息
+; 用法：先运行 msgrecv.nx 记下它的 pid，再运行本程序并传入该 pid
+(define target (nth args 0))
+(if (nil? target)
+  (print "用法：运行时传入接收方 pid，例如 (sys-spawn \"/Programs/msgsend.nx\" (list 3))")
+  (begin
+    (print "向进程 " target " 发送消息…")
+    (define r (sys-send target (dict "text" "你好，来自 msgsend！" "time" (sys-time))))
+    (print "发送结果: " r)))

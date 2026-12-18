@@ -1,0 +1,380 @@
+; =====================================================================
+; 文件管理器 (fileman.nx) — 子系统应用程序
+; 目录导航、文件列表、新建/重命名/删除、打开、跨层拖放接收与发送。
+; 界面由本程序通过 sys-draw 提交，输入通过消息接收。
+; =====================================================================
+
+(sys-load "/System/ui.nx")
+
+(define *wid* nil)
+(define *my-pid* my-pid)
+(define *wm* wm-pid)
+(define *path* "/")
+(define *items* (list))
+(define *sel* -1)
+(define *status* "就绪")
+(define *ctx* nil)          ; 右键菜单 {x y items}
+(define *input* nil)        ; 文本输入 {label buffer action}
+(define *confirm* nil)      ; 确认框 {msg action}
+(define *row-h* 26)
+(define *toolbar-h* 30)
+
+(define *c-bg* "#241a38")
+(define *c-panel* "#2d2144")
+(define *c-panel2* "#3a2a58")
+(define *c-border* "#5a4a7a")
+(define *c-accent* "#c792ea")
+(define *c-text* "#efe8ff")
+(define *c-dim* "#a894c8")
+(define *c-danger* "#e05a5a")
+
+; ---------- 数据 ----------
+(define (refresh)
+  (let ((lst (sys-list *path*)))
+    (if (nil? lst)
+      (begin (set! *items* (list)) (set! *status* "目录不存在: " *path*))
+      (begin
+        (set! *items* lst)
+        (set! *status* (concat (number->string (length lst)) " 个项目"))))))
+
+(define (navigate p)
+  (set! *path* p)
+  (set! *sel* -1)
+  (refresh))
+
+; ---------- 绘制 ----------
+(define (build-cmds w h)
+  (let ((cmds (list)))
+    (list-add! cmds (ui-rect 0 0 w h *c-bg* nil 0 0))
+    ; 工具栏
+    (list-add! cmds (ui-rect 0 0 w *toolbar-h* *c-panel* nil 0 0))
+    (list-add! cmds (ui-rect 6 5 26 20 *c-panel2* *c-border* 1 4))
+    (list-add! cmds (ui-text 19 19 "↑" *c-text* 12 "center"))
+    (list-add! cmds (ui-text 40 19 *path* *c-accent* 12 "left"))
+    (list-add! cmds (ui-rect (- w 152) 5 46 20 *c-panel2* *c-border* 1 4))
+    (list-add! cmds (ui-text (- w 129) 19 "新建" *c-text* 11 "center"))
+    (list-add! cmds (ui-rect (- w 100) 5 46 20 *c-panel2* *c-border* 1 4))
+    (list-add! cmds (ui-text (- w 77) 19 "目录" *c-text* 11 "center"))
+    (list-add! cmds (ui-rect (- w 48) 5 42 20 *c-panel2* *c-border* 1 4))
+    (list-add! cmds (ui-text (- w 27) 19 "刷新" *c-text* 11 "center"))
+    ; 文件列表
+    (let ((y0 *toolbar-h*))
+      (dotimes (i (length *items*))
+        (let ((it (nth *items* i)))
+          (let ((ry (+ y0 4 (* i *row-h*))))
+            (if (> ry (- h 24)) false
+              (begin
+                (if (equal? i *sel*)
+                  (list-add! cmds (ui-rect 4 ry (- w 8) *row-h* *c-panel2* *c-accent* 1 5))
+                  (list-add! cmds (ui-rect 4 ry (- w 8) *row-h* *c-panel* nil 0 5)))
+                (let ((isdir (equal? (dict-get it "type") "dir")))
+                  (list-add! cmds (ui-rect 12 (+ ry 5) 16 16 (if isdir "#e8b04a" *c-dim*) nil 0 3))
+                  (list-add! cmds (ui-text 36 (+ ry 18) (dict-get it "name") *c-text* 12 "left"))
+                  (list-add! cmds (ui-text (- w 14) (+ ry 18)
+                                  (if isdir "目录" (concat (number->string (dict-get it "size")) " B"))
+                                  *c-dim* 10 "right")))))))))
+    ; 状态栏
+    (list-add! cmds (ui-rect 0 (- h 22) w 22 *c-panel* nil 0 0))
+    (list-add! cmds (ui-text 10 (- h 7) *status* *c-dim* 11 "left"))
+    ; 右键菜单
+    (if (not (nil? *ctx*))
+      (let ((cx (dict-get *ctx* "x")) (cy (dict-get *ctx* "y"))
+            (items (dict-get *ctx* "items")))
+        (list-add! cmds (ui-rect cx cy 150 (+ 8 (* 24 (length items))) *c-panel* *c-border* 1 6))
+        (dotimes (i (length items))
+          (list-add! cmds (ui-text (+ cx 12) (+ cy 20 (* i 24)) (nth items i) *c-text* 12 "left")))))
+    ; 文本输入框
+    (if (not (nil? *input*))
+      (begin
+        (list-add! cmds (ui-rect 40 60 (- w 80) 90 *c-panel* *c-accent* 2 8))
+        (list-add! cmds (ui-text 56 84 (dict-get *input* "label") *c-text* 12 "left"))
+        (list-add! cmds (ui-rect 56 94 (- w 112) 26 *c-bg* *c-border* 1 4))
+        (list-add! cmds (ui-text 64 112 (dict-get *input* "buffer") *c-text* 13 "left"))
+        (list-add! cmds (ui-text 56 140 "回车确认 · Esc 取消" *c-dim* 10 "left"))))
+    ; 确认框
+    (if (not (nil? *confirm*))
+      (begin
+        (list-add! cmds (ui-rect 40 60 (- w 80) 100 *c-panel* *c-accent* 2 8))
+        (list-add! cmds (ui-text 56 88 (dict-get *confirm* "msg") *c-text* 12 "left"))
+        (list-add! cmds (ui-rect (- w 130) 124 50 24 *c-panel2* *c-border* 1 5))
+        (list-add! cmds (ui-text (- w 105) 140 "取消" *c-text* 11 "center"))
+        (list-add! cmds (ui-rect (- w 72) 124 50 24 *c-accent* nil 0 5))
+        (list-add! cmds (ui-text (- w 47) 140 "确定" "#1a1428" 11 "center"))))
+    cmds))
+
+(define (redraw)
+  (if (not (nil? *wid*))
+    (let ((size (win-size)))
+      (sys-draw (dict "window" *wid*) (build-cmds (car size) (nth size 1))))))
+
+(define (win-size)
+  ; 从最近一次输入消息记录窗口尺寸；默认 560x400
+  (if (nil? *win-w*) (list 560 400) (list *win-w* *win-h*)))
+(define *win-w* nil)
+(define *win-h* nil)
+
+; ---------- 动作 ----------
+(define (open-selected)
+  (if (and (>= *sel* 0) (< *sel* (length *items*)))
+    (let ((it (nth *items* *sel*)))
+      (if (equal? (dict-get it "type") "dir")
+        (navigate (dict-get it "path"))
+        (open-file (dict-get it "path"))))
+    false))
+
+(define (open-file p)
+  (let ((ext (path-ext p)))
+    (cond
+      ((equal? ext "scene") (spawn-app "player" (dict "path" p)))
+      ((equal? ext "nx") (spawn-app "editor" (dict "path" p)))
+      (else (spawn-app "editor" (dict "path" p))))))
+
+(define (path-ext p)
+  (let ((i (strlen p)))
+    (let ((idx (- i 1)))
+      (while (and (>= idx 0) (not (equal? (substring p idx (+ idx 1)) ".")))
+        (set! idx (- idx 1)))
+      (if (< idx 0) "" (substring p (+ idx 1) i)))))
+
+(define (spawn-app app args)
+  (sys-send 0 (dict "type" "spawn-app" "app" app "args" args
+                    "requester" (dict "sys" nil "pid" *my-pid*))))
+
+(define (do-new-file)
+  (set! *input* (dict "label" "新文件名:" "buffer" "" "action" "new-file")))
+
+(define (do-new-folder)
+  (set! *input* (dict "label" "新目录名:" "buffer" "" "action" "new-folder")))
+
+(define (do-rename)
+  (if (and (>= *sel* 0) (< *sel* (length *items*)))
+    (let ((it (nth *items* *sel*)))
+      (set! *input* (dict "label" "重命名为:" "buffer" (dict-get it "name") "action" "rename")))
+    false))
+
+(define (do-delete)
+  (if (and (>= *sel* 0) (< *sel* (length *items*)))
+    (let ((it (nth *items* *sel*)))
+      (set! *confirm* (dict "msg" (concat "删除 " (dict-get it "name") " ？") "action" "delete")))
+    false))
+
+(define (commit-input)
+  (let ((buf (dict-get *input* "buffer"))
+        (action (dict-get *input* "action")))
+    (set! *input* nil)
+    (if (equal? buf "") (set! *status* "名称不能为空") 
+      (cond
+        ((equal? action "new-file")
+          (let ((r (sys-write (concat *path* "/" buf) "")))
+            (set! *status* (if (dict-get r "ok") "文件已创建" (dict-get r "error")))
+            (refresh)))
+        ((equal? action "new-folder")
+          (let ((r (sys-mkdir (concat *path* "/" buf))))
+            (set! *status* (if (dict-get r "ok") "目录已创建" "创建失败"))
+            (refresh)))
+        ((equal? action "rename")
+          (if (and (>= *sel* 0) (< *sel* (length *items*)))
+            (let ((it (nth *items* *sel*)))
+              (let ((old (dict-get it "path")))
+                (let ((newp (concat *path* "/" buf)))
+                  (let ((r (sys-copy old newp)))
+                    (if (dict-get r "ok")
+                      (begin (sys-del old) (set! *status* "已重命名") (refresh))
+                      (set! *status* (dict-get r "error")))))))
+            false))
+        (else false)))))
+
+(define (commit-confirm)
+  (let ((action (dict-get *confirm* "action")))
+    (set! *confirm* nil)
+    (if (equal? action "delete")
+      (if (and (>= *sel* 0) (< *sel* (length *items*)))
+        (let ((it (nth *items* *sel*)))
+          (let ((r (sys-del (dict-get it "path"))))
+            (set! *status* (if (dict-get r "ok") "已删除" (dict-get r "error")))
+            (set! *sel* -1)
+            (refresh)))
+        false)
+      false)))
+
+; ---------- 输入处理 ----------
+(define (on-mouse-down x y button)
+  (cond
+    ((not (nil? *confirm*))
+      (let ((w (car (win-size))) (h (nth (win-size) 1)))
+        (if (and (>= x (- w 72)) (<= x (- w 22)) (>= y 124) (<= y 148))
+          (commit-confirm)
+          (if (and (>= x (- w 130)) (<= x (- w 80)) (>= y 124) (<= y 148))
+            (set! *confirm* nil)
+            false))))
+    ((not (nil? *input*)) false)
+    ((not (nil? *ctx*))
+      (let ((cx (dict-get *ctx* "x")) (cy (dict-get *ctx* "y"))
+            (items (dict-get *ctx* "items")))
+        (if (and (>= x cx) (<= x (+ cx 150)) (>= y cy) (<= y (+ cy 8 (* 24 (length items)))))
+          (let ((idx (floor (/ (- y cy 4) 24))))
+            (let ((act (nth items idx)))
+              (set! *ctx* nil)
+              (cond
+                ((equal? act "打开") (open-selected))
+                ((equal? act "重命名") (do-rename))
+                ((equal? act "删除") (do-delete))
+                ((equal? act "新建文件") (do-new-file))
+                ((equal? act "新建目录") (do-new-folder))
+                ((equal? act "刷新") (refresh))
+                (else false))))
+          (set! *ctx* nil))))
+    ((<= y *toolbar-h*)
+      (let ((w (car (win-size))))
+        (cond
+          ((and (>= x 6) (<= x 32)) (navigate (path-parent *path*)))
+          ((and (>= x (- w 152)) (<= x (- w 106))) (do-new-file))
+          ((and (>= x (- w 100)) (<= x (- w 54))) (do-new-folder))
+          ((and (>= x (- w 48)) (<= x (- w 6))) (refresh))
+          (else false))))
+    (else
+      (let ((idx (floor (/ (- y *toolbar-h* 4) *row-h*))))
+        (if (and (>= idx 0) (< idx (length *items*)))
+          (set! *sel* idx)
+          (set! *sel* -1))))))
+
+(define (on-dblclick x y button)
+  (if (and (not (nil? *ctx*)) ) (set! *ctx* nil))
+  (if (<= y *toolbar-h*)
+    false
+    (let ((idx (floor (/ (- y *toolbar-h* 4) *row-h*))))
+      (if (and (>= idx 0) (< idx (length *items*)))
+        (begin (set! *sel* idx) (open-selected))
+        false))))
+
+(define (on-contextmenu x y)
+  (if (<= y *toolbar-h*)
+    false
+    (let ((idx (floor (/ (- y *toolbar-h* 4) *row-h*))))
+      (if (and (>= idx 0) (< idx (length *items*)))
+        (set! *sel* idx))
+      (set! *ctx* (dict "x" x "y" y "items" (list "打开" "重命名" "删除" "新建文件" "新建目录" "刷新"))))))
+
+(define (on-key msg)
+  (cond
+    ((not (nil? *input*))
+      (let ((k (dict-get msg "key")))
+        (cond
+          ((equal? k "Enter") (commit-input))
+          ((equal? k "Escape") (set! *input* nil))
+          ((equal? k "Backspace")
+            (let ((b (dict-get *input* "buffer")))
+              (if (> (strlen b) 0)
+                (dict-put! *input* "buffer" (substring b 0 (- (strlen b) 1))))))
+          (else false))))
+    ((not (nil? *confirm*))
+      (let ((k (dict-get msg "key")))
+        (cond
+          ((equal? k "Enter") (commit-confirm))
+          ((equal? k "Escape") (set! *confirm* nil))
+          (else false))))
+    (else
+      (let ((k (dict-get msg "key")))
+        (cond
+          ((equal? k "Enter") (open-selected))
+          ((equal? k "Delete") (do-delete))
+          ((equal? k "F2") (do-rename))
+          ((equal? k "ArrowDown") (if (< *sel* (- (length *items*) 1)) (set! *sel* (+ *sel* 1)) false))
+          ((equal? k "ArrowUp") (if (> *sel* 0) (set! *sel* (- *sel* 1)) false))
+          (else false))))))
+
+(define (on-text msg)
+  (if (not (nil? *input*))
+    (dict-put! *input* "buffer" (concat (dict-get *input* "buffer") (dict-get msg "text")))
+    false))
+
+; ---------- 跨层拖放 ----------
+(define (on-drop-files msg)
+  ; 接收来自其他系统的文件：逐个请求内容并写入当前目录
+  (let ((files (dict-get msg "files")))
+    (dotimes (i (length files))
+      (let ((f (nth files i)))
+        (if (equal? (dict-get f "type") "dir")
+          (set! *status* "暂不支持拖放整个目录")
+          (begin
+            (set! *status* (concat "正在接收 " (dict-get f "name") " …"))
+            (request-remote-file (dict-get msg "sourceSys") (dict-get f "path") (dict-get f "name"))))))))
+
+(define (request-remote-file source-sys path name)
+  (sys-send (dict "sys" source-sys "service" "file-hub")
+            (dict "type" "file-read-request" "corrId" (concat "drop-" (number->string *my-pid*) "-" path)
+                  "path" path "replyTo" (dict "sys" my-sys-id "pid" *my-pid*))))
+
+(define (on-file-read-reply msg)
+  (if (dict-get msg "ok")
+    (let ((path (dict-get msg "path")))
+      (let ((name (path-base path)))
+        (let ((r (sys-write (concat *path* "/" name) (dict-get msg "content"))))
+          (set! *status* (if (dict-get r "ok") (concat "已接收 " name) "写入失败"))
+          (refresh))))
+    (set! *status* "接收失败")))
+
+(define (path-base p)
+  (let ((i (strlen p)))
+    (let ((idx (- i 1)))
+      (while (and (>= idx 0) (not (equal? (substring p idx (+ idx 1)) "/")))
+        (set! idx (- idx 1)))
+      (substring p (+ idx 1) i))))
+
+(define (path-parent p)
+  (let ((np p))
+    (if (equal? np "/") "/"
+      (let ((i (strlen np)))
+        (let ((idx (- i 1)))
+          (while (and (>= idx 0) (not (equal? (substring np idx (+ idx 1)) "/")))
+            (set! idx (- idx 1)))
+          (if (<= idx 0) "/" (substring np 0 idx)))))))
+
+; ---------- 消息分发 ----------
+(define (handle-message msg)
+  (if (not (dict? msg)) false
+    (let ((t (dict-get msg "type")))
+      (cond
+        ((equal? t "window-sized")
+          (set! *win-w* (dict-get msg "w" *win-w*))
+          (set! *win-h* (dict-get msg "h" *win-h*))
+          (set! *wid* (dict-get msg "wid" *wid*)))
+        ((equal? t "window-resized")
+          (set! *win-w* (dict-get msg "w" *win-w*))
+          (set! *win-h* (dict-get msg "h" *win-h*)))
+        ((equal? t "window-created")
+          (set! *wid* (dict-get msg "wid"))
+          (sys-send 0 (dict "type" "app-register" "pid" *my-pid* "app" "fileman" "wid" *wid*)))
+        ((equal? t "input")
+          (let ((kind (dict-get msg "kind")))
+            (cond
+              ((equal? kind "mouse")
+                (let ((ev (dict-get msg "event")))
+                  (cond
+                    ((equal? ev "down") (on-mouse-down (dict-get msg "x") (dict-get msg "y") (dict-get msg "button")))
+                    ((equal? ev "dblclick") (on-dblclick (dict-get msg "x") (dict-get msg "y") (dict-get msg "button")))
+                    ((equal? ev "contextmenu") (on-contextmenu (dict-get msg "x") (dict-get msg "y")))
+                    (else false))))
+              ((equal? kind "key") (on-key msg))
+              ((equal? kind "text") (on-text msg))
+              (else false))))
+        ((equal? t "drop-files") (on-drop-files msg))
+        ((equal? t "file-read-reply") (on-file-read-reply msg))
+        ((equal? t "window-closed") false)
+        (else false)))))
+
+; ---------- 主流程 ----------
+(define (app-main)
+  (refresh)
+  (sys-send *wm* (dict "type" "create-window" "pid" *my-pid* "title" "文件管理器"
+                       "w" 560 "h" 400 "app" "fileman"))
+  (while true
+    (let ((msg (sys-recv)))
+      (handle-message msg))
+    (let ((m2 (sys-try-recv)))
+      (while (not (nil? m2))
+        (handle-message m2)
+        (set! m2 (sys-try-recv))))
+    (redraw)))
+
+(app-main)

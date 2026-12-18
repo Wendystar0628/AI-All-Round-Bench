@@ -1,0 +1,359 @@
+; =====================================================================
+; 飞行物理程序 (flightmodel.nx) — 子系统进程
+; 直升机飞行状态随所属系统虚拟时间连续演化。接收控制消息（集体距/循环/尾桨/故障），
+; 按固定步长积分，向飞控进程发布带时间戳的传感器消息，并通过 sys-scene
+; 提交场景状态（部件位姿、旋翼、镜头）。环境特效由独立进程提交。
+; 模式：demo/replay —— 仅按 step 消息推进（确定性回放）；
+;       live —— 按 tick 消息推进（排演实时）。
+; =====================================================================
+
+; ---------- 状态 ----------
+(define *x* 0) (define *y* 1.2) (define *z* 0)
+(define *vx* 0) (define *vy* 0) (define *vz* 0)
+(define *yaw* 0) (define *yaw-rate* 0)
+(define *pitch* 0) (define *roll* 0)
+(define *pitch-rate* 0) (define *roll-rate* 0)
+(define *rpm* 0)
+(define *col* 0) (define *cp* 0) (define *cr* 0) (define *ped* 0)
+(define *rpm-t* 0)
+(define *fault* 0)
+(define *crashed* false)
+(define *crash-t* 0)
+(define *t* 0)
+(define *mode* "demo")
+(define *dt* 0.0333)
+(define *sensor-pid* nil)
+(define *scene-id* "heli")
+(define *rotor-angle* 0)
+(define *tail-angle* 0)
+(define *seed* 12345)
+
+; 地形高度场（从场景资源读取）
+(define *terrain-seg* 40)
+(define *terrain-size* 400)
+(define *heights* nil)
+
+; 碎片状态（6 块）
+(define *debris* (list))
+
+; ---------- 工具 ----------
+(define (rand)
+  (set! *seed* (mod (+ (* *seed* 1103515245) 12345) 2147483648))
+  (/ *seed* 2147483648.0))
+
+(define (clamp v lo hi)
+  (if (< v lo) lo (if (> v hi) hi v)))
+
+(define (terrain-height x z)
+  (if (nil? *heights*) 0
+    (let ((half (/ *terrain-size* 2)))
+      (let ((fx (/ (+ x half) *terrain-size*))
+            (fz (/ (+ z half) *terrain-size*)))
+        (if (or (< fx 0) (> fx 1) (< fz 0) (> fz 1)) 0
+          (let ((ix (floor (* fx *terrain-seg*)))
+                (iz (floor (* fz *terrain-seg*))))
+            (let ((row (nth *heights* iz)))
+              (if (nil? row) 0
+                (let ((h (nth row ix)))
+                  (if (nil? h) 0 h))))))))))
+
+; ---------- 初始化 ----------
+(define (init-from-resource res)
+  (let ((terrain (find-sub res "terrain")))
+    (if (not (nil? terrain))
+      (begin
+        (set! *terrain-size* (num-val terrain "size" 400))
+        (set! *terrain-seg* (num-val terrain "seg" 40))
+        (let ((hs (find-sub terrain "heights")))
+          (if (not (nil? hs))
+            (set! *heights* (drop hs 1)))))))
+  (init-debris))
+
+(define (find-sub list key)
+  (if (not (list? list)) nil
+    (let ((found nil))
+      (dotimes (i (length list))
+        (let ((item (nth list i)))
+          (if (and (list? item) (> (length item) 0))
+            (if (equal? (car item) (str->sym key))
+              (set! found item)))))
+      found)))
+
+(define (num-val list key def)
+  (let ((sb (find-sub list key)))
+    (if (nil? sb) def
+      (if (< (length sb) 2) def
+        (let ((v (nth sb 1)))
+          (if (number? v) v def))))))
+
+(define (init-debris)
+  (set! *debris* (list))
+  (dotimes (i 6)
+    (list-add! *debris* (dict "id" (concat "debris-" (number->string (+ i 1)))
+                              "x" 0 "y" -50 "z" 0 "vx" 0 "vy" 0 "vz" 0
+                              "rx" 0 "ry" 0 "rz" 0 "wx" 0 "wy" 0 "wz" 0
+                              "active" false "rest" false))))
+
+(define (reset-state px py pz pyaw prpm)
+  (set! *x* px) (set! *y* py) (set! *z* pz)
+  (set! *vx* 0) (set! *vy* 0) (set! *vz* 0)
+  (set! *yaw* pyaw) (set! *yaw-rate* 0)
+  (set! *pitch* 0) (set! *roll* 0)
+  (set! *pitch-rate* 0) (set! *roll-rate* 0)
+  (set! *rpm* prpm)
+  (set! *col* 0) (set! *cp* 0) (set! *cr* 0) (set! *ped* 0)
+  (set! *rpm-t* prpm)
+  (set! *fault* 0)
+  (set! *crashed* false)
+  (set! *crash-t* 0)
+  (set! *t* 0)
+  (set! *rotor-angle* 0)
+  (set! *tail-angle* 0)
+  (set! *seed* 12345)
+  (init-debris)
+  (submit-state))
+
+; ---------- 物理步进 ----------
+(define (step dt)
+  (if *crashed*
+    (step-crashed dt)
+    (step-flying dt))
+  (set! *t* (+ *t* dt))
+  (submit-state)
+  (publish-sensors))
+
+(define (step-flying dt)
+  ; 转速逼近目标
+  (let ((rpm-rate 45))
+    (if (< *rpm* *rpm-t*)
+      (set! *rpm* (min *rpm-t* (+ *rpm* (* rpm-rate dt))))
+      (set! *rpm* (max *rpm-t* (- *rpm* (* rpm-rate dt))))))
+  ; 发动机故障征兆：转速波动
+  (if (and (> *fault* 0) (< *fault* 2))
+    (set! *rpm* (clamp (+ *rpm* (* (- (rand) 0.5) 14 dt)) 0 100))
+    false)
+  (let ((rpmf (/ *rpm* 100)))
+    ; 推力（沿机体上方向，受俯仰横滚影响）
+    (let ((thrust (* *col* 22.0 rpmf rpmf)))
+      (let ((up-x (* (sin *roll*) (cos *pitch*)))
+            (up-y (* (cos *roll*) (cos *pitch*)))
+            (up-z (* (- (sin *pitch*)) (cos *roll*))))
+        (set! *vx* (+ *vx* (* thrust up-x dt)))
+        (set! *vy* (+ *vy* (* thrust up-y dt)))
+        (set! *vz* (+ *vz* (* thrust up-z dt)))))
+    ; 重力
+    (set! *vy* (- *vy* (* 9.8 dt)))
+    ; 循环控制：水平加速
+    (let ((fwd-x (sin *yaw*)) (fwd-z (cos *yaw*)))
+      (set! *vx* (+ *vx* (* *cp* 9.5 rpmf fwd-x dt)))
+      (set! *vz* (+ *vz* (* *cp* 9.5 rpmf fwd-z dt)))
+      (set! *vx* (+ *vx* (* *cr* 7.5 rpmf fwd-z dt)))
+      (set! *vz* (+ *vz* (* *cr* -7.5 rpmf fwd-x dt))))
+    ; 空气阻力
+    (set! *vx* (* *vx* (- 1 (* 0.16 dt))))
+    (set! *vy* (* *vy* (- 1 (* 0.05 dt))))
+    (set! *vz* (* *vz* (- 1 (* 0.16 dt))))
+    ; 偏航：健康尾桨配平主旋翼反扭矩；尾桨失效则失控旋转
+    (let ((main-torque (* 0.55 rpmf rpmf))
+          (tail-counter (if (>= *fault* 2) 0 (* 0.55 rpmf rpmf))))
+      (set! *yaw-rate* (+ *yaw-rate* (* (+ (* *ped* 1.6) (- main-torque tail-counter)) dt))))
+    (set! *yaw-rate* (* *yaw-rate* (- 1 (* 0.9 dt))))
+    (set! *yaw* (+ *yaw* (* *yaw-rate* dt)))
+    ; 姿态：地面稳定；空中无控制输入时发散（不稳定被控对象）
+    (let ((gy0 (terrain-height *x* *z*)))
+      (if (<= *y* (+ gy0 1.3))
+        (begin
+          (set! *pitch-rate* (* *pitch-rate* (- 1 (* 6 dt))))
+          (set! *roll-rate* (* *roll-rate* (- 1 (* 6 dt))))
+          (set! *pitch* (* *pitch* (- 1 (* 6 dt))))
+          (set! *roll* (* *roll* (- 1 (* 6 dt)))))
+        (let ((controlled (or (> (abs *cp*) 0.05) (> (abs *cr*) 0.05))))
+          (if controlled
+            (begin
+              (set! *pitch-rate* (+ *pitch-rate* (* (- (* *cp* 0.9) *pitch*) 2.2 dt)))
+              (set! *roll-rate* (+ *roll-rate* (* (- (* *cr* 0.9) *roll*) 2.2 dt))))
+            (begin
+              (set! *pitch-rate* (+ *pitch-rate* (* (+ (* *pitch* 0.35) (* (- (rand) 0.5) 0.8)) dt)))
+              (set! *roll-rate* (+ *roll-rate* (* (+ (* *roll* 0.35) (* (- (rand) 0.5) 0.8)) dt))))))))
+    (set! *pitch-rate* (* *pitch-rate* (- 1 (* 0.6 dt))))
+    (set! *roll-rate* (* *roll-rate* (- 1 (* 0.6 dt))))
+    (set! *pitch* (clamp (+ *pitch* (* *pitch-rate* dt)) -1.2 1.2))
+    (set! *roll* (clamp (+ *roll* (* *roll-rate* dt)) -1.2 1.2))
+    ; 位置积分
+    (set! *x* (+ *x* (* *vx* dt)))
+    (set! *y* (+ *y* (* *vy* dt)))
+    (set! *z* (+ *z* (* *vz* dt)))
+    ; 旋翼角度
+    (set! *rotor-angle* (mod (+ *rotor-angle* (* *rpm* 0.45 dt)) 6.2832))
+    (set! *tail-angle* (mod (+ *tail-angle* (* *rpm* 1.1 dt)) 6.2832))
+    ; 地面接触
+    (let ((gy (terrain-height *x* *z*)))
+      (if (<= *y* (+ gy 1.15))
+        (let ((speed (sqrt (+ (* *vx* *vx*) (* *vz* *vz*)))))
+          (if (or (< *vy* -5.5) (> speed 7) (>= *fault* 4))
+            (crash gy)
+            (begin
+              (set! *y* (+ gy 1.15))
+              (if (< *vy* 0) (set! *vy* 0) false)
+              (set! *vx* (* *vx* 0.85))
+              (set! *vz* (* *vz* 0.85))
+              (set! *pitch* (* *pitch* 0.8))
+              (set! *roll* (* *roll* 0.8))))))
+      false)))
+
+(define (crash gy)
+  (set! *crashed* true)
+  (set! *crash-t* *t*)
+  (set! *y* (+ gy 0.9))
+  ; 碎片获得初始速度
+  (dotimes (i (length *debris*))
+    (let ((d (nth *debris* i)))
+      (dict-put! d "active" true)
+      (dict-put! d "x" *x*) (dict-put! d "y" (+ *y* 1.0)) (dict-put! d "z" *z*)
+      (dict-put! d "vx" (+ *vx* (* (- (rand) 0.5) 9)))
+      (dict-put! d "vy" (+ 2.5 (* (rand) 5)))
+      (dict-put! d "vz" (+ *vz* (* (- (rand) 0.5) 9)))
+      (dict-put! d "wx" (* (- (rand) 0.5) 8))
+      (dict-put! d "wy" (* (- (rand) 0.5) 8))
+      (dict-put! d "wz" (* (- (rand) 0.5) 8))))
+  (set! *fault* 7))
+
+(define (step-crashed dt)
+  ; 机体残骸沉降
+  (set! *rpm* (max 0 (- *rpm* (* 30 dt))))
+  (set! *rotor-angle* (mod (+ *rotor-angle* (* *rpm* 0.45 dt)) 6.2832))
+  (set! *pitch* (* *pitch* (- 1 (* 2 dt))))
+  (set! *roll* (* *roll* (- 1 (* 2 dt))))
+  ; 碎片弹道
+  (dotimes (i (length *debris*))
+    (let ((d (nth *debris* i)))
+      (if (dict-get d "active")
+        (if (not (dict-get d "rest"))
+          (begin
+            (dict-put! d "vy" (- (dict-get d "vy") (* 9.8 dt)))
+            (dict-put! d "x" (+ (dict-get d "x") (* (dict-get d "vx") dt)))
+            (dict-put! d "y" (+ (dict-get d "y") (* (dict-get d "vy") dt)))
+            (dict-put! d "z" (+ (dict-get d "z") (* (dict-get d "vz") dt)))
+            (dict-put! d "rx" (+ (dict-get d "rx") (* (dict-get d "wx") dt)))
+            (dict-put! d "ry" (+ (dict-get d "ry") (* (dict-get d "wy") dt)))
+            (dict-put! d "rz" (+ (dict-get d "rz") (* (dict-get d "wz") dt)))
+            (let ((gy (terrain-height (dict-get d "x") (dict-get d "z"))))
+              (if (<= (dict-get d "y") (+ gy 0.25))
+                (begin
+                  (dict-put! d "y" (+ gy 0.25))
+                  (if (< (abs (dict-get d "vy")) 2.2)
+                    (begin
+                      (dict-put! d "rest" true)
+                      (dict-put! d "vx" 0) (dict-put! d "vy" 0) (dict-put! d "vz" 0)
+                      (dict-put! d "wx" 0) (dict-put! d "wy" 0) (dict-put! d "wz" 0))
+                    (begin
+                      (dict-put! d "vy" (* (dict-get d "vy") -0.35))
+                      (dict-put! d "vx" (* (dict-get d "vx") 0.6))
+                      (dict-put! d "vz" (* (dict-get d "vz") 0.6))
+                      (dict-put! d "wx" (* (dict-get d "wx") 0.5))
+                      (dict-put! d "wy" (* (dict-get d "wy") 0.5))
+                      (dict-put! d "wz" (* (dict-get d "wz") 0.5)))))))
+            false)
+          false)
+        false))))
+
+; ---------- 传感器发布 ----------
+(define (publish-sensors)
+  (if (not (nil? *sensor-pid*))
+    (sys-send *sensor-pid*
+      (dict "type" "sensors" "t" *t*
+            "x" *x* "y" *y* "z" *z*
+            "vx" *vx* "vy" *vy* "vz" *vz*
+            "yaw" *yaw* "pitch" *pitch* "roll" *roll*
+            "rpm" *rpm* "fault" *fault* "crashed" *crashed*
+            "alt" (- *y* (terrain-height *x* *z*))
+            "ground" (terrain-height *x* *z*)))
+    false))
+
+; ---------- 场景状态提交 ----------
+(define (submit-state)
+  (let ((st (list 'state)))
+    (list-add! st (list 'time *t*))
+    ; 部件位姿
+    (let ((parts (list 'parts)))
+      (list-add! parts (list 'part (list 'id "body") (list 'pos *x* *y* *z*) (list 'rot *roll* *pitch* *yaw*) (list 'visible true)))
+      ; 损坏部件隐藏
+      (if (>= *fault* 4)
+        (begin
+          (list-add! parts (list 'part (list 'id "tail-boom") (list 'visible false)))
+          (list-add! parts (list 'part (list 'id "tail-fin") (list 'visible false)))
+          (list-add! parts (list 'part (list 'id "tail-rotor") (list 'visible false)))))
+      ; 碎片
+      (dotimes (i (length *debris*))
+        (let ((d (nth *debris* i)))
+          (if (dict-get d "active")
+            (list-add! parts (list 'part
+              (list 'id (dict-get d "id"))
+              (list 'pos (dict-get d "x") (dict-get d "y") (dict-get d "z"))
+              (list 'rot (dict-get d "rx") (dict-get d "ry") (dict-get d "rz"))
+              (list 'visible true)))
+            false)))
+      (list-add! st parts))
+    ; 旋翼
+    (let ((rotors (list 'rotors)))
+      (list-add! rotors (list 'rotor (list 'id "main-rotor") (list 'angle *rotor-angle*) (list 'speed *rpm*)))
+      (if (< *fault* 4)
+        (list-add! rotors (list 'rotor (list 'id "tail-rotor") (list 'angle *tail-angle*) (list 'speed (* *rpm* 1.6))))
+        false)
+      (list-add! st rotors))
+    ; 跟随镜头
+    (let ((cam (list 'camera (list 'id "follow"))))
+      (let ((dist 17) (height 6.5))
+        (list-add! cam (list 'pos (+ *x* (* (sin *yaw*) (- 0 dist))) (+ *y* height) (+ *z* (* (cos *yaw*) (- 0 dist)))))
+        (list-add! cam (list 'target *x* (+ *y* 1.2) *z*)))
+      (list-add! st cam))
+    (sys-scene (list 'state *scene-id* st))))
+
+; ---------- 消息处理 ----------
+(define (handle-message msg)
+  (if (not (dict? msg)) false
+    (let ((t (dict-get msg "type")))
+      (cond
+        ((equal? t "controls")
+          (set! *col* (dict-get msg "col" 0))
+          (set! *cp* (dict-get msg "cp" 0))
+          (set! *cr* (dict-get msg "cr" 0))
+          (set! *ped* (dict-get msg "ped" 0))
+          (if (dict-has? msg "rpmT") (set! *rpm-t* (dict-get msg "rpmT")) false)
+          (if (dict-has? msg "fault") (set! *fault* (dict-get msg "fault")) false))
+        ((equal? t "step")
+          (step (dict-get msg "dt" 0.0333)))
+        ((equal? t "tick")
+          (if (equal? *mode* "live")
+            (step (* (dict-get msg "dt" 50) 0.001))
+            false))
+        ((equal? t "reset")
+          (reset-state (dict-get msg "x" 0) (dict-get msg "y" 1.2) (dict-get msg "z" 0)
+                       (dict-get msg "yaw" 0) (dict-get msg "rpm" 0)))
+        ((equal? t "set-mode")
+          (set! *mode* (dict-get msg "mode" "live")))
+        ((equal? t "set-sensor-pid")
+          (set! *sensor-pid* (dict-get msg "pid" nil)))
+        ((equal? t "set-scene-id")
+          (set! *scene-id* (dict-get msg "id" "heli")))
+        ((equal? t "init-resource")
+          (init-from-resource (dict-get msg "resource" nil)))
+        (else false)))))
+
+; ---------- 主流程 ----------
+(define (fm-main)
+  ; 从 args 读取场景资源
+  (let ((res (nth args 0)))
+    (if (not (nil? res))
+      (init-from-resource res)
+      false))
+  (reset-state 0 1.2 0 0 0)
+  (while true
+    (let ((msg (sys-recv)))
+      (handle-message msg))
+    (let ((m2 (sys-try-recv)))
+      (while (not (nil? m2))
+        (handle-message m2)
+        (set! m2 (sys-try-recv))))))
+
+(fm-main)

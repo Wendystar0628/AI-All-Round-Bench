@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>果冻冲击与造浪水槽</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="gpu"></canvas>
+
+<div id="ui">
+  <header id="topbar">
+    <div id="title">果冻冲击与造浪水槽</div>
+    <nav id="scene-tabs">
+      <button class="tab active" data-scene="jelly">场景一 · 果冻冲击</button>
+      <button class="tab" data-scene="tank">场景二 · 造浪水槽</button>
+    </nav>
+    <div id="top-right">
+      <button id="btn-sound" class="chip" title="音效开关">🔇 音效：关</button>
+      <button id="btn-help" class="chip" title="操作说明">？</button>
+    </div>
+  </header>
+
+  <aside id="panel-jelly" class="panel">
+    <section>
+      <h3>冲击触发</h3>
+      <div class="btn-row">
+        <button id="btn-center" class="action">正中冲击</button>
+        <button id="btn-offset" class="action">偏心冲击</button>
+        <button id="btn-multi" class="action">连续冲击</button>
+      </div>
+      <label class="slider-row">目标果冻
+        <select id="sel-jelly">
+          <option value="0">果冻 A（软·大）</option>
+          <option value="1">果冻 B（中·穹顶）</option>
+          <option value="2">果冻 C（硬·小）</option>
+        </select>
+      </label>
+    </section>
+    <section>
+      <h3>参数</h3>
+      <label class="slider-row">果冻软硬 <input type="range" id="sl-soft" min="0" max="100" value="45"><span class="val" id="val-soft"></span></label>
+      <label class="slider-row">结实程度 <input type="range" id="sl-tough" min="0" max="100" value="55"><span class="val" id="val-tough"></span></label>
+      <label class="slider-row">重球质量 <input type="range" id="sl-mass" min="0" max="100" value="50"><span class="val" id="val-mass"></span></label>
+      <label class="slider-row">下落高度 <input type="range" id="sl-height" min="0" max="100" value="55"><span class="val" id="val-height"></span></label>
+    </section>
+    <section>
+      <h3>播放</h3>
+      <div class="btn-row">
+        <button id="btn-pause" class="action">暂停</button>
+        <button id="btn-slow" class="action">慢放</button>
+        <button id="btn-reset" class="action">重置</button>
+      </div>
+    </section>
+  </aside>
+
+  <aside id="panel-tank" class="panel hidden">
+    <section>
+      <h3>水槽控制</h3>
+      <div class="btn-row">
+        <button id="btn-drop" class="action">释放小球</button>
+        <button id="btn-wave" class="action">开始造浪</button>
+        <button id="btn-wave-stop" class="action">停止造浪</button>
+      </div>
+    </section>
+    <section>
+      <h3>造浪参数</h3>
+      <label class="slider-row">造浪幅度 <input type="range" id="sl-amp" min="0" max="100" value="35"><span class="val" id="val-amp"></span></label>
+      <label class="slider-row">造浪频率 <input type="range" id="sl-freq" min="0" max="100" value="40"><span class="val" id="val-freq"></span></label>
+    </section>
+    <section>
+      <h3>小球密度（g/cm³）</h3>
+      <label class="slider-row"><span class="dot" style="background:#ff9a3c"></span>橙组 <input type="range" id="sl-d0" min="10" max="300" value="35"><span class="val" id="val-d0"></span></label>
+      <label class="slider-row"><span class="dot" style="background:#ffd94a"></span>黄组 <input type="range" id="sl-d1" min="10" max="300" value="85"><span class="val" id="val-d1"></span></label>
+      <label class="slider-row"><span class="dot" style="background:#4ad9ff"></span>青组 <input type="range" id="sl-d2" min="10" max="300" value="100"><span class="val" id="val-d2"></span></label>
+      <label class="slider-row"><span class="dot" style="background:#c77dff"></span>紫组 <input type="range" id="sl-d3" min="10" max="300" value="240"><span class="val" id="val-d3"></span></label>
+    </section>
+    <section>
+      <h3>播放</h3>
+      <div class="btn-row">
+        <button id="btn-pause2" class="action">暂停</button>
+        <button id="btn-slow2" class="action">慢放</button>
+        <button id="btn-reset2" class="action">重置</button>
+      </div>
+    </section>
+  </aside>
+
+  <footer id="bottombar">
+    <div id="demo-buttons">
+      <span class="demo-label">演示：</span>
+      <button class="chip demo" data-run="jelly-center">正中</button>
+      <button class="chip demo" data-run="jelly-multi">连击</button>
+      <button class="chip demo" data-run="jelly-offset">偏击</button>
+      <button class="chip demo" data-run="tank-full">风浪</button>
+    </div>
+    <div id="hint">拖动旋转 · 滚轮缩放 · 右键平移 · 空格暂停 · R 重置</div>
+    <div id="status"></div>
+  </footer>
+</div>
+
+<div id="help-overlay" class="hidden">
+  <div class="help-card">
+    <h2>操作说明</h2>
+    <p><b>场景一 · 果冻冲击：</b>选择目标果冻，触发「正中 / 偏心 / 连续」冲击。调节果冻软硬、结实程度、重球质量与下落高度，观察凹陷、鼓包、振荡、倾斜滑移与开裂的变化。</p>
+    <p><b>场景二 · 造浪水槽：</b>「释放小球」让四组密度不同的小球落入水中；「开始造浪」驱动活塞造浪，调节幅度与频率，观察长波到破碎浪的变化，以及浮球、悬浮球、沉底球的不同响应。</p>
+    <p><b>通用：</b>鼠标拖动旋转镜头，滚轮缩放，右键拖动平移；空格暂停/继续，R 重置场景；右上角开关音效。底部「演示」按钮可实时播放四段预置演示。</p>
+    <button id="btn-help-close" class="action">关闭</button>
+  </div>
+</div>
+
+<div id="loading"><div class="spinner"></div><div id="loading-text">正在初始化 WebGPU…</div></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+; UI 工具库（子系统应用共享）
+; 通过 (sys-load "/System/ui.nx") 加载
+(define (ui-text-w s size)
+  (let ((total 0))
+    (dotimes (i (strlen s))
+      (let ((code (char-at s i)))
+        (set! total (+ total (if (> code 255) size (* size 0.55))))))
+    total))
+(define (ui-rect x y w h fill stroke lw r)
+  (list 'rect x y w h fill stroke lw r))
+(define (ui-text x y s color size align)
+  (list 'text x y (concat "" s) color size align nil))

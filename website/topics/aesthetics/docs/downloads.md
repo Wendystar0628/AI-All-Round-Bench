@@ -20,7 +20,7 @@
 - **题面**：作答根部的题面文件（`专题.json` 里 `statement` 的文件名）。
 - **平台发的材料**：`专题.json` 里 `materials` 指定的东西。放进子目录的整个去掉，如机甲题的 `参考图/`（有版权的产品照片）；放在根部的按原文件名去掉，如白模渲染的 `greenhouse_whitebox.blend` 和 `manifest.json`。
 - **作答过程文件**：作答根部的 `scratch\`（题面规定放测试、探针、截图、笔记、中间输出的文件夹）。
-- **杂物**：隐藏文件和目录（`.git` 等）、`node_modules/`、`__pycache__/`、`screenshots/`、`截图/`、`logs/`、`tmp/`、`temp/` 目录；`.log`、`.tmp`、`.temp`、`.bak`、`.old`、`.orig`、`.swp`、`.swo`、`.pyc`、`.blend1` 之类的文件，`~` 结尾的备份，名字里带 `.原版.` 的备份，`Thumbs.db`、`desktop.ini`，以及 `screenshot`、`snapshot`、`截图`、`屏幕截图` 开头的截图。
+- **杂物**包括作答根部的评分表、符号链接、目录联接、隐藏文件和目录、`node_modules/`、`__pycache__/`、`screenshots/`、`截图/`、`logs/`、`tmp/`、`temp/` 目录，以及日志、临时文件、备份和截图。
 
 作品运行要用的第三方库（如 `three.min.js`）和随附的许可证、来源说明都保留。`node_modules/` 不进包：作品运行的是模型自己打好的包，`package.json` 和锁文件留着，要重新构建可以自己 `npm install`。模型自己打包时去掉了库的许可证注释的（esbuild 的 `legalComments: 'none'`，如 Claude Opus 5.5 的三件 three.js 作品），单个 html 的开头注释里补上 three.js 的 MIT 许可证：页面里有 three.js（`__THREE__`）却没有「three.js authors」版权声明时补。
 
@@ -107,7 +107,11 @@ python website/topics/aesthetics/tools/package.py --force                       
 ```
 
 - `--model` 收型号键或网址标识，`--task` 收题 key 或题名，都可以重复，做的是给出的型号和题的组合；不给就全做。
-- 来源没变就沿用上次的包：比的是要放进包的文件清单、大小和修改时间。改了打包规则不会自动重打，需要时加 `--force`（可配 `--task`、`--model` 只重打相关的包）。
-- 重打一个包时旧包留在原处，新包做好后原子替换；每次运行最后按当前登记重写清单，再删掉不在清单里的包和工作目录。所以打包中途导出，拿到的是完整的旧包。
+- 来源沿用文件清单、大小和修改时间判断。再次运行时会检查产物大小，重试比对失败的压缩包和未做成单页的创意网页。规则变化或手工改过同大小的文件，可加 `--force` 重做指定型号和题目。
+- 同一时间只允许一批下载包更新。重打时保留已有包与状态，新包完成后替换。局部更新只回收本次选中并已撤下或换格式的旧包，不清空其他工作目录。目标 WebP 名称与其他文件冲突时，保留原图和原名。
 - 需要：本机 Chrome（路径登记在 `orchestrator/machine.json` 的 `runtime.chrome`）、Node 22 以上、Python 的 Pillow 和 numpy；第一次在 `website/topics/aesthetics/` 运行 `npm install` 装 esbuild（和网站的 Vite 一起装）。比对用 Chrome 自己的临时配置目录，结束时只关自己起的进程。
 - 现有的包和比对结果看 `packages/manifest.json` 和各包的 `package-work/<包名>/state.json`。
+
+## 本机单页查看
+
+十项全能和审美全能的网页题可用 `python orchestrator/single_page_view.py <专题 id> --model <型号>` 生成查看版。未通过比对时查看同名 `.检查.txt`。没能合成新页面时会标明旧版，保留原文件。源目录被清理后重跑不会删除已有页面。十项高难当前没有网页交付题，浏览器渲染引擎交源程序，不走这个命令。

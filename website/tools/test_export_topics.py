@@ -13,6 +13,47 @@ import export as site
 import export_core as core
 
 
+class UnlimitedPreview(unittest.TestCase):
+    def test_local_partial_scores_do_not_receive_a_total_or_leak_to_public(self):
+        ctx = site.context('decathlon', include_private=True, live=True)
+        plugin = site.plugin(ctx)
+        categories, _ = plugin.load_tasks(ctx)
+        tasks = [t for c in categories for t in c['tasks']]
+        sample = next(c for c in categories if len(c['tasks']) > 1)
+        first = sample['tasks'][0]
+        model = {'key': 'Example/Model', 'id': 'sample'}
+        published = {'scores': {'sample': {'status': 'ranked', 'total': 40, 'kinds': {}, 'categories': {},
+                                            'tasks': {t['key']: 40 for t in tasks}}}}
+        with TemporaryDirectory() as tmp, patch.object(plugin, 'layout', SimpleNamespace(BENCH=Path(tmp))):
+            root = Path(tmp) / 'orchestrator/if-line/decathlon/unlimited'
+            core.write_json(root / 'registry.json', {'variants': {'Example/Model': {'batch': 999, 'local_preview': True}}})
+            def build():
+                return plugin.build_unlimited(ctx, [model], published, categories)
+            def finish(t):
+                core.write_json(root / 'runs/Example/Model' / t['_source'] / 'grading/state.json',
+                                {'state': 'done', 'score': 0, 'ended': '2026-01-01'})
+            self.assertEqual(build()['order'], [])
+            finish(first)
+            row = build()['scores']['sample']
+            self.assertEqual((row['status'], row['done']), ('testing', 1))
+            self.assertEqual(row['tasks'][first['key']], 0)
+            self.assertIsNone(row['tasks'][sample['tasks'][1]['key']])
+            self.assertIsNone(row['categories'][sample['key']])
+            self.assertIsNone(row['total'])
+            self.assertIsNone(row['gain']['total'])
+            self.assertIsNone(row['rank'])
+            self.assertIsNone(row['time'])
+            for t in tasks:
+                finish(t)
+            (root / 'report.md').write_text('## Example/Model\n' + ''.join(
+                f"| {t['_source']} | done | 30 | 10 | 40 |\n" for t in tasks), encoding='utf-8')
+            row = build()['scores']['sample']
+            self.assertEqual((row['status'], row['rank'], row['total']), ('ranked', 1, 0))
+            self.assertEqual(row['time']['total'], 40 * len(tasks))
+            public = core.Context(ctx.topic, ctx.project, False, False)
+            self.assertEqual(plugin.build_unlimited(public, [model], published, categories)['order'], [])
+
+
 class TopicExports(unittest.TestCase):
     def setUp(self):
         stack = self.enterContext(ExitStack())
@@ -71,6 +112,16 @@ class TopicExports(unittest.TestCase):
         self.assertEqual([r['id'] for r in self.index('data-local')], ['first', 'second', 'hidden'])
         self.assertNotIn('status', self.index('data-local')[1])
 
+    def test_partial_refresh_recomputes_announcements_when_other_topic_goes_online(self):
+        self.topics['second'].coming_soon = {'zh': '旧预告', 'en': 'Old'}
+        site.refresh_previews()
+        self.topics['second'].website_status = 'online'
+        self.topics['second'].coming_soon = {'zh': '新预告', 'en': 'New'}
+        site.refresh_previews('first')
+        self.assertEqual(self.index('data')[1]['about']['en'], 'New')
+        site.refresh_previews('second')
+        self.assertNotIn('status', self.index('data')[1])
+
     def test_formal_requires_an_online_topic_and_separate_out(self):
         out = self.root / 'formal'
         site.main(['--topic', 'first', '--formal', '--out', str(out)])
@@ -112,6 +163,45 @@ class TopicExports(unittest.TestCase):
         self.assertEqual([m['id'] for m in audited], ['shared', 'held'])
         self.assertEqual([m['id'] for m in local], ['shared', 'held', 'local'])
         self.assertEqual([(m['key'], m['agent']) for m in other], [('Test/shared', 'agent-second')])
+
+
+class ArtworkExports(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.art = site._load_plugin('aesthetics', Path(__file__).resolve().parents[1] / 'topics/aesthetics')
+        self.enterContext(redirect_stdout(StringIO()))
+
+    def test_failed_launch_and_empty_workspace_do_not_revive_old_votes(self):
+        art = self.art
+        records = {'failed': {'closed': True, 'launch_failed': True}, 'running': {'closed': False},
+                   'empty': {}, 'history': {}, 'submitted': {}}
+        entries = [{'id': key, 'key': key} for key in records]
+        ctx = SimpleNamespace(topic=SimpleNamespace(id='aesthetics', task=lambda name: SimpleNamespace(ref=str)))
+        categories = [{'tasks': [{'key': 'game', '_name': '题名', 'download': True}]}]
+        shot = {'images': [{'file': 'a', 'thumb': 'b', 'width': 1, 'height': 1, 'thumb_width': 1, 'thumb_height': 1}],
+                'sources': {'a': [1, 1]}}
+        for key in ('empty', 'submitted'):
+            (self.root / key).mkdir()
+        (self.root / 'empty-assets').mkdir()
+        (self.root / 'history-assets').mkdir()
+        (self.root / 'history-assets' / 'screen.jpg').write_bytes(b'fixture')
+        with patch.object(art, 'session', side_effect=lambda ctx, model, name: records[model]), \
+                patch.object(art.layout, 'assets_dir', side_effect=lambda topic, model, task: self.root / (model + '-assets')), \
+                patch.object(art.layout, 'answer_dir', side_effect=lambda key: self.root / key), \
+                patch.object(art.packaging, 'submitted', side_effect=lambda task, path: path.name == 'submitted'), \
+                patch.object(art.shots, 'work', return_value=shot):
+            works, _ = art.build_works(ctx, entries, categories, {}, set(), set())
+        self.assertEqual(set(works['game']), {'history', 'submitted', 'running'})
+        self.assertEqual(art.votable(works), {'game': ['history', 'submitted']})
+
+    def test_only_current_packages_fitting_the_host_are_exported(self):
+        packages = []
+        for name, size in [('good', 3), ('truncated', 2), ('huge', 5)]:
+            (self.root / name).write_bytes(b'0' * size)
+            packages.append({'file': name, 'bytes': max(size, 3), 'model': name, 'task': 'fixture'})
+        core.write_json(self.root / 'manifest.json', {'packages': packages})
+        with patch.multiple(self.art.packaging, PACKAGES=self.root, MAX_BYTES=4):
+            self.assertEqual(list(self.art.load_packages()), [('good', 'fixture')])
 
 
 if __name__ == '__main__':

@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>网络安全攻防战 · 汐域守护进程</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3' y='3' width='18' height='18' rx='4' fill='%230a1420'/%3E%3Cpath d='M7 12l3 3 7-7' stroke='%234fd8ff' stroke-width='2.4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <canvas id="gl"></canvas>
+  <div id="vignette"></div>
+  <div id="ui">
+    <!-- 标题画面 -->
+    <div id="screen-title" class="screen">
+      <div class="screen-title-box">
+        <div class="game-logo">网络安全<span class="accent">攻防战</span></div>
+        <div class="game-sub">XI Yu GUARDIAN PROCESS v2.4<span class="blink">_</span></div>
+      </div>
+      <div class="menu-col">
+        <button class="btn primary" id="btn-start">开始守护</button>
+        <button class="btn" id="btn-demos">实战演示</button>
+        <button class="btn" id="btn-codex">图鉴</button>
+        <button class="btn" id="btn-settings">设置</button>
+        <button class="btn" id="btn-help">操作说明</button>
+      </div>
+      <div class="title-foot">自治域「汐域」守护进程终端 · 抵御「蛰影」入侵</div>
+    </div>
+
+    <!-- 关卡选择 -->
+    <div id="screen-levels" class="screen hidden">
+      <button class="btn small back-btn" data-back="title">返回</button>
+      <div class="screen-head">
+        <h2>选择战场</h2>
+        <div class="sub">SELECT OPERATION THEATER</div>
+      </div>
+      <div class="level-cards" id="level-cards"></div>
+    </div>
+
+    <!-- 演示选择 -->
+    <div id="screen-demos" class="screen hidden">
+      <button class="btn small back-btn" data-back="title">返回</button>
+      <div class="screen-head">
+        <h2>实战演示</h2>
+        <div class="sub">LIVE FIRE DEMONSTRATIONS · 共三段，1 倍速总时长不超过 60 秒</div>
+      </div>
+      <div class="demo-cards" id="demo-cards"></div>
+    </div>
+
+    <!-- 图鉴 -->
+    <div id="screen-codex" class="screen hidden">
+      <button class="btn small back-btn" data-back="title">返回</button>
+      <div class="panel codex-box">
+        <div class="codex-tabs" id="codex-tabs"></div>
+        <div class="codex-body" id="codex-body"></div>
+      </div>
+    </div>
+
+    <!-- 设置 -->
+    <div id="screen-settings" class="screen hidden">
+      <button class="btn small back-btn" data-back="title">返回</button>
+      <div class="panel settings-box">
+        <h2>系统设置</h2>
+        <div class="set-row"><label>主音量</label><input type="range" id="vol-master" min="0" max="1" step="0.05"><span class="val" id="vol-master-v"></span></div>
+        <div class="set-row"><label>音乐</label><input type="range" id="vol-music" min="0" max="1" step="0.05"><span class="val" id="vol-music-v"></span></div>
+        <div class="set-row"><label>音效</label><input type="range" id="vol-sfx" min="0" max="1" step="0.05"><span class="val" id="vol-sfx-v"></span></div>
+        <div class="set-row"><label>环境声</label><input type="range" id="vol-ambient" min="0" max="1" step="0.05"><span class="val" id="vol-ambient-v"></span></div>
+        <div class="set-row"><label>静音</label><button class="btn small" id="btn-mute">未静音</button></div>
+      </div>
+    </div>
+
+    <!-- 操作说明 -->
+    <div id="screen-help" class="screen hidden">
+      <button class="btn small back-btn" data-back="title">返回</button>
+      <div class="panel codex-box">
+        <div class="panel-title">操作说明<span class="sub">GUARDIAN PROCESS MANUAL</span></div>
+        <div class="codex-body">
+          <div class="help-body">
+            <h3>镜头（与 Blender 视图一致）</h3>
+            <div><span class="kbd">中键拖动</span> 环绕视角 · <span class="kbd">Shift</span>+<span class="kbd">中键拖动</span> 平移 · <span class="kbd">滚轮</span> 缩放 · <span class="kbd">左键</span> 仅用于点选与拖放部署 · <span class="kbd">Home</span> 回到默认视角（整张地图完整可见）</div>
+            <h3>部署与战斗</h3>
+            <div>从底部<i>部署栏</i>把卡片<b>拖到地图上</b>部署（也可单击卡片后单击地图），拖动时可预览作用范围；拦截器部署后需<b>移动鼠标设定朝向</b>，点击确认，右键或 <span class="kbd">Esc</span> 取消。快捷键：<span class="kbd">Q</span>防火墙 <span class="kbd">W</span>蜜罐 <span class="kbd">E</span>网闸 <span class="kbd">R</span>拦截器 <span class="kbd">T</span>沙箱 <span class="kbd">Y</span>修复进程；<span class="kbd">Z</span>应急隔离器 <span class="kbd">X</span>协议降级 <span class="kbd">C</span>备份还原。选中塔可升级、释放技能、撤下（选中时显示射程范围）；选中敌人与地块可查看说明。</div>
+            <h3>动态改道</h3>
+            <div>在交换节点上部署防火墙/网闸、或使用<b>应急隔离器</b>，会隔离该节点使其不能通行，各入口路线同步重新收敛，场上敌人从当前位置重新寻路。确认前可<b>预览新路线</b>；会导致入口或场上敌人无路可走的操作会被拒绝且不消耗资源。节点恢复直通后有短暂的再次隔离间隔。</div>
+            <h3>资源</h3>
+            <div><b style="color:var(--cyan)">算力</b>随进程增长、消灭敌人回收，用于建造塔与备份还原；<b style="color:var(--amber)">情报</b>通过波次、消灭重点威胁与交战中守住隔离节点获得，用于隔离节点、选择升级分支与情报道具。两者不能互换。撤下塔退还部分算力，被摧毁不退款。</div>
+            <h3>胜负</h3>
+            <div>敌人到达出口时<b>中枢完整度</b>下降，归零即失败；撑过全部波次即胜利。战斗中可暂停与加速（<span class="kbd">空格</span> 暂停，<span class="kbd">1</span>/<span class="kbd">2</span>/<span class="kbd">3</span> 倍速）。</div>
+            <h3>状态</h3>
+            <div><b>检测</b>使伪装目标显形；<b>护盾</b>吸收伤害；<b>加密</b>使塔暂时停止攻击、治疗和释放技能，但不解除阻挡或节点隔离（可由修复进程技能或备份还原解除）；<b>旧链路</b>使地面敌人减速并使木马显形。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 游戏 HUD -->
+    <div id="hud" class="hidden">
+      <div id="topbar">
+        <div class="res-chip compute"><span class="ico" id="ico-compute"></span><span class="val" id="val-compute">0</span><span class="rate" id="rate-compute"></span></div>
+        <div class="res-chip intel"><span class="ico" id="ico-intel"></span><span class="val" id="val-intel">0</span><span class="rate" id="rate-intel"></span></div>
+        <div class="integrity-wrap">
+          <span class="integrity-label">中枢完整度</span>
+          <div class="integrity-bar"><div class="integrity-fill" id="integrity-fill" style="width:100%"></div></div>
+          <span class="integrity-val" id="val-integrity">100</span>
+        </div>
+        <div class="wave-chip" id="wave-chip">波次 <b>-</b> / 14</div>
+        <button class="btn small hidden" id="btn-call-wave" title="提前开始下一波">▶ 提前开始</button>
+        <div class="speed-group">
+          <button class="speed-btn" id="btn-pause" title="暂停 (空格)">II</button>
+          <button class="speed-btn active" data-speed="1" title="1 倍速">1x</button>
+          <button class="speed-btn" data-speed="2" title="2 倍速">2x</button>
+          <button class="speed-btn" data-speed="3" title="3 倍速">3x</button>
+        </div>
+        <button class="icon-btn" id="btn-mute-hud" title="静音"></button>
+        <button class="icon-btn" id="btn-default-view" title="默认视角 (Home)">⌂</button>
+        <button class="icon-btn" id="btn-menu" title="菜单 (Esc)">☰</button>
+      </div>
+      <div id="boss-bar" class="hidden">
+        <div class="bb-head"><span class="bb-name"></span><span class="bb-phase"></span></div>
+        <div class="bb-track"><div class="bb-fill"></div></div>
+      </div>
+      <div id="forecast" class="panel">
+        <div class="panel-title">流量预报<span class="sub" id="fc-sub">THREAT FORECAST</span></div>
+        <div class="fc-body" id="fc-body"></div>
+      </div>
+      <div id="selpanel" class="panel hidden">
+        <div class="panel-title">对象检视<span class="sub">INSPECTOR</span></div>
+        <div class="sp-body" id="sp-body"></div>
+      </div>
+      <div id="logpanel" class="panel">
+        <div class="panel-title">事件日志<span class="sub">SYSTEM LOG</span></div>
+        <div class="log-body" id="log-body"></div>
+      </div>
+      <div id="deploybar">
+        <div class="deploy-group panel" id="grp-block"><span class="dg-label">阻挡类</span></div>
+        <div class="deploy-group panel" id="grp-ranged"><span class="dg-label">远程类</span></div>
+        <div class="deploy-group panel" id="grp-support"><span class="dg-label">支援类</span></div>
+        <div id="itembar" class="panel"></div>
+      </div>
+      <div id="toast"></div>
+      <div id="subtitle"></div>
+      <div id="wave-banner"></div>
+      <button class="btn small hidden" id="demo-exit">退出演示 (Esc)</button>
+      <div id="demo-title" class="hidden"></div>
+    </div>
+
+    <!-- 暂停菜单 -->
+    <div id="screen-pause" class="screen hidden">
+      <div class="panel pause-box">
+        <h2>已暂停</h2>
+        <button class="btn primary" id="btn-resume">继续战斗</button>
+        <button class="btn" id="btn-restart">重开本图</button>
+        <button class="btn" id="btn-pause-settings">设置</button>
+        <button class="btn danger" id="btn-quit">返回关卡选择</button>
+      </div>
+    </div>
+
+    <!-- 结算 -->
+    <div id="screen-result" class="screen hidden">
+      <div class="panel result-box">
+        <h2 id="result-title">事件报告</h2>
+        <div class="rsub" id="result-sub">INCIDENT REPORT</div>
+        <div class="result-grid" id="result-grid"></div>
+        <div class="result-actions">
+          <button class="btn primary" id="btn-result-restart">重开本图</button>
+          <button class="btn" id="btn-result-quit">返回关卡选择</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="fake-cursor" class="hidden"></div>
+    <div id="drag-ghost" class="hidden"></div>
+  </div>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

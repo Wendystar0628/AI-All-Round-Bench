@@ -1,0 +1,148 @@
+// Nested OS 三维播放器 — 时序与播控进程 (Player Timeline)
+// 位置: /apps/player_timeline.sys
+// 说明: 根据所属系统虚拟时钟推进播放位置，并通过消息驱动场景进程与环境特效进程。
+//       挂起本进程时播放时间停止推进，但场景与特效进程仍独立存在。
+
+let args = syscall("get_args");
+let WIN_ID = args && len(args) > 0 ? args[0] : "player-1";
+let scenePath = args && len(args) > 1 ? args[1] : "/Demo/helicopter-24.scene";
+let scenePid = args && len(args) > 2 ? args[2] : null;
+let fxPid = args && len(args) > 3 ? args[3] : null;
+
+let playState = "paused"; // paused | playing | ended
+let position = 0.0;
+let duration = 15.0;
+let rate = 1.0;
+let loop = false;
+let fps = 30;
+let mode = "performance"; // performance | rehearsal | replay
+let lastVTime = syscall("time");
+let frameSeq = 0;
+
+function sendFrameTick(forceSeek) {
+  frameSeq++;
+  let packet = {
+    type: "frame_tick",
+    seq: frameSeq,
+    windowId: WIN_ID,
+    time: position,
+    duration: duration,
+    rate: rate,
+    fps: fps,
+    loop: loop,
+    playState: playState,
+    mode: mode,
+    forceSeek: forceSeek ? true : false
+  };
+  if (scenePid != null) syscall("send", scenePid, packet);
+  if (fxPid != null) syscall("send", fxPid, packet);
+}
+
+function handleMsg(msg) {
+  if (!msg) return;
+  let cmd = msg.type ? msg.type : msg.cmd;
+  if (cmd == "meta") {
+    if (msg.duration != null) duration = max(0.5, toNum(msg.duration));
+    if (msg.fps != null) fps = max(1, toNum(msg.fps));
+    if (msg.scenePath) scenePath = msg.scenePath;
+    if (msg.mode) mode = msg.mode;
+    if (position > duration) position = duration;
+    sendFrameTick(true);
+  } else if (cmd == "play") {
+    if (playState == "ended" && position >= duration - 0.001) position = 0;
+    playState = "playing";
+    lastVTime = syscall("time");
+    sendFrameTick(false);
+  } else if (cmd == "pause") {
+    playState = "paused";
+    lastVTime = syscall("time");
+    sendFrameTick(false);
+  } else if (cmd == "stop") {
+    playState = "paused";
+    position = 0;
+    lastVTime = syscall("time");
+    sendFrameTick(true);
+  } else if (cmd == "replay") {
+    position = 0;
+    playState = "playing";
+    lastVTime = syscall("time");
+    sendFrameTick(true);
+  } else if (cmd == "seek") {
+    let t = clamp(toNum(msg.time), 0, duration);
+    position = t;
+    lastVTime = syscall("time");
+    sendFrameTick(true);
+  } else if (cmd == "step") {
+    let dir = msg.dir != null ? toNum(msg.dir) : 1;
+    let dt = (1.0 / fps) * dir;
+    position = clamp(position + dt, 0, duration);
+    playState = "paused";
+    lastVTime = syscall("time");
+    sendFrameTick(true);
+  } else if (cmd == "set_rate") {
+    // 调速不跳转当前播放时刻
+    rate = clamp(toNum(msg.rate), 0.1, 4.0);
+    lastVTime = syscall("time");
+    sendFrameTick(false);
+  } else if (cmd == "set_loop") {
+    loop = msg.loop ? true : false;
+    sendFrameTick(false);
+  } else if (cmd == "set_mode") {
+    mode = msg.mode ? msg.mode : "performance";
+    if (mode == "rehearsal" && playState != "playing") {
+      playState = "playing";
+      lastVTime = syscall("time");
+    }
+    sendFrameTick(true);
+  } else if (cmd == "set_scene" || cmd == "open_scene") {
+    scenePath = msg.scenePath ? msg.scenePath : msg.path;
+    position = 0;
+    playState = "paused";
+    lastVTime = syscall("time");
+    if (scenePid != null) syscall("send", scenePid, { type: "load_scene", scenePath: scenePath });
+    if (fxPid != null) syscall("send", fxPid, { type: "load_scene", scenePath: scenePath });
+    sendFrameTick(true);
+  } else if (cmd == "forward_scene") {
+    if (scenePid != null) syscall("send", scenePid, msg.payload);
+  } else if (cmd == "sync_pos") {
+    // 排演时由场景进程同步当前时长或时刻
+    if (msg.position != null) position = toNum(msg.position);
+    if (msg.duration != null) duration = max(duration, toNum(msg.duration));
+  }
+}
+
+// 初始发送第 0 帧
+sendFrameTick(true);
+
+while (true) {
+  let msg = syscall("recv", 25);
+  if (msg != null) {
+    handleMsg(msg);
+    while (syscall("peek_inbox") > 0) {
+      let m2 = syscall("recv", 0);
+      if (m2 == null) break;
+      handleMsg(m2);
+    }
+  }
+  let now = syscall("time");
+  let dtSec = max(0, (now - lastVTime) / 1000.0);
+  lastVTime = now;
+
+  if (playState == "playing" && dtSec > 0) {
+    if (mode == "rehearsal") {
+      position += dtSec * rate;
+      sendFrameTick(false);
+    } else {
+      position += dtSec * rate;
+      if (position >= duration) {
+        if (loop) {
+          position = position % duration;
+        } else {
+          position = duration;
+          playState = "ended";
+        }
+      }
+      sendFrameTick(false);
+    }
+  }
+}

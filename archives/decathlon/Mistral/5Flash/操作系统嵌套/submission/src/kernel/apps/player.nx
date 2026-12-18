@@ -1,0 +1,434 @@
+; =====================================================================
+; 三维场景播放器 (player.nx) — 子系统应用程序
+; 打开场景资源文件，编排时序/飞行场景/环境特效三个进程协作运行；
+; 播放控制（播放/暂停/停止/逐帧/跳转/速率/循环）、镜头切换、部件点选、
+; 窗口投送、飞行排演入口与记录回放。
+; =====================================================================
+
+(sys-load "/System/ui.nx")
+
+(define *wid* nil)
+(define *my-pid* my-pid)
+(define *wm* wm-pid)
+(define *my-sys* my-sys-id)
+
+; 进程 pid
+(define *tl-pid* nil)
+(define *fm-pid* nil)
+(define *fx-pid* nil)
+(define *fc-pid* nil)
+
+; 场景与播放状态
+(define *scene-path* "/Demo/helicopter-24.scene")
+(define *resource* nil)
+(define *scene-id* "heli")
+(define *loaded* false)
+(define *pos* 0)
+(define *duration* 15)
+(define *playing* false)
+(define *rate* 1)
+(define *loop* false)
+(define *camera* "follow")
+(define *status* "就绪")
+(define *mode* "demo")          ; demo | rehearsal
+(define *picked* "")
+
+; 投送
+(define *proj-view* nil)
+(define *proj-w* 0)
+(define *proj-h* 0)
+
+; 自由镜头
+(define *cam-yaw* 0.6)
+(define *cam-pitch* 0.35)
+(define *cam-dist* 26)
+(define *dragging* false)
+(define *drag-x* 0)
+(define *drag-y* 0)
+
+; 排演
+(define *wind* 0)
+(define *heading* 0)
+(define *rec-on* false)
+
+; 界面布局
+(define *win-w* 660)
+(define *win-h* 500)
+(define *toolbar-h* 30)
+(define *toolbar2-h* 26)
+(define *status-h* 22)
+
+(define *c-bg* "#14101f")
+(define *c-panel* "#2d2144")
+(define *c-panel2* "#3a2a58")
+(define *c-border* "#5a4a7a")
+(define *c-accent* "#c792ea")
+(define *c-accent2* "#f2c230")
+(define *c-text* "#efe8ff")
+(define *c-dim* "#a894c8")
+(define *c-danger* "#e05a5a")
+(define *c-ok* "#5ac98a")
+
+; ---------- 进程编排 ----------
+(define (spawn-app-process path name args)
+  (let ((r (sys-spawn path args)))
+    (if (dict-get r "ok") (dict-get r "pid") nil)))
+
+(define (boot-processes)
+  ; 飞行场景进程
+  (set! *fm-pid* (spawn-app-process "/System/apps/flightmodel.nx" "flightmodel" (list *resource*)))
+  ; 环境特效进程
+  (set! *fx-pid* (spawn-app-process "/System/apps/effects.nx" "effects" (list)))
+  ; 时序进程
+  (set! *tl-pid* (spawn-app-process "/System/apps/timeline.nx" "timeline" (list)))
+  (if (nil? *fm-pid*) (set! *status* "飞行场景进程启动失败") false)
+  (if (nil? *tl-pid*) (set! *status* "时序进程启动失败") false)
+  ; 连线
+  (if (not (nil? *fm-pid*))
+    (begin
+      (sys-send *fm-pid* (dict "type" "set-scene-id" "id" *scene-id*))
+      (sys-send *fm-pid* (dict "type" "set-mode" "mode" "demo"))
+      (sys-send *fm-pid* (dict "type" "set-sensor-pid" "pid" *my-pid*)))
+    false)
+  (if (not (nil? *fx-pid*))
+    (sys-send *fx-pid* (dict "type" "init" "scene-id" *scene-id*))
+    false)
+  (if (not (nil? *tl-pid*))
+    (sys-send *tl-pid* (dict "type" "init" "fm-pid" *fm-pid* "player-pid" *my-pid* "mode" "demo"))
+    false)
+  ; 飞行场景向特效进程广播状态：由播放器转发传感器消息
+  false)
+
+(define (load-scene path)
+  (set! *scene-path* path)
+  (let ((text (sys-read path)))
+    (if (nil? text)
+      (set! *status* (concat "场景文件不存在: " path))
+      (let ((forms (sys-parse text)))
+        (if (dict? forms)
+          (set! *status* (concat "场景解析失败: " (dict-get forms "error")))
+          (begin
+            (set! *resource* (car forms))
+            (set! *scene-id* (concat *my-sys* "-heli"))
+            ; 提交场景资源到显示设备
+            (sys-scene (list 'load *scene-id* *resource*))
+            (sys-scene (list 'view *scene-id* "main" (dict "id" *camera*)))
+            (set! *loaded* true)
+            (boot-processes)
+            (if (not (nil? *tl-pid*))
+              (sys-send *tl-pid* (dict "type" "load-record" "resource" *resource*))
+              false)
+            (set! *status* (concat "已加载场景: " path))
+            (set! *duration* 15)))))))
+
+; ---------- 播放控制 ----------
+(define (cmd c v)
+  (if (not (nil? *tl-pid*))
+    (sys-send *tl-pid* (dict "type" "cmd" "cmd" c "value" v))
+    false))
+
+(define (do-play) (cmd "play" nil))
+(define (do-pause) (cmd "pause" nil))
+(define (do-stop) (cmd "stop" nil))
+(define (do-step) (cmd "step" nil))
+(define (do-seek t) (cmd "seek" t))
+(define (do-rate r) (set! *rate* r) (cmd "rate" r))
+(define (do-loop) (set! *loop* (not *loop*)) (cmd "loop" *loop*))
+
+(define (do-camera)
+  (set! *camera* (cond
+    ((equal? *camera* "follow") "free")
+    ((equal? *camera* "free") "demo")
+    (else "follow")))
+  (sys-scene (list 'view *scene-id* "main" (dict "id" *camera*)))
+  (set! *status* (concat "镜头: " *camera*)))
+
+(define (update-free-camera)
+  (let ((cx (* *cam-dist* (cos *cam-pitch*) (sin *cam-yaw*)))
+        (cy (* *cam-dist* (sin *cam-pitch*)))
+        (cz (* *cam-dist* (cos *cam-pitch*) (cos *cam-yaw*))))
+    (sys-scene (list 'view *scene-id* "main"
+      (dict "id" "free" "pos" (list cx (+ 4 cy) cz) "target" (list 0 4 0))))))
+
+; ---------- 投送 ----------
+(define (do-project)
+  (if (nil? *proj-view*)
+    (let ((view-id (concat *my-sys* "-proj-" (number->string *my-pid*))))
+      (set! *proj-view* view-id)
+      (let ((r (sys-project view-id "outer" "三维场景播放器" 640 480 "main" "player" "player")))
+        (set! *status* (if (dict-get r "ok") "投送请求已发送" (dict-get r "error")))))
+    ; 已有投送：再次投送聚焦（由目标系统处理）
+    (sys-project *proj-view* "outer" "三维场景播放器" *proj-w* *proj-h* "main" "player" "player")))
+
+(define (do-unproject)
+  (if (not (nil? *proj-view*))
+    (begin (sys-unproject *proj-view*) (set! *proj-view* nil) (set! *status* "投送已取消"))
+    false))
+
+; ---------- 排演 ----------
+(define (do-rehearsal)
+  (if (equal? *mode* "rehearsal")
+    (begin
+      (set! *mode* "demo")
+      (if (not (nil? *tl-pid*)) (sys-send *tl-pid* (dict "type" "init" "fm-pid" *fm-pid* "player-pid" *my-pid* "mode" "demo")) false)
+      (if (not (nil? *fm-pid*)) (sys-send *fm-pid* (dict "type" "set-mode" "mode" "demo")) false)
+      (if (not (nil? *fm-pid*)) (sys-send *fm-pid* (dict "type" "reset" "x" 0 "y" 1.2 "z" 0 "yaw" 0 "rpm" 0)) false)
+      (if (not (nil? *tl-pid*)) (sys-send *tl-pid* (dict "type" "load-record" "resource" *resource*)) false)
+      (set! *status* "返回默认演出"))
+    (begin
+      (set! *mode* "rehearsal")
+      ; 启动飞控程序
+      (set! *fc-pid* (spawn-app-process "/System/flycast.nx" "flycast" (list)))
+      (if (not (nil? *fm-pid*))
+        (begin
+          (sys-send *fm-pid* (dict "type" "set-mode" "mode" "live"))
+          (sys-send *fm-pid* (dict "type" "reset" "x" 0 "y" 1.2 "z" 0 "yaw" 0 "rpm" 0))
+          (sys-send *fm-pid* (dict "type" "set-sensor-pid" "pid" *fc-pid*)))
+        false)
+      (if (not (nil? *fc-pid*))
+        (sys-send *fc-pid* (dict "type" "init" "tl-pid" *tl-pid*))
+        false)
+      (if (not (nil? *tl-pid*))
+        (sys-send *tl-pid* (dict "type" "init" "fm-pid" *fm-pid* "player-pid" *my-pid* "mode" "live"))
+        false)
+      (set! *status* "排演模式：飞控进程已启动，直升机将失控坠毁除非飞控及时接管"))))
+
+(define (do-fault)
+  (if (not (nil? *fc-pid*))
+    (sys-send *fc-pid* (dict "type" "cmd" "cmd" "fault" "value" 3))
+    false)
+  (set! *status* "已触发尾桨故障"))
+
+(define (do-wind-up) (set! *wind* (min 10 (+ *wind* 2))) (send-wind))
+(define (do-wind-down) (set! *wind* (max -10 (- *wind* 2))) (send-wind))
+(define (send-wind)
+  (if (not (nil? *fc-pid*)) (sys-send *fc-pid* (dict "type" "cmd" "cmd" "wind" "value" *wind*)) false))
+
+(define (do-heading-up) (set! *heading* (mod (+ *heading* 15) 360)) (send-heading))
+(define (send-heading)
+  (if (not (nil? *fc-pid*)) (sys-send *fc-pid* (dict "type" "cmd" "cmd" "heading" "value" *heading*)) false))
+
+(define (do-record)
+  (set! *rec-on* (not *rec-on*))
+  (if (not (nil? *tl-pid*))
+    (if *rec-on*
+      (sys-send *tl-pid* (dict "type" "cmd" "cmd" "record-start"))
+      (sys-send *tl-pid* (dict "type" "get-record")))
+    false)
+  (set! *status* (if *rec-on* "开始录制排演…" "录制结束")))
+
+; ---------- 绘制 ----------
+(define (view-rect w h)
+  (list 0 (+ *toolbar-h* *toolbar2-h*) w (- h *toolbar-h* *toolbar2-h* *status-h* 34)))
+
+(define (build-cmds w h proj?)
+  (let ((cmds (list)))
+    (list-add! cmds (ui-rect 0 0 w h *c-bg* nil 0 0))
+    ; 工具栏 1
+    (list-add! cmds (ui-rect 0 0 w *toolbar-h* *c-panel* nil 0 0))
+    (draw-btn cmds 6 5 44 20 (if *playing* "暂停" "播放") (if *playing* *c-accent2* *c-ok*) "#1a1428" "btn-play")
+    (draw-btn cmds 54 5 44 20 "停止" *c-panel2* *c-text* "btn-stop")
+    (draw-btn cmds 102 5 44 20 "逐帧" *c-panel2* *c-text* "btn-step")
+    (draw-btn cmds 150 5 44 20 (if *loop* "循环✓" "循环") (if *loop* *c-accent* *c-panel2*) (if *loop* "#1a1428" *c-text*) "btn-loop")
+    (draw-btn cmds 198 5 40 20 "0.5x" *c-panel2* *c-text* "btn-rate05")
+    (draw-btn cmds 242 5 40 20 "1x" (if (equal? *rate* 1) *c-accent* *c-panel2*) (if (equal? *rate* 1) "#1a1428" *c-text*) "btn-rate1")
+    (draw-btn cmds 286 5 40 20 "2x" (if (equal? *rate* 2) *c-accent* *c-panel2*) (if (equal? *rate* 2) "#1a1428" *c-text*) "btn-rate2")
+    (draw-btn cmds 330 5 56 20 (concat "镜头:" (cam-name)) *c-panel2* *c-text* "btn-camera")
+    (draw-btn cmds (- w 108) 5 50 20 "投送" (if (nil? *proj-view*) *c-panel2* *c-accent*) (if (nil? *proj-view*) *c-text* "#1a1428") "btn-project")
+    (draw-btn cmds (- w 52) 5 46 20 "排演" (if (equal? *mode* "rehearsal") *c-accent2* *c-panel2*) (if (equal? *mode* "rehearsal") "#1a1428" *c-text*) "btn-rehearsal")
+    ; 工具栏 2：场景路径与状态
+    (list-add! cmds (ui-rect 0 *toolbar-h* w *toolbar2-h* *c-panel* nil 0 0))
+    (list-add! cmds (ui-text 8 (+ *toolbar-h* 17) (concat "场景: " *scene-path*) *c-dim* 10 "left"))
+    (list-add! cmds (ui-text (- w 8) (+ *toolbar-h* 17) *status* *c-accent* 10 "right"))
+    ; 三维视图
+    (let ((vr (view-rect w h)))
+      (list-add! cmds (list 'scene *scene-id* (if proj? *proj-view* "main") (nth vr 0) (nth vr 1) (nth vr 2) (nth vr 3))))
+    ; 进度条
+    (let ((py (- h *status-h* 30)))
+      (list-add! cmds (ui-rect 8 py (- w 16) 10 *c-panel2* nil 0 5))
+      (list-add! cmds (ui-rect 8 py (max 2 (* (- w 16) (if (> *duration* 0) (/ *pos* *duration*) 0))) 10 *c-accent* nil 0 5))
+      (list-add! cmds (ui-text 8 (+ py 24) (concat (fmt-time *pos*) " / " (fmt-time *duration*)) *c-text* 11 "left"))
+      (list-add! cmds (ui-text (- w 8) (+ py 24) (concat "速率 " (number->string *rate*) "x · 镜头 " (cam-name)) *c-dim* 10 "right")))
+    ; 排演面板
+    (if (equal? *mode* "rehearsal")
+      (begin
+        (list-add! cmds (ui-rect 0 (- h *status-h* 64) w 34 *c-panel* nil 0 0))
+        (draw-btn cmds 8 (- h *status-h* 58) 60 22 "风+" *c-panel2* *c-text* "btn-wind-up")
+        (draw-btn cmds 72 (- h *status-h* 58) 60 22 "风-" *c-panel2* *c-text* "btn-wind-down")
+        (list-add! cmds (ui-text 140 (- h *status-h* 43) (concat "风:" (number->string *wind*)) *c-text* 11 "left"))
+        (draw-btn cmds 200 (- h *status-h* 58) 60 22 "航向+" *c-panel2* *c-text* "btn-head-up")
+        (list-add! cmds (ui-text 268 (- h *status-h* 43) (concat (number->string *heading*) "°") *c-text* 11 "left"))
+        (draw-btn cmds 310 (- h *status-h* 58) 60 22 "故障!" *c-panel2* *c-danger* "btn-fault")
+        (draw-btn cmds 376 (- h *status-h* 58) 60 22 (if *rec-on* "停止录" "录制") (if *rec-on* *c-danger* *c-panel2*) *c-text* "btn-record"))
+      false)
+    ; 状态栏
+    (list-add! cmds (ui-rect 0 (- h *status-h*) w *status-h* *c-panel* nil 0 0))
+    (list-add! cmds (ui-text 8 (- h 7) (concat (if *loaded* "已加载" "未加载") " · " *status* (if (equal? *picked* "") "" (concat " · 选中: " *picked*))) *c-dim* 10 "left"))
+    cmds))
+
+(define (cam-name)
+  (cond ((equal? *camera* "follow") "跟随") ((equal? *camera* "free") "自由") (else "演出")))
+
+(define (fmt-time t)
+  (concat (number->string (floor t)) "." (number->string (mod (floor (* t 10)) 10)) "s"))
+
+(define (draw-btn cmds x y w h label color textcolor id)
+  (list-add! cmds (ui-rect x y w h color *c-border* 1 4))
+  (list-add! cmds (ui-text (+ x (floor (/ w 2))) (+ y 14) label textcolor 10 "center")))
+
+(define (redraw)
+  (if (not (nil? *wid*))
+    (sys-draw (dict "window" *wid*) (build-cmds *win-w* *win-h* false)))
+  (if (not (nil? *proj-view*))
+    (if (> *proj-w* 0)
+      (sys-draw (dict "view" *proj-view*) (build-cmds *proj-w* *proj-h* true))
+      false)
+    false))
+
+; ---------- 输入 ----------
+(define (on-mouse-down x y button)
+  (cond
+    ((<= y *toolbar-h*)
+      (cond
+        ((and (>= x 6) (<= x 50)) (if *playing* (do-pause) (do-play)))
+        ((and (>= x 54) (<= x 98)) (do-stop))
+        ((and (>= x 102) (<= x 146)) (do-step))
+        ((and (>= x 150) (<= x 194)) (do-loop))
+        ((and (>= x 198) (<= x 238)) (do-rate 0.5))
+        ((and (>= x 242) (<= x 282)) (do-rate 1))
+        ((and (>= x 286) (<= x 326)) (do-rate 2))
+        ((and (>= x 330) (<= x 386)) (do-camera))
+        ((and (>= x (- *win-w* 108)) (<= x (- *win-w* 58))) (do-project))
+        ((and (>= x (- *win-w* 52)) (<= x (- *win-w* 6))) (do-rehearsal))
+        (else false)))
+    ((<= y (+ *toolbar-h* *toolbar2-h*)) false)
+    ((>= y (- *win-h* *status-h* 34))
+      ; 进度条
+      (let ((py (- *win-h* *status-h* 30)))
+        (if (and (>= y py) (<= y (+ py 12)) (>= x 8) (<= x (- *win-w* 8)))
+          (do-seek (* *duration* (/ (- x 8) (- *win-w* 16))))
+          false)))
+    ((and (equal? *mode* "rehearsal") (>= y (- *win-h* *status-h* 64)))
+      (let ((by (- *win-h* *status-h* 58)))
+        (cond
+          ((and (>= x 8) (<= x 68)) (do-wind-up))
+          ((and (>= x 72) (<= x 132)) (do-wind-down))
+          ((and (>= x 200) (<= x 260)) (do-heading-up))
+          ((and (>= x 310) (<= x 370)) (do-fault))
+          ((and (>= x 376) (<= x 436)) (do-record))
+          (else false))))
+    (else
+      ; 三维视图：自由镜头拖动 / 部件点选
+      (if (equal? *camera* "free")
+        (begin (set! *dragging* true) (set! *drag-x* x) (set! *drag-y* y))
+        (begin
+          (set! *picked* "部件点选请求已发送")
+          (sys-send (dict "sys" "outer" "service" "pick-hub")
+            (dict "type" "pick-request" "sys" *my-sys* "sceneId" *scene-id* "viewId" "main"
+                  "x" x "y" (- y *toolbar-h* *toolbar2-h*) "replyTo" (dict "sys" *my-sys* "pid" *my-pid*))))))))
+
+(define (on-mouse-move x y buttons)
+  (if (and *dragging* (equal? *camera* "free"))
+    (begin
+      (set! *cam-yaw* (+ *cam-yaw* (* (- x *drag-x*) 0.01)))
+      (set! *cam-pitch* (clamp (+ *cam-pitch* (* (- y *drag-y*) 0.01)) -0.2 1.4))
+      (set! *drag-x* x) (set! *drag-y* y)
+      (update-free-camera))
+    false))
+
+(define (on-mouse-up x y button)
+  (set! *dragging* false))
+
+(define (on-wheel x y dx dy)
+  (if (equal? *camera* "free")
+    (begin
+      (set! *cam-dist* (clamp (+ *cam-dist* (* dy 0.02)) 8 80))
+      (update-free-camera))
+    false))
+
+(define (clamp v lo hi)
+  (if (< v lo) lo (if (> v hi) hi v)))
+
+; ---------- 消息 ----------
+(define (handle-message msg)
+  (if (not (dict? msg)) false
+    (let ((t (dict-get msg "type")))
+      (cond
+        ((equal? t "window-sized")
+          (set! *win-w* (dict-get msg "w" *win-w*))
+          (set! *win-h* (dict-get msg "h" *win-h*))
+          (set! *wid* (dict-get msg "wid" *wid*)))
+        ((equal? t "window-resized")
+          (set! *win-w* (dict-get msg "w" *win-w*))
+          (set! *win-h* (dict-get msg "h" *win-h*)))
+        ((equal? t "window-created")
+          (set! *wid* (dict-get msg "wid"))
+          (sys-send 0 (dict "type" "app-register" "pid" *my-pid* "app" "player" "wid" *wid*
+                            "state" (if *playing* "playing" "paused") "position" *pos*
+                            "duration" *duration* "rate" *rate* "scene" *scene-path* "frameTime" *pos*))
+          (load-scene *scene-path*))
+        ((equal? t "input")
+          (handle-input msg))
+        ((equal? t "position")
+          (set! *pos* (dict-get msg "t" 0))
+          (set! *duration* (dict-get msg "duration" 15))
+          (set! *playing* (dict-get msg "playing" false))
+          (set! *rate* (dict-get msg "rate" 1))
+          (set! *loop* (dict-get msg "loop" false))
+          (sys-send 0 (dict "type" "app-register" "pid" *my-pid* "app" "player" "wid" *wid*
+                            "state" (if *playing* "playing" "paused") "position" *pos*
+                            "duration" *duration* "rate" *rate* "scene" *scene-path* "frameTime" *pos*)))
+        ((equal? t "sensors")
+          (if (not (nil? *fx-pid*))
+            (sys-send *fx-pid* (dict "type" "fx-state"
+              "t" (dict-get msg "t" 0) "x" (dict-get msg "x" 0) "y" (dict-get msg "y" 0) "z" (dict-get msg "z" 0)
+              "rpm" (dict-get msg "rpm" 0) "alt" (dict-get msg "alt" 0) "ground" (dict-get msg "ground" 0)
+              "fault" (dict-get msg "fault" 0) "crashed" (dict-get msg "crashed" false)))
+            false))
+        ((equal? t "pick-result")
+          (set! *picked* (dict-get msg "part" "未知")))
+        ((equal? t "project-created")
+          (set! *proj-view* (dict-get msg "viewId" *proj-view*))
+          (set! *proj-w* (dict-get msg "width" 640))
+          (set! *proj-h* (dict-get msg "height" 480))
+          (set! *status* "投送已创建"))
+        ((equal? t "project-resized")
+          (set! *proj-w* (dict-get msg "width" *proj-w*))
+          (set! *proj-h* (dict-get msg "height" *proj-h*)))
+        ((equal? t "project-closed")
+          (set! *proj-view* nil)
+          (set! *status* "投送已结束"))
+        ((equal? t "proj-input")
+          (handle-input msg))
+        ((equal? t "record-data")
+          (let ((r (sys-write (concat "/Records/rehearsal-" (number->string *my-pid*) ".rec") (dict-get msg "text" ""))))
+            (set! *status* (if (dict-get r "ok") "排演记录已保存到 /Records/" "记录保存失败"))))
+        (else false)))))
+
+(define (handle-input msg)
+  (let ((kind (dict-get msg "kind")))
+    (cond
+      ((equal? kind "mouse")
+        (let ((ev (dict-get msg "event")))
+          (cond
+            ((equal? ev "down") (on-mouse-down (dict-get msg "x") (dict-get msg "y") (dict-get msg "button")))
+            ((equal? ev "move") (on-mouse-move (dict-get msg "x") (dict-get msg "y") (dict-get msg "buttons")))
+            ((equal? ev "up") (on-mouse-up (dict-get msg "x") (dict-get msg "y") (dict-get msg "button")))
+            (else false))))
+      ((equal? kind "wheel") (on-wheel (dict-get msg "x") (dict-get msg "y") (dict-get msg "dx") (dict-get msg "dy")))
+      (else false))))
+
+; ---------- 主流程 ----------
+(define (player-main)
+  (sys-send *wm* (dict "type" "create-window" "pid" *my-pid* "title" "三维场景播放器"
+                       "w" *win-w* "h" *win-h* "app" "player"))
+  (while true
+    (let ((msg (sys-recv)))
+      (handle-message msg))
+    (let ((m2 (sys-try-recv)))
+      (while (not (nil? m2))
+        (handle-message m2)
+        (set! m2 (sys-try-recv))))
+    (redraw)))
+
+(player-main)

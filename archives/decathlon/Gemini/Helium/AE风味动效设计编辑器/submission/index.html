@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>曜帧 YaoFrame — AE风味动效设计编辑器</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect x='2' y='2' width='24' height='24' rx='6' fill='%231b1f27' stroke='%23f59e0b' stroke-width='2'/%3E%3Cpath d='M8.5 19.5L14 7.5L19.5 19.5' stroke='%23fbbf24' stroke-width='2.2' fill='none'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles/main.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 28 28" fill="none">
+          <rect x="2" y="2" width="24" height="24" rx="6" fill="#1b1f27" stroke="#f59e0b" stroke-width="1.8"/>
+          <path d="M8.5 19.5L14 7.5L19.5 19.5" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M10.5 15.5H17.5" stroke="#ff7a18" stroke-width="2" stroke-linecap="round"/>
+          <circle cx="14" cy="19.5" r="2" fill="#38bdf8"/>
+        </svg>
+        <div class="brand-text">
+          <span class="brand-title">曜帧</span>
+          <span class="brand-sub">动效设计编辑器</span>
+        </div>
+      </div>
+
+      <div class="top-group">
+        <button id="btn-new-empty" class="top-btn" title="新建空工程">空工程</button>
+        <button id="btn-load-demo" class="top-btn" title="重新载入 15 秒示例「锻字」">锻字示例</button>
+        <button id="btn-open-proj" class="top-btn" title="打开工程文件 (.yfproj.json)">打开</button>
+        <button id="btn-save-proj" class="top-btn" title="保存工程文件">保存</button>
+        <input id="file-open-input" type="file" accept=".json,.yfproj.json" hidden />
+      </div>
+
+      <div class="top-sep"></div>
+
+      <div class="tool-strip" id="tool-strip">
+        <button data-tool="select" class="tool-btn active" title="选择/变换工具 (V)">
+          <span class="icon" data-icon="cursor"></span>
+        </button>
+        <button data-tool="pivot" class="tool-btn" title="锚点工具 (Y) — 移动锚点保持画面不变">
+          <span class="icon" data-icon="anchor"></span>
+        </button>
+        <button data-tool="pen" class="tool-btn" title="钢笔路径编辑 (P)">
+          <span class="icon" data-icon="pen"></span>
+        </button>
+        <button data-tool="rect" class="tool-btn" title="绘制矩形 (R)">
+          <span class="icon" data-icon="rect"></span>
+        </button>
+        <button data-tool="ellipse" class="tool-btn" title="绘制椭圆 (O)">
+          <span class="icon" data-icon="ellipse"></span>
+        </button>
+        <button data-tool="text" class="tool-btn" title="新建文字图层 (T)">
+          <span class="icon" data-icon="text"></span>
+        </button>
+        <button data-tool="pin" class="tool-btn" title="添加/拖动变形图钉 (Q)">
+          <span class="icon" data-icon="pin"></span>
+        </button>
+      </div>
+
+      <div class="top-sep"></div>
+
+      <div class="top-group">
+        <button id="btn-undo" class="top-btn icon-only" title="撤销 (Ctrl+Z)" disabled><span class="icon" data-icon="undo"></span></button>
+        <button id="btn-redo" class="top-btn icon-only" title="重做 (Ctrl+Shift+Z)" disabled><span class="icon" data-icon="redo"></span></button>
+      </div>
+
+      <div class="top-spacer"></div>
+
+      <div class="top-group status-group">
+        <span id="comp-info-pill" class="pill">1920×1080 · 30fps · 15.0s</span>
+        <button id="btn-mb-toggle" class="top-btn toggle active" title="合成运动模糊总开关">动态模糊</button>
+        <div class="vu-wrap" title="实时合成音频电平（内置音色）">
+          <div class="vu-bar"><div id="vu-l" class="vu-fill"></div></div>
+          <div class="vu-bar"><div id="vu-r" class="vu-fill"></div></div>
+        </div>
+        <button id="btn-mute" class="top-btn icon-only" title="静音/取消静音"><span class="icon" data-icon="volume"></span></button>
+      </div>
+    </header>
+
+    <!-- Main Split Workspace -->
+    <div class="workspace-upper" id="workspace-upper">
+      <!-- Left Dock: Project / Add Layer / Font Info -->
+      <aside class="dock-left" id="dock-left">
+        <div class="panel-header">
+          <span>项目与资源</span>
+          <button id="btn-add-comp" class="mini-btn" title="新建合成">+ 合成</button>
+        </div>
+        <div class="dock-scroll">
+          <section class="proj-section">
+            <div class="section-label">合成列表</div>
+            <div id="comp-list" class="comp-list"></div>
+          </section>
+
+          <section class="proj-section">
+            <div class="section-label">添加图层</div>
+            <div class="layer-add-grid" id="layer-add-grid"></div>
+          </section>
+
+          <section class="proj-section">
+            <div class="section-label">合成设置</div>
+            <div id="comp-settings-box" class="comp-settings-box"></div>
+          </section>
+
+          <section class="proj-section">
+            <div class="section-label">节点组封装</div>
+            <div id="node-group-list" class="comp-list"></div>
+          </section>
+
+          <section class="proj-section">
+            <div class="section-label">内置字体与字符范围</div>
+            <div id="font-info-box" class="font-info-box"></div>
+          </section>
+        </div>
+      </aside>
+
+      <!-- Center: Dominant Composition Canvas Viewport -->
+      <main class="viewport-pane" id="viewport-pane">
+        <div class="viewport-toolbar">
+          <div class="vt-left">
+            <span id="viewport-stage-badge" class="stage-badge">合成画布</span>
+            <span id="viewport-sel-info" class="vt-muted"></span>
+          </div>
+          <div class="vt-right">
+            <select id="viewport-zoom" class="vt-select" title="画布缩放">
+              <option value="fit">适应画布</option>
+              <option value="0.5">50%</option>
+              <option value="0.75">75%</option>
+              <option value="1">100%</option>
+              <option value="1.5">150%</option>
+            </select>
+            <button id="btn-toggle-checker" class="vt-btn" title="透明棋盘格背景">棋盘</button>
+            <button id="btn-toggle-gizmos" class="vt-btn active" title="显示/隐藏辅助线、轴、场范围与运动路径">辅助</button>
+            <button id="btn-toggle-grid" class="vt-btn" title="显示参考网格">网格</button>
+          </div>
+        </div>
+        <div class="viewport-stage" id="viewport-stage">
+          <div class="canvas-frame" id="canvas-frame">
+            <canvas id="gl-canvas" width="1280" height="720"></canvas>
+            <svg id="overlay-svg" class="overlay-svg"></svg>
+            <div id="viewport-empty-hint" class="empty-hint" hidden>
+              <div class="empty-card">
+                <div class="empty-title">当前合成暂无图层</div>
+                <div class="empty-desc">从左侧「添加图层」创建形状、文字、三维实体或粒子，或点击上方「锻字示例」载入完整动画。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- Right Dock: Context-Sensitive Property Inspector -->
+      <aside class="dock-right" id="dock-right">
+        <div class="panel-header">
+          <span id="inspector-title">属性检查器</span>
+          <span id="inspector-type-badge" class="type-badge" hidden></span>
+        </div>
+        <div id="inspector-body" class="dock-scroll inspector-body"></div>
+      </aside>
+    </div>
+
+    <!-- Resizable horizontal splitter -->
+    <div class="splitter-h" id="splitter-h" title="拖动调整底部视图高度"></div>
+
+    <!-- Bottom Dock: Timeline / Curve Editor / Node Graph -->
+    <section class="dock-bottom" id="dock-bottom">
+      <div class="bottom-tabs-bar">
+        <div class="tabs-left">
+          <button class="btab active" data-btab="timeline"><span class="icon" data-icon="timeline"></span> 时间轴</button>
+          <button class="btab" data-btab="curves"><span class="icon" data-icon="curve"></span> 曲线视图</button>
+          <button class="btab" data-btab="nodes"><span class="icon" data-icon="nodes"></span> 程序节点</button>
+        </div>
+        <div class="transport-bar">
+          <button id="btn-prev-kf" class="tr-btn" title="跳到上一关键帧"><span class="icon" data-icon="prevKf"></span></button>
+          <button id="btn-step-back" class="tr-btn" title="上一帧 (PageUp / ←)"><span class="icon" data-icon="stepBack"></span></button>
+          <button id="btn-play" class="tr-btn play-btn" title="播放 / 暂停 (空格)"><span class="icon" data-icon="play"></span></button>
+          <button id="btn-step-fwd" class="tr-btn" title="下一帧 (PageDown / →)"><span class="icon" data-icon="stepFwd"></span></button>
+          <button id="btn-next-kf" class="tr-btn" title="跳到下一关键帧"><span class="icon" data-icon="nextKf"></span></button>
+          <button id="btn-loop" class="tr-btn active" title="循环工作区"><span class="icon" data-icon="loop"></span></button>
+          <span id="timecode-readout" class="timecode">00:00.00 <span class="tc-dim">/ 00:15.00</span></span>
+          <span id="frame-readout" class="frame-num">F0</span>
+        </div>
+        <div class="tabs-right">
+          <button id="btn-kf-linear" class="mini-btn" title="设为线性插值">线性</button>
+          <button id="btn-kf-ease" class="mini-btn" title="缓入缓出 (F9)">F9缓动</button>
+          <button id="btn-kf-hold" class="mini-btn" title="定格插值">定格</button>
+          <button id="btn-kf-stretch" class="mini-btn" title="按比例拉伸选中关键帧时间">拉伸</button>
+          <button id="btn-precomp-sel" class="mini-btn" title="原位预合成所选图层 (Ctrl+Shift+C)">预合成</button>
+          <label class="snap-lbl"><input type="checkbox" id="chk-snap" checked /> 吸附</label>
+          <input id="tl-zoom" type="range" min="1" max="8" step="0.2" value="1" class="tl-zoom-slider" title="时间轴缩放" />
+        </div>
+      </div>
+
+      <!-- Tab 1: Timeline -->
+      <div class="btab-panel active" id="panel-timeline">
+        <div class="timeline-shell" id="timeline-shell">
+          <div class="tl-headers-col">
+            <div class="tl-ruler-corner">
+              <span>图层</span>
+              <span class="tl-corner-flags" title="显隐 / 锁定 / 3D / 运动模糊">目 锁 3D 模</span>
+            </div>
+            <div class="tl-layer-rows" id="tl-layer-rows"></div>
+          </div>
+          <div class="tl-tracks-col" id="tl-tracks-col">
+            <div class="tl-canvas-inner" id="tl-canvas-inner">
+              <div class="tl-ruler" id="tl-ruler">
+                <canvas id="tl-ruler-canvas"></canvas>
+                <div class="tl-workarea" id="tl-workarea">
+                  <div class="wa-handle wa-start" id="wa-start" title="拖动调整工作区起点"></div>
+                  <div class="wa-handle wa-end" id="wa-end" title="拖动调整工作区终点"></div>
+                </div>
+              </div>
+              <div class="tl-tracks-body" id="tl-tracks-body">
+                <canvas id="tl-bg-canvas" class="tl-bg-canvas"></canvas>
+                <div id="tl-bars-layer" class="tl-bars-layer"></div>
+                <div id="tl-kf-select-box" class="kf-select-box" hidden></div>
+              </div>
+              <div class="tl-playhead" id="tl-playhead"><div class="ph-head"></div><div class="ph-line"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Curve Editor -->
+      <div class="btab-panel" id="panel-curves">
+        <div class="curve-toolbar">
+          <select id="curve-prop-select" class="vt-select"></select>
+          <button id="btn-curve-value" class="vt-btn active">值曲线</button>
+          <button id="btn-curve-speed" class="vt-btn">速度曲线 (沿路径实速)</button>
+          <button id="btn-curve-fit" class="vt-btn">适配视图</button>
+          <label class="vt-muted" style="display:flex;align-items:center;gap:3px">入
+            <select id="curve-interp-in" class="vt-select" title="进入关键帧插值（独立于离开）">
+              <option value="linear">线性</option>
+              <option value="bezier">贝塞尔</option>
+              <option value="hold">定格</option>
+            </select>
+          </label>
+          <label class="vt-muted" style="display:flex;align-items:center;gap:3px">出
+            <select id="curve-interp-out" class="vt-select" title="离开关键帧插值（独立于进入）">
+              <option value="linear">线性</option>
+              <option value="bezier">贝塞尔</option>
+              <option value="hold">定格</option>
+            </select>
+          </label>
+          <span id="curve-expr-badge" class="expr-badge" hidden>表达式最终求值曲线</span>
+          <span class="curve-hint">拖动关键帧调整时间与数值，拖动青色手柄编辑贝塞尔缓动切线</span>
+        </div>
+        <div class="curve-wrap" id="curve-wrap">
+          <svg id="curve-svg" class="curve-svg"></svg>
+        </div>
+      </div>
+
+      <!-- Tab 3: Procedural Node Editor -->
+      <div class="btab-panel" id="panel-nodes">
+        <div class="node-toolbar">
+          <span class="node-bar-label">添加节点:</span>
+          <div id="node-add-bar" class="node-add-bar"></div>
+          <div class="top-spacer"></div>
+          <button id="btn-node-dup" class="mini-btn" title="复制选中节点">复制节点</button>
+          <button id="btn-node-group" class="mini-btn" title="将选中节点封装为可复用节点组">封装节点组</button>
+          <button id="btn-node-del" class="mini-btn danger" title="删除选中节点">删除</button>
+          <button id="btn-node-reset-view" class="mini-btn" title="重置节点视图">居中</button>
+        </div>
+        <div class="node-workspace">
+          <div class="node-canvas-wrap" id="node-canvas-wrap">
+            <svg id="node-edges-svg" class="node-edges-svg"></svg>
+            <div id="node-cards-layer" class="node-cards-layer"></div>
+          </div>
+          <aside class="node-inspector" id="node-inspector">
+            <div class="section-label">节点参数与预览</div>
+            <div id="node-inspector-body" class="node-inspector-body">请选择一个节点查看参数和结果</div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast" hidden></div>
+    <!-- Modal Container -->
+    <div id="modal-root" class="modal-root" hidden></div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

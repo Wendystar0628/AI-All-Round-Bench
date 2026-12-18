@@ -1,0 +1,17 @@
+// Nested OS 备用飞控程序 — 简化比例控制 (演示切换飞控改变飞行行为)
+// 位置: /programs/flight_ctrl_naive.sys
+
+let args = syscall("get_args");
+let SCENE_PID = args && len(args) > 1 ? args[1] : null;
+
+while (true) {
+  let msg = syscall("recv", 200);
+  if (!msg || msg.type != "sensor") continue;
+  let altErr = msg.targetPos.y - msg.pos.y;
+  let coll = clamp(0.56 + altErr * 0.04, 0.2, 0.9);
+  // 极简阻尼，不追随水平目标，明显更晃动并易受风偏移
+  let pitchCmd = clamp(-1.2 * msg.att.pitch - 0.35 * msg.angVel.q, -1, 1);
+  let rollCmd = clamp(-1.2 * msg.att.roll - 0.35 * msg.angVel.p, -1, 1);
+  let yawCmd = clamp(-0.25 * msg.angVel.r, -1, 1);
+  syscall("send", SCENE_PID, { type: "flight_control", collective: coll, pitch: pitchCmd, roll: rollCmd, yaw: yawCmd });
+}

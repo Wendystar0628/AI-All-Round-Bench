@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from export_core import (
-    date_of, item, load_confirmed, public_cost, public_fields, public_model, read_json,
+    confirmed_registry, date_of, item, load_confirmed, public_cost, public_fields, public_model, read_json,
     registry, save_confirmed, session, write_json, write_stems,
 )
 import layout
@@ -241,7 +241,7 @@ def confirmed_data(ctx, categories):
         snapshot = load_confirmed(ctx)
     except FileNotFoundError as exc:
         raise SystemExit(f'{ctx.topic.id} 缺少已确认成绩快照，不能正式发布') from exc
-    entries = {m['id']: m for m in registry(ctx)}
+    entries = confirmed_registry(ctx, snapshot)
     models = [public_model(ctx, entries[m['id']], m.get('tested'))
               for m in snapshot['models'] if m['id'] in entries]
     scores = snapshot['scores']
@@ -289,12 +289,7 @@ def confirm(ctx, model: str) -> None:
     if latest is not None:
         scores['updated'] = date_of(latest)
     scores['order'] = rank_records(scores['scores'], categories)
-    participants = ctx.topic.content_dir / '参测.json'
-    registration = read_json(participants)
-    audit = registration[model].pop('audit', None)
-    save_confirmed(ctx, snapshot)
-    if audit is not None:
-        write_json(participants, registration)
+    save_confirmed(ctx, snapshot, model)
 
 
 def topic_card(ctx, models, scores):
@@ -303,6 +298,10 @@ def topic_card(ctx, models, scores):
     ranked = [mid for mid in scores['order'] if scores['scores'][mid]['rank'] is not None]
     items = [{'model': {k: by_id[mid][k] for k in ('id', 'name', 'vendor', 'logo', 'effort')},
               'value': scores['scores'][mid]['total'], 'max': 100} for mid in ranked[:3]]
+    notice = {}
+    for lang in ('zh', 'en'):
+        copy = read_json(ctx.project / 'src' / 'i18n' / lang / 'common.json')['rankNotice']
+        notice[lang] = f"{copy['title']}\n{copy['scope']}"
     return {
         'id': topic.id, 'name': topic.name, 'name_en': topic.name_en, 'status': topic.website_status,
         'url': f'/{topic.id}/', 'accent': read_json(ctx.project / 'meta' / 'card.json')['accent'],
@@ -312,7 +311,7 @@ def topic_card(ctx, models, scores):
             {'label': {'zh': '类别', 'en': 'Categories'}, 'value': len(topic.categories)},
             {'label': {'zh': '上榜型号', 'en': 'Ranked models'}, 'value': len(ranked)},
         ],
-        'feature': {'kind': 'ranking', 'title': {'zh': '前 3 名', 'en': 'Top 3'}, 'items': items},
+        'feature': {'kind': 'ranking', 'title': {'zh': '前 3 名', 'en': 'Top 3'}, 'notice': notice, 'items': items},
     }
 
 
@@ -358,7 +357,9 @@ def build_unlimited(ctx, models, scores, categories):
     reg = read_json(reg_path)
     batches = set(config.get('batches', []))
     skip = set(config.get('exclude', []))
-    wanted = [k for k, v in reg.get('variants', {}).items() if v.get('batch', 1) in batches and k not in skip]
+    variants = reg.get('variants', {})
+    preview = {k for k, v in variants.items() if ctx.include_private and v.get('local_preview') is True}
+    wanted = [k for k, v in variants.items() if (v.get('batch', 1) in batches or k in preview) and k not in skip]
     by_key = {m['key']: m for m in models}
     times = report_times(root / 'report.md')
     evaluation = ctx.topic.evaluation
@@ -368,14 +369,19 @@ def build_unlimited(ctx, models, scores, categories):
     def record_of(per, shown, task_time):
         """One model's record: its scores aggregated as on the main line, the timed values it is compared with
         (main), the gains and the times."""
+        done = {name for name, row in per.items() if row['score'] is not None}
+        complete = len(done) == len(keys)
         overall = evaluation._aggregate(per)
         record = {
-            'total': one(overall['total']),
-            'kinds': {g['key']: one(overall['groups'][g['key']]) for g in ctx.topic.groups},
-            'categories': {c['key']: one(overall['categories'][c['key']]) for c in categories},
+            'total': one(overall['total']) if complete else None,
+            'kinds': {g['key']: one(overall['groups'][g['key']]) if all(
+                t.name in done for t in ctx.topic.tasks.values() if t.group == g['key']) else None
+                for g in ctx.topic.groups},
+            'categories': {c['key']: one(overall['categories'][c['key']]) if all(
+                t['_source'] in done for t in c['tasks']) else None for c in categories},
             'tasks': {t['key']: one(per[t['_source']]['score']) for c, t in keys},
-            'status': 'ranked',
-            'done': len(keys),
+            'status': 'ranked' if complete else 'testing',
+            'done': len(done),
         }
 
         def gain(a, b):
@@ -388,7 +394,8 @@ def build_unlimited(ctx, models, scores, categories):
         }
         original = sum(v['original'] for v in task_time.values())
         total = sum(v['total'] for v in task_time.values())
-        record['time'] = {'original': round(original, 1), 'total': round(total, 1), 'ratio': round(total / original, 2)}
+        record['time'] = ({'original': round(original, 1), 'total': round(total, 1),
+                           'ratio': round(total / original, 2)} if len(task_time) == len(keys) and original else None)
         record['task_time'] = task_time
         return record
 
@@ -423,11 +430,37 @@ def build_unlimited(ctx, models, scores, categories):
             task_time[t['key']] = {'original': round(original, 1), 'total': round(total, 1),
                                    'ratio': round(total / original, 2) if original else None,
                                    **({'kept': True} if kept else {})}
-        if missing:
+        if missing and variant in preview:
+            if not per:
+                continue
+            for name in missing:
+                per.setdefault(name, {'score': None, 'state': 'pending'})
+        elif missing:
             print(f'不限时：{variant} 还缺 {"、".join(missing)}，暂不导出')
             continue
         shown = {'total': main['total'], 'kinds': main['kinds'], 'categories': main['categories'], 'tasks': main['tasks']}
-        records[model['id']] = record_of(per, shown, task_time)
+        record = record_of(per, shown, task_time)
+        # The full wall-time total may still be waiting for grading. Only use
+        # a price computed after all continuations ended, for these same runs.
+        folder = root / 'runs' / variant
+        quote = folder / 'api-offpeak.json'
+        cost = main.get('cost') or {}
+        if cost.get('api_period') == 'offpeak' and quote.is_file():
+            snapshot = read_json(quote)
+            amount = snapshot.get('offpeak_cny')
+            end_times = snapshot.get('ended', {})
+            if (type(amount) in (int, float) and math.isfinite(amount) and amount >= 0
+                    and snapshot.get('timed_tokens') == cost.get('tokens')
+                    and set(end_times) == {t['_source'] for _, t in keys}
+                    and all(end and (folder / name / 'done.json').is_file()
+                            and read_json(folder / name / 'done.json').get('end') == end
+                            for name, end in end_times.items())):
+                record['api_offpeak_cny'] = one(amount)
+                subscription = snapshot.get('subscription_offpeak_cny')
+                if (type(subscription) in (int, float) and math.isfinite(subscription)
+                        and subscription >= 0 and cost.get('method') == 'credits'):
+                    record['subscription_offpeak_cny'] = one(subscription)
+        records[model['id']] = record
         stamps += ended
     for variant, spec in config.get('compared', {}).items():
         model = by_key.get(variant)

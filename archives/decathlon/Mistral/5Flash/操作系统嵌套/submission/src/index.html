@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>Nested OS</title>
+  <link rel="stylesheet" href="css/root.css">
+</head>
+<body>
+  <div id="desktop">
+    <div id="desktop-icons"></div>
+  </div>
+  <div id="taskbar"></div>
+  <div id="start-menu"></div>
+  <div id="notify-panel"></div>
+  <div id="toasts"></div>
+  <input id="ime-capture" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+
+  <script src="js/vm/nexus.js"></script>
+  <script src="js/host/core.js"></script>
+  <script src="js/host/shell.js"></script>
+  <script src="js/host/apps.js"></script>
+  <script src="js/host/spreadsheet.js"></script>
+  <script src="js/host/widgets.js"></script>
+  <script src="js/host/tasks-browser.js"></script>
+  <script src="js/display/device.js"></script>
+  <script src="js/host/carrier.js"></script>
+  <script src="js/host/boot.js"></script>
+  <script>
+    // Three.js 通过 Blob URL 以 ES 模块方式加载（file:// 下模块导入受限）
+    (async () => {
+      try {
+        const coreSrc = await window.hostAPI.resRead('lib/three.core.min.js');
+        const coreUrl = URL.createObjectURL(new Blob([coreSrc], { type: 'text/javascript' }));
+        let modSrc = await window.hostAPI.resRead('lib/three.module.js');
+        modSrc = modSrc.split('"./three.core.min.js"').join(JSON.stringify(coreUrl));
+        const modUrl = URL.createObjectURL(new Blob([modSrc], { type: 'text/javascript' }));
+        window.THREE = await import(modUrl);
+        const dsrc = await window.hostAPI.resRead('js/display/display3d.js');
+        const el = document.createElement('script');
+        el.textContent = dsrc;
+        document.body.appendChild(el);
+        console.log('[boot] Three.js loaded', !!window.THREE, 'Display3D', !!window.Display3D);
+      } catch (e) {
+        console.error('[boot] Three.js load failed:', e && e.message || e);
+      }
+    })();
+  </script>
+  <script>
+    window.addEventListener('DOMContentLoaded', () => {
+      Host.boot().catch(e => {
+        console.error('boot failed', e);
+        document.title = 'Nested OS — 启动失败';
+      });
+    });
+  </script>
+</body>
+</html>

@@ -114,6 +114,8 @@ function render(id, { fresh }) {
   // the unlimited line: say so, with the main-line total and the time of the whole set
   const U = data.unlimited;
   const tm = U?.time(id);
+  const offpeak = U?.of(id)?.api_offpeak_cny;
+  const planOffpeak = U?.of(id)?.subscription_offpeak_cny;
   const facts = h(
     'ul.st-facts.st-field.site-panel-facts',
     U ? h('li.site-panel-unl', t('common.unl.panelTag')) : null,
@@ -127,6 +129,8 @@ function render(id, { fresh }) {
         'ul.st-facts.st-field.site-panel-facts.site-panel-unl-facts',
         h('li', t('common.unl.panelMain', { main: fmtScore(U.mainOf(id, 'total')), gain: fmtDiff(U.gainOf(id, 'total')) })),
         tm ? h('li', t('common.unl.panelTime', { n: data.tasks.length, total: toHours(tm.total).toFixed(1), orig: toHours(tm.original).toFixed(1), ratio: tm.ratio.toFixed(2) })) : null,
+        offpeak != null ? h('li', t('common.unl.panelOffpeak', { cost: fmtCNY(offpeak) })) : null,
+        planOffpeak != null ? h('li', t('common.unl.panelPlanOffpeak', { cost: fmtCNY(planOffpeak) })) : null,
       )
     : null;
 

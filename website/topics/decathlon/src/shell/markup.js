@@ -66,7 +66,18 @@ const hubIcon =
 /** The hub (总站) sits at the domain root: / for Chinese pages, /en/ for English ones (website/README.md). */
 export const hubHref = (lang) => (lang === 'en' ? '/en/' : '/');
 
-export function topHTML(ctx) {
+// Include the home top five, individual tasks and model pages as well as the full boards.
+const RANK_PAGES = new Set(['home', 'leaderboard', 'unlimited', 'categories', 'task', 'model', 'zeros']);
+
+function rankNoticeHTML({ page, t }) {
+  if (!RANK_PAGES.has(page)) return '';
+  return `<p class="site-rank-notice" role="note">
+    <span>${esc(t('common.rankNotice.title'))}</span>
+    <span>${esc(t('common.rankNotice.scope'))}</span>
+  </p>`;
+}
+
+function commandBarHTML(ctx) {
   const { page, lang, base, t, altHref } = ctx;
   const cur = SECTION[page] ?? '';
   const zhHref = lang === 'zh' ? pageHref(base, 'zh', ctx.path) : altHref;
@@ -84,9 +95,7 @@ export function topHTML(ctx) {
     lang === 'zh'
       ? `<span class="brand-name"><b>${esc(t('common.site.short'))}</b><small>${esc(t('common.site.wordmark'))}</small></span>`
       : `<span class="brand-name"><b>${esc(t('common.site.wordmark'))}</b><small>${esc(t('common.site.sub'))}</small></span>`;
-  return `<div class="st-tri site-tri" aria-hidden="true"><i></i><i></i><i></i></div>
-  <a class="site-skip" href="#main">${esc(t('common.shell.skip'))}</a>
-  <header class="st-cmdbar site-bar" data-shell="bar">
+  return `<div class="st-cmdbar">
     <a class="site-hub" href="${hubHref(lang)}" data-shell="hub" title="${esc(t('common.shell.hubTitle'))}">${hubIcon}<span class="site-hub-name">${esc(t('common.shell.hub'))}</span></a>
     <a class="brand" href="${pageHref(base, lang, '')}" title="${esc(t('common.shell.homeTitle'))}"><span class="seal" aria-hidden="true">${esc(t('common.site.seal'))}</span>${name}</a>
     <nav aria-label="${esc(t('common.nav.label'))}">${nav}</nav>
@@ -98,6 +107,15 @@ export function topHTML(ctx) {
       </div>
       <button type="button" class="site-tool site-keys" data-shell="keys" aria-haspopup="dialog" aria-keyshortcuts="?" title="${esc(t('common.keys.title'))}"><span aria-hidden="true">?</span><span class="sr-only">${esc(t('common.keys.title'))}</span></button>
     </div>
+  </div>`;
+}
+
+export function topHTML(ctx) {
+  return `<div class="st-tri site-tri" aria-hidden="true"><i></i><i></i><i></i></div>
+  <a class="site-skip" href="#main">${esc(ctx.t('common.shell.skip'))}</a>
+  <header class="site-bar" data-shell="bar">
+    ${commandBarHTML(ctx)}
+    ${rankNoticeHTML(ctx)}
   </header>`;
 }
 

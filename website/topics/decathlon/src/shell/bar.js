@@ -16,6 +16,10 @@ export function ensureShellMarkup() {
 export function wireBar({ openSearch, openKeys }) {
   const bar = document.querySelector('[data-shell="bar"]');
   if (!bar) return;
+  // The notice can wrap. Keep sticky tools, anchor landings and the home hero below both rows.
+  const syncHeight = () => document.documentElement.style.setProperty('--shell-h', `${bar.getBoundingClientRect().height}px`);
+  syncHeight();
+  new ResizeObserver(syncHeight).observe(bar);
   wireTheme(bar);
   bar.querySelector('[data-shell="search"]')?.addEventListener('click', () => openSearch());
   bar.querySelector('[data-shell="keys"]')?.addEventListener('click', () => openKeys());

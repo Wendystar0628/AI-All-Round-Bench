@@ -1,0 +1,247 @@
+; =====================================================================
+; 时序进程 (timeline.nx) — 子系统进程
+; 默认演出与记录回放：按记录的控制时序驱动飞行场景进程；
+; 排演：实时模式下转发控制并记录实际控制时序。
+; 负责播放位置、速率、循环、逐帧、跳转。
+; =====================================================================
+
+(define *my-pid* my-pid)
+(define *fm-pid* nil)          ; 飞行场景进程
+(define *player-pid* nil)      ; 播放器 UI 进程
+(define *record* nil)          ; 当前记录（controls 列表）
+(define *duration* 15)
+(define *pos* 0)               ; 播放位置（秒）
+(define *playing* false)
+(define *rate* 1)
+(define *loop* false)
+(define *mode* "demo")         ; demo | live | replay
+(define *ci* 0)                ; 控制记录游标
+(define *acc* 0)               ; 步进累加器
+(define *step-dt* 0.0333)
+(define *rec-events* nil)      ; 排演记录事件
+(define *rec-initial* nil)
+(define *recording* false)
+(define *last-controls* nil)
+
+; ---------- 记录读取 ----------
+(define (find-sub list key)
+  (if (not (list? list)) nil
+    (let ((found nil))
+      (dotimes (i (length list))
+        (let ((item (nth list i)))
+          (if (and (list? item) (> (length item) 0))
+            (if (equal? (car item) (str->sym key)) (set! found item)))))
+      found)))
+
+(define (num-val list key def)
+  (let ((sb (find-sub list key)))
+    (if (nil? sb) def
+      (if (< (length sb) 2) def
+        (let ((v (nth sb 1))) (if (number? v) v def))))))
+
+(define (load-record res)
+  (let ((rec (find-sub res "record")))
+    (if (nil? rec)
+      (set! *status-msg* "场景中没有飞行记录")
+      (begin
+        (set! *record* rec)
+        (set! *duration* (num-val rec "duration" 15))
+        (set! *pos* 0)
+        (set! *ci* 0)
+        (set! *acc* 0)
+        (apply-controls-at 0)
+        (send-pos)))))
+
+(define *status-msg* "就绪")
+
+; ---------- 控制应用 ----------
+(define (controls-at t)
+  ; 找到 t 时刻生效的控制（最后一个 t' <= t 的记录）
+  (let ((controls (find-sub *record* "controls")))
+    (if (nil? controls) nil
+      (let ((best nil))
+        (dotimes (i (length controls))
+          (let ((c (nth controls i)))
+            (if (and (list? c) (equal? (car c) (str->sym "c")))
+              (let ((ct (num-val c "t" 0)))
+                (if (<= ct (+ t 0.0001)) (set! best c) false)))))
+        best))))
+
+(define (apply-controls-at t)
+  (let ((c (controls-at t)))
+    (if (not (nil? c))
+      (let ((msg (dict "type" "controls"
+                       "col" (num-val c "col" 0) "cp" (num-val c "cp" 0)
+                       "cr" (num-val c "cr" 0) "ped" (num-val c "ped" 0)
+                       "rpmT" (num-val c "rpm-t" 0) "fault" (num-val c "fault" 0))))
+        (set! *last-controls* msg)
+        (if (not (nil? *fm-pid*)) (sys-send *fm-pid* msg) false))
+      false)))
+
+(define (send-pos)
+  (if (not (nil? *player-pid*))
+    (sys-send *player-pid* (dict "type" "position" "t" *pos* "duration" *duration*
+                                 "playing" *playing* "rate" *rate* "loop" *loop*
+                                 "mode" *mode*))
+    false))
+
+; ---------- 播放控制 ----------
+(define (cmd-play)
+  (set! *playing* true)
+  (if (>= *pos* *duration*) (seek-to 0) false)
+  (send-pos))
+
+(define (cmd-pause)
+  (set! *playing* false)
+  (send-pos))
+
+(define (cmd-stop)
+  (set! *playing* false)
+  (seek-to 0))
+
+(define (cmd-rate r)
+  (set! *rate* r)
+  (send-pos))
+
+(define (cmd-loop v)
+  (set! *loop* v)
+  (send-pos))
+
+(define (cmd-step-frame)
+  (set! *playing* false)
+  (advance (* *step-dt* 1.0)))
+
+(define (seek-to t)
+  (set! *pos* (max 0 (min *duration* t)))
+  ; 重置并快进到目标位置（确定性重算）
+  (if (not (nil? *fm-pid*))
+    (begin
+      (sys-send *fm-pid* (dict "type" "reset" "x" 0 "y" 1.2 "z" 0 "yaw" 0 "rpm" 0))
+      (set! *ci* 0)
+      (let ((target *pos*) (cur 0))
+        (while (< cur target)
+          (apply-controls-at cur)
+          (sys-send *fm-pid* (dict "type" "step" "dt" *step-dt*))
+          (set! cur (+ cur *step-dt*))))
+      (apply-controls-at *pos*))
+    false)
+  (send-pos))
+
+(define (advance dt)
+  ; 推进播放位置并驱动物理步进
+  (let ((remaining dt))
+    (while (> remaining 0.00001)
+      (let ((d (min remaining *step-dt*)))
+        (apply-controls-at *pos*)
+        (if (not (nil? *fm-pid*))
+          (sys-send *fm-pid* (dict "type" "step" "dt" d))
+          false)
+        (set! *pos* (+ *pos* d))
+        (set! remaining (- remaining d))
+        (if (>= *pos* *duration*)
+          (begin
+            (if *loop*
+              (seek-to 0)
+              (begin (set! *pos* *duration*) (set! *playing* false) (set! remaining 0)))
+            false)
+          false))))
+  (send-pos))
+
+; ---------- 排演记录 ----------
+(define (start-recording initial)
+  (set! *rec-events* (list))
+  (set! *rec-initial* initial)
+  (set! *recording* true)
+  (set! *status-msg* "排演录制中…"))
+
+(define (stop-recording)
+  (set! *recording* false)
+  (set! *status-msg* "录制结束"))
+
+(define (record-event controls)
+  (if *recording*
+    (list-add! *rec-events* (dict "t" *pos* "controls" controls))
+    false))
+
+(define (record-text)
+  ; 序列化为 s 表达式文本
+  (let ((out (list)))
+    (list-add! out "(record (format \"nested-flight-rec\") (version 1)")
+    (list-add! out (concat " (initial " *rec-initial* ")"))
+    (list-add! out " (events")
+    (dotimes (i (length *rec-events*))
+      (let ((e (nth *rec-events* i)))
+        (let ((c (dict-get e "controls")))
+          (list-add! out (concat "  (ev (t " (number->string (dict-get e "t")) ") "
+            "(col " (number->string (dict-get c "col" 0)) ") "
+            "(cp " (number->string (dict-get c "cp" 0)) ") "
+            "(cr " (number->string (dict-get c "cr" 0)) ") "
+            "(ped " (number->string (dict-get c "ped" 0)) ") "
+            "(rpmT " (number->string (dict-get c "rpmT" 0)) ") "
+            "(fault " (number->string (dict-get c "fault" 0)) "))")))))
+    (list-add! out "))")
+    (str-join out "\n")))
+
+; ---------- 消息处理 ----------
+(define (handle-message msg)
+  (if (not (dict? msg)) false
+    (let ((t (dict-get msg "type")))
+      (cond
+        ((equal? t "init")
+          (set! *fm-pid* (dict-get msg "fm-pid" nil))
+          (set! *player-pid* (dict-get msg "player-pid" nil))
+          (set! *mode* (dict-get msg "mode" "demo"))
+          (if (not (nil? *fm-pid*))
+            (sys-send *fm-pid* (dict "type" "set-mode" "mode" (if (equal? *mode* "live") "live" "demo")))
+            false))
+        ((equal? t "load-record")
+          (load-record (dict-get msg "resource" nil)))
+        ((equal? t "cmd")
+          (let ((c (dict-get msg "cmd")))
+            (cond
+              ((equal? c "play") (cmd-play))
+              ((equal? c "pause") (cmd-pause))
+              ((equal? c "stop") (cmd-stop))
+              ((equal? c "step") (cmd-step-frame))
+              ((equal? c "seek") (seek-to (dict-get msg "value" 0)))
+              ((equal? c "rate") (cmd-rate (dict-get msg "value" 1)))
+              ((equal? c "loop") (cmd-loop (dict-get msg "value" false)))
+              (else false))))
+        ((equal? t "tick")
+          ; 实时模式：按虚拟时间推进；演示模式：按播放位置推进
+          (if (equal? *mode* "live")
+            (begin
+              (set! *pos* (+ *pos* (* (dict-get msg "dt" 0.05) 0.001)))
+              (if *recording* (record-event *last-controls*) false)
+              (send-pos))
+            (if *playing*
+              (advance (* (dict-get msg "dt" 0.05) 0.001 *rate*))
+              false)))
+        ((equal? t "live-controls")
+          ; 排演中来自飞控或 UI 的控制：转发并记录
+          (set! *last-controls* msg)
+          (if (not (nil? *fm-pid*))
+            (sys-send *fm-pid* (dict "type" "controls"
+              "col" (dict-get msg "col" 0) "cp" (dict-get msg "cp" 0)
+              "cr" (dict-get msg "cr" 0) "ped" (dict-get msg "ped" 0)
+              "rpmT" (dict-get msg "rpmT" 100) "fault" (dict-get msg "fault" 0)))
+            false)
+          (record-event msg))
+        ((equal? t "get-record")
+          (if (not (nil? *player-pid*))
+            (sys-send *player-pid* (dict "type" "record-data" "text" (record-text)))
+            false))
+        ((equal? t "set-status")
+          (set! *status-msg* (dict-get msg "text" "")))
+        (else false)))))
+
+(define (tl-main)
+  (while true
+    (let ((msg (sys-recv)))
+      (handle-message msg))
+    (let ((m2 (sys-try-recv)))
+      (while (not (nil? m2))
+        (handle-message m2)
+        (set! m2 (sys-try-recv))))))
+
+(tl-main)

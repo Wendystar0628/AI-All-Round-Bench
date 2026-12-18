@@ -291,6 +291,8 @@ export function mountLeaderboard({ data: base, unl = null, locked = false, after
         exportButton({
           poster: () => ({
             kicker: data.unlimited ? 'SCORE MATRIX · UNLIMITED' : 'SCORE MATRIX',
+            // The task matrix always uses the published totals, even with the sandbox open.
+            ranking: posterNotice('official'),
             title: t('leaderboard.matrix.title'),
             subtitle: [t('common.poster.matrixSub', { tasks: data.tasks.length }), data.unlimited ? t('leaderboard.unl.posterSub') : null].filter(Boolean).join(' │ '),
             facts: headFacts(),
@@ -768,6 +770,18 @@ export function mountLeaderboard({ data: base, unl = null, locked = false, after
   }
 
   // ---------------- 存为图片 ----------------
+  // Capture the run and the weights of the exported chart at click time.
+  function posterNotice(basis) {
+    const weight = data.categories[0].weight;
+    const equal = data.categories.every((c) => c.weight === weight);
+    const key = basis === 'official' && equal ? 'equal' : basis;
+    return {
+      run: t(data.unlimited ? 'leaderboard.posterNotice.unlimited' : 'leaderboard.posterNotice.timed'),
+      basis: t(`leaderboard.posterNotice.${key}`, { weight }),
+      adjust: t('leaderboard.posterNotice.adjust'),
+    };
+  }
+
   // the poster of 成绩与开销 (成绩与用时 on the unlimited line): the chart as drawn (measure, basis and filter), the
   // frontier models as the index
   function frontierPoster() {
@@ -776,6 +790,7 @@ export function mountLeaderboard({ data: base, unl = null, locked = false, after
     const U = data.unlimited;
     return {
       kicker: U ? 'SCORE × TIME' : 'SCORE × COST',
+      ranking: posterNotice(!frontier.isTotal() ? 'part' : state.custom ? 'custom' : 'official'),
       title: t(U ? 'leaderboard.unl.frontierTitle' : 'leaderboard.frontier.title'),
       subtitle: [frontier.measureName(), U ? t('leaderboard.unl.posterSub') : t(`leaderboard.costMode.${getCostMode()}`), fc.on ? t('common.filter.some', fc) : t('common.filter.every', fc)].join(' │ '),
       facts: headFacts(),
@@ -836,6 +851,7 @@ export function mountLeaderboard({ data: base, unl = null, locked = false, after
     const reading = t('common.poster.reading', { sort: sortName(state.sort), dir: t(`leaderboard.sort.dir.${state.dir}`), models: fc.on ? t('common.filter.some', fc) : t('common.filter.every', fc) });
     return {
       kicker: U ? 'LEADERBOARD · UNLIMITED' : 'LEADERBOARD',
+      ranking: posterNotice(state.custom ? 'custom' : 'official'),
       title: t(U ? 'leaderboard.unl.posterTitle' : 'leaderboard.title'),
       subtitle: [reading, U ? t('leaderboard.unl.posterSub') : costsNow() ? t(`leaderboard.costMode.${getCostMode()}`) : null, state.custom ? t('common.poster.custom') : null].filter(Boolean).join(' │ '),
       facts: headFacts(),

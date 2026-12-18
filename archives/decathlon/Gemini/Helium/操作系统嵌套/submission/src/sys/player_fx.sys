@@ -1,0 +1,68 @@
+// Nested OS 三维播放器 — 环境与特效进程 (Player FX)
+// 位置: /apps/player_fx.sys
+// 说明: 接收时序进程与场景进程发来的消息，按时刻确定性计算旋翼下洗尘土、草叶压伏、
+//       故障黑烟、撞击火球与碎片拖尾参数，经显示接口提交。
+//       挂起本进程时仅停止环境特效更新，机体与播放进度照常推进。
+
+let args = syscall("get_args");
+let WIN_ID = args && len(args) > 0 ? args[0] : "player-1";
+let scenePath = "/Demo/helicopter-24.scene";
+let lastFxTime = 0;
+let fxSeq = 0;
+
+function computeFxPacket(t, state, mode) {
+  fxSeq++;
+  let pos = state && state.pos ? state.pos : { x: 0, y: 0, z: 0 };
+  let rpm = state && state.rotorRPM != null ? state.rotorRPM : 0;
+  let groundH = state && state.groundY != null ? state.groundY : 0;
+  let agl = max(0, pos.y - groundH);
+  let tailHealth = state && state.tailHealth != null ? state.tailHealth : 1.0;
+  let crashed = state && state.crashed ? true : false;
+  let impactTime = state && state.impactTime != null ? state.impactTime : null;
+
+  // 下洗气流强度随旋翼转速与离地高度衰减
+  let downwash = clamp((rpm / 380) * (1.0 - agl / 12.0), 0, 1);
+  // 故障征兆与失控烟雾
+  let smokeIntensity = clamp((1.0 - tailHealth) * 1.4, 0, 1);
+  if (crashed) smokeIntensity = 1.0;
+  // 撞击瞬间唯一高潮火球 (按撞击后经过时间确定性衰减)
+  let fireIntensity = 0;
+  let shockwave = 0;
+  if (crashed && impactTime != null) {
+    let dtImpact = max(0, t - impactTime);
+    if (dtImpact < 2.2) fireIntensity = max(0.18, clamp(1.0 - dtImpact / 2.2, 0, 1));
+    else fireIntensity = 0.18 * max(0.35, 1.0 - (dtImpact - 2.2) * 0.12);
+    if (dtImpact < 1.35) shockwave = dtImpact / 1.35;
+  }
+
+  return {
+    appId: "player",
+    windowId: WIN_ID,
+    fxSeq: fxSeq,
+    fxTime: t,
+    downwash: downwash,
+    smokeIntensity: smokeIntensity,
+    fireIntensity: fireIntensity,
+    shockwave: shockwave,
+    crashed: crashed,
+    impactTime: impactTime,
+    pos: pos,
+    groundY: groundH,
+    agl: agl,
+    wind: state && state.wind ? state.wind : { x: 0, z: 0 },
+    costHint: 55
+  };
+}
+
+while (true) {
+  let msg = syscall("recv", 250);
+  if (msg != null) {
+    if (msg.type == "init" || msg.type == "load_scene") {
+      if (msg.scenePath) scenePath = msg.scenePath;
+    } else if (msg.type == "scene_state") {
+      lastFxTime = msg.time;
+      let pkt = computeFxPacket(msg.time, msg.state, msg.mode);
+      syscall("display_submit_3d_fx", pkt);
+    }
+  }
+}

@@ -101,26 +101,16 @@ The gallery features stills and audience voting. Downloads are available in eigh
 
 ## Topic: AI Decathlon Hard (In Preparation)
 
-<p align="center"><img src="assets/自述配图/decathlonhard-en.png" width="100%" alt="AI Decathlon Hard. Seven timed tasks receive separate scores. Three untimed design projects form an unscored showcase. There is no overall score."></p>
-
-**Seven timed tasks receive individual scores. Three untimed design projects are for exhibition only.** There is no overall score. Official testing has yet to begin, and the task packages are still private.
+**Six timed tasks are registered. Four more are to be decided.** Each task receives an individual score. There is no overall score. The task packages are still private.
 
 | Task | Time | Brief |
 |---|:---:|---|
-| 3D Irregular Packing | 60 min | Pack 109 parts into a container with a fixed footprint, minimizing height without overlaps |
-| Sokoban Without Automated Search | 120 min | Plan routes through eight levels by hand. Minimize pushes and steps without a solver or automated play |
-| Frontier Mathematics | 120 min | Write proofs for five problems, distinguishing established results from any gaps that remain |
-| Go Engine | 120 min | Build a 19×19 Go engine from scratch. Official matches after submission determine the score |
-| 12-Speed Automatic Transmission | 120 min | Design a transmission for a heavy tracked vehicle and deliver the parts, fluid domains, assembly and shift schedule |
-| Complex Software Engineering | 120 min | Repair and extend three existing projects and deliver source code that can be built and tested separately |
-| On-Device AI Inference Chip | 120 min | Design synthesizable SystemVerilog hardware and an offline model packer for a two-seat conferencing terminal |
-| Cyberpunk City | No limit | Create a 60-second silent film in Blender and deliver the edited scene |
-| Hatsune Miku 20th Anniversary Short | No limit | Turn a storyboard into a roughly 123-second 3D short and deliver the film, editable project and rebuild scripts |
-| Transforming Mecha Air Combat | No limit | Build two connected levels in Unreal Engine and deliver the project and a standalone Windows build with an automated playthrough |
-
-**The three software projects share one 120-minute session.** The model decides how to split that time across Tiled Canvas (C++), Resumable Script VM (Java) and Browser Rendering Engine (Python). Reading, coding, building and testing all count toward the limit. Each project is assessed separately for repairs, new functionality, efficiency and consistency across modules.
-
-**All three design tasks allow subagents and online research.** The same rules on tools, original assets and workspace boundaries apply to the main agent and every subagent. When a turn ends, the organizers decide when to collect the work.
+| 3D Irregular Packing | 60 min | Pack 640 parts into a container with a 160 × 160 mm footprint, minimizing height without overlaps |
+| Sokoban Without Automated Search | 90 min | Plan routes through eight levels by hand. Minimize pushes and steps without a solver or automated play |
+| Frontier Mathematics | 120 min | Split the time freely among ten proof problems. State what each argument establishes and identify any gaps. |
+| Go Engine | 180 min | Build the strongest 19×19 Go engine you can from scratch. Official matches after submission determine the score |
+| Integrated Mechanical System Design (draft) | 120 min total | Split the time freely between a 12-speed automatic transmission and a V6 racing engine with desmodromic valves. Each counts for 50%. The kit and grader are in place. Assembly, oil delivery and running clearances still need verification. |
+| Extreme Optimization Challenge (on hold) | 90 min total | The previous three-part challenge was withdrawn. The new version lets participants divide the time freely between two tasks and has yet to be released. |
 
 ## Topic: AI Model Archaeology (Coming)
 
@@ -140,13 +130,13 @@ Models work independently by default. They may use subagents only when the brief
 
 ### How a Timed Run Goes
 
-<p align="center"><img src="assets/自述配图/run-en.png" width="100%" alt="Timed runs. AI Decathlon sends no continuation prompts in the final minute. AI Aesthetics sends up to five before a minimum duration. After an interruption the clock resumes with the time left."></p>
+<p align="center"><img src="assets/自述配图/run-en.png" width="100%" alt="Timed runs. AI Decathlon sends up to five continuation prompts per open design task. Standard-judged tasks receive prompts until the deadline. AI Aesthetics sends up to five before a minimum duration. After an interruption the clock resumes with the time left."></p>
 
 The platform prepares the materials, process isolation and agent environment. Each timed task has its own clock, which starts when the host releases the opening prompt. The prompt specifies the brief, workspace, deliverables and any dedicated ports. When the agent finishes a turn, the host may send a **continuation prompt**. The session and deadline stay the same.
 
-- **Timed AI Decathlon tasks** have only a maximum duration. Whenever a turn ends normally with more than 60 seconds left, the host prompts the agent to continue within seconds. There is no limit on these prompts. An active turn can run until the deadline. The ray-tracing and circuit simulation briefs state the time limit and provide `数据\time_left.py` to check the remaining time.
+- **Timed AI Decathlon tasks** follow two rules. Each open design task allows up to five continuation prompts. The host collects the work when the turn following the fifth prompt ends normally. On standard-judged tasks, the host prompts the agent to continue after every normal turn until time runs out. The deadline applies to both groups. The ray-tracing and circuit simulation briefs state the time limit and provide `数据\time_left.py` to check the remaining time.
 - **AI Aesthetics tasks with a minimum duration** receive up to five continuation prompts before that minimum. Once the minimum is reached or five prompts have been sent, the next normal turn end submits the work. The maximum duration is a hard cutoff. The music video is untimed, so the organizers decide when to collect it after a turn ends.
-- **AI Decathlon Hard** states the time budget for each timed session at the start and on resumption. The only halfway message reports the time remaining, with no hints. It triggers at 30 minutes for 3D packing and at 60 minutes for the other six timed tasks.
+- **AI Decathlon Hard** states the time budget for each timed session at the start and on resumption. The only halfway message reports the time remaining, with no hints. It triggers after 30 minutes for 3D packing, 45 minutes for Sokoban and the Extreme Optimization Challenge, 90 minutes for Go, and 60 minutes for Frontier Mathematics and Integrated Mechanical System Design.
 
 <details>
 <summary><b>De-duplicating and re-sending reminders</b></summary>
@@ -173,7 +163,7 @@ The platform prepares the materials, process isolation and agent environment. Ea
 
 <p align="center"><img src="assets/自述配图/isolation-en.png" width="100%" alt="Separate Windows accounts handle submissions and grading on the same machine. Each session has its own workspace, process management and dedicated ports as needed."></p>
 
-- **Scheduling.** Each model works through one batch at a time within a topic. In AI Decathlon Hard, six timed tasks can run in parallel. The Go engine has exclusive use of the machine during development and again for the official matches after submission. The three design projects can then run in parallel.
+- **Phase 1 of AI Decathlon Hard has six registered tasks.** Go, frontier mathematics, Sokoban and 3D packing start together. Integrated Mechanical System Design and the Extreme Optimization Challenge are on hold. Grading can start as soon as each submission is archived. Official Go matches can run alongside other tasks and grading. No tasks are currently scheduled for **Phase 2**.
 - **Consistent conditions.** Each model gets the same machine and tools for a given task. CPU and port assignments follow the task specification.
 
 ### Submission and Review
@@ -184,7 +174,7 @@ For standard AI Decathlon tasks, programs check measurable results and graders a
 
 For AI Aesthetics, the team captures video and screenshots, selects stills and packages eligible works for download. An AI judge reviews each discipline. Once confirmed, the works go online for audience voting.
 
-In AI Decathlon Hard, each task has its own assessment. For example, the Go engine competes in official matches, reviewers check each mathematical proof, and the three software projects are tested independently.
+In AI Decathlon Hard, each task has its own assessment. For example, the Go engine competes in official matches, reviewers check each mathematical proof, and the two optimization projects are tested independently.
 
 ## Where Things Are
 

@@ -1,0 +1,103 @@
+// Nested OS 图表工作台 — 数据接收进程 (Chart Receiver)
+// 位置: /apps/chart_recv.sys
+// 说明: 接收根系统电子表格经系统服务投递的选区版本快照，确保版本号只前进不后退，
+//       保存在本进程状态内并转发给图表绘制进程处理。
+
+let args = syscall("get_args");
+let WIN_ID = args && len(args) > 0 ? args[0] : "charts-1";
+let RENDER_PID = args && len(args) > 1 ? args[1] : null;
+
+let lastVersion = 0;
+let cachedDataset = null;
+let connectionState = "disconnected"; // disconnected | connected | source_closed | reconnected_pending
+let sourceTitle = "";
+let sourceDocId = null;
+let rangeStr = "A1:D4";
+let labelCol = "A";
+let seriesCols = ["D"];
+let recvCount = 0;
+
+function forwardStatus() {
+  if (RENDER_PID != null) {
+    syscall("send", RENDER_PID, {
+      type: "conn_status",
+      connectionState: connectionState,
+      sourceTitle: sourceTitle,
+      sourceDocId: sourceDocId,
+      range: rangeStr,
+      labelCol: labelCol,
+      seriesCols: seriesCols,
+      lastVersion: lastVersion,
+      recvCount: recvCount
+    });
+  }
+}
+
+while (true) {
+  let msg = syscall("recv", 250);
+  if (!msg) continue;
+  let t = msg.type ? msg.type : msg.cmd;
+  if (t == "config") {
+    if (msg.sourceDocId != null) sourceDocId = msg.sourceDocId;
+    if (msg.sourceTitle != null) sourceTitle = msg.sourceTitle;
+    if (msg.range != null) rangeStr = msg.range;
+    if (msg.labelCol != null) labelCol = msg.labelCol;
+    if (msg.seriesCols != null) seriesCols = msg.seriesCols;
+    forwardStatus();
+  } else if (t == "connect") {
+    if (msg.sourceDocId != null) sourceDocId = msg.sourceDocId;
+    if (msg.sourceTitle != null) sourceTitle = msg.sourceTitle;
+    if (msg.range != null) rangeStr = msg.range;
+    if (msg.labelCol != null) labelCol = msg.labelCol;
+    if (msg.seriesCols != null) seriesCols = msg.seriesCols;
+    lastVersion = 0;
+    connectionState = "connected";
+    syscall("outbox", {
+      type: "chart_subscribe",
+      windowId: WIN_ID,
+      docId: sourceDocId,
+      range: rangeStr,
+      labelCol: labelCol,
+      seriesCols: seriesCols
+    });
+    forwardStatus();
+  } else if (t == "disconnect") {
+    connectionState = "disconnected";
+    syscall("outbox", { type: "chart_unsubscribe", windowId: WIN_ID });
+    forwardStatus();
+  } else if (t == "chart_data") {
+    // 严格遵守断开隔离与版本号单调递增
+    if (connectionState != "connected") continue;
+    let ver = msg.version != null ? toNum(msg.version) : 0;
+    if (ver <= lastVersion) continue;
+    lastVersion = ver;
+    recvCount++;
+    sourceTitle = msg.sourceTitle ? msg.sourceTitle : sourceTitle;
+    rangeStr = msg.range ? msg.range : rangeStr;
+    cachedDataset = clone(msg.dataset);
+    if (RENDER_PID != null) {
+      syscall("send", RENDER_PID, {
+        type: "dataset",
+        version: ver,
+        dataset: cachedDataset,
+        sourceTitle: sourceTitle,
+        range: rangeStr,
+        labelCol: labelCol,
+        seriesCols: seriesCols,
+        connectionState: connectionState,
+        recvCount: recvCount
+      });
+    }
+  } else if (t == "source_closed") {
+    connectionState = "source_closed";
+    forwardStatus();
+  } else if (t == "restored_snapshot") {
+    // 快照恢复/分叉后保留缓存数据续行，提示重新连接
+    connectionState = "reconnected_pending";
+    forwardStatus();
+  } else if (t == "forward_render") {
+    if (RENDER_PID != null) syscall("send", RENDER_PID, msg.payload);
+  } else if (t == "set_chart_type" || t == "hover_point" || t == "select_point" || t == "refresh") {
+    if (RENDER_PID != null) syscall("send", RENDER_PID, msg);
+  }
+}

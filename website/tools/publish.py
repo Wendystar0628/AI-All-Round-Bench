@@ -1,5 +1,6 @@
 """Build each online topic from its confirmed snapshot, assemble website/dist and publish it."""
 import argparse
+import hashlib
 import html
 import json
 import os
@@ -24,6 +25,7 @@ sys.path.insert(0, str(TOOLS))
 
 from topic import topics
 import common
+import layout
 
 
 def config():
@@ -96,12 +98,17 @@ def replace_tree(source, destination):
         shutil.rmtree(previous)
 
 
-def snapshot_votes(topic, data):
+def snapshot_votes(topic, data, *, fetch=True):
     """Topics that export votable.json get the ballot box's tally at publish time as data/votes.json (the
     fallback and archive in website/topics/aesthetics/docs/votes.md 9.3), from publish.json votes_api. An
     unreachable box never fails the publish: the last published snapshot is kept when there is one,
     otherwise the site ships without it."""
     if not (data / 'votable.json').is_file():
+        return
+    previous = CACHE / 'topics' / topic / 'site' / 'data' / 'votes.json'
+    if not fetch:
+        if previous.is_file():
+            shutil.copy2(previous, data / 'votes.json')
         return
     url = f'{config().get("votes_api", "").rstrip("/")}/api/votes/v1/{topic}/tally'
     try:
@@ -113,7 +120,6 @@ def snapshot_votes(topic, data):
         if not isinstance(tally, dict) or not isinstance(tally.get('tasks'), dict):
             raise ValueError('返回的不是计票')
     except Exception as exc:
-        previous = CACHE / 'topics' / topic / 'site' / 'data' / 'votes.json'
         if previous.is_file():
             shutil.copy2(previous, data / 'votes.json')
         print(f'[{topic}] 票数接口取不到（{exc}），{"沿用上次发布的票数快照" if previous.is_file() else "这次不带票数快照"}', flush=True)
@@ -122,19 +128,33 @@ def snapshot_votes(topic, data):
     print(f'[{topic}] 票数快照取自 {url}', flush=True)
 
 
-def build_topic(topic, work):
+def publication_scope(ctx):
+    """Cache fallback must never restore a withdrawn result or bypass a notice."""
+    publish = ctx.project / 'publish'
+    files = (publish / 'confirmed.json', publish / 'notice.json', ctx.topic.content_dir / '参测.json')
+    scope = [hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None for p in files]
+    # A public id may disappear or change hands without editing 参测.json.
+    # Adding a model to a different topic must not invalidate this site's cache.
+    registered = layout.read_registry(files[2]) if files[2].is_file() else {}
+    identities = layout.read_registry(layout.model_registry_file()) if registered else []
+    pairs = sorted((row['key'], row['id']) for row in identities if row['key'] in registered)
+    return scope + [hashlib.sha256(json.dumps(pairs).encode()).hexdigest()]
+
+
+def build_topic(topic, work, *, fetch_votes=True):
     data = work / 'data'
     site = exporter()
     ctx = site.context(topic)
+    scope = publication_scope(ctx)
     plugin = site.plugin(ctx)
     card = plugin.export(ctx, data, formal=True)
-    snapshot_votes(topic, data)
+    snapshot_votes(topic, data, fetch=fetch_votes)
     dist = build_project(ctx.project, data, work, f'/{topic}/')
     artifact = work / 'artifact'
     shutil.copytree(dist, artifact / 'site')
     declaration = ctx.project / 'publish' / 'legacy-routes.json'
     metadata = {
-        'card': card, 'summary': plugin.summary(card, data),
+        'card': card, 'summary': plugin.summary(card, data), 'scope': scope,
         'legacy': json.loads(declaration.read_text(encoding='utf-8')) if declaration.is_file() else None,
     }
     (artifact / 'result.json').write_text(json.dumps(metadata, ensure_ascii=False), encoding='utf-8')
@@ -200,7 +220,8 @@ def assemble(hub_dist, packages, out, domain):
             parts = relative.split('/')
             dest = out / relative
             # 跳转页只补空位：不盖站内已有的页面，也不写出整站目录
-            if ('..' in parts or dest.exists() or dest == out / '404.html'
+            if ('\\' in relative or ':' in relative or any(p in ('', '.', '..') for p in parts)
+                    or dest.exists() or dest == out / '404.html'
                     or any(dest.is_relative_to(out / name) for name, _, _ in packages)
                     or any(parent.is_file() for parent in dest.parents if parent.is_relative_to(out))):
                 print(f'[{topic}] 旧网址 /{relative} 与站内页面重名或不在整站目录内，不生成跳转页', flush=True)
@@ -217,10 +238,10 @@ def assemble(hub_dist, packages, out, domain):
     return count
 
 
-def build():
+def build(*, confirmed_topic=None, fetch_votes=True, allow_partial=False):
     site = exporter()
     CACHE.mkdir(parents=True, exist_ok=True)
-    cards, packages, lines = [], [], []
+    cards, packages, lines, scopes = [], [], [], {}
     online = [topic.id for topic in topics().values() if topic.website_status == 'online']
     with common.staging_dir(CACHE, 'build-') as folder:
         work = Path(folder)
@@ -230,16 +251,25 @@ def build():
             cache = CACHE / 'topics' / topic
             cache.parent.mkdir(exist_ok=True)
             try:
-                artifact = build_topic(topic, topic_work)
+                artifact = build_topic(topic, topic_work, fetch_votes=fetch_votes)
                 replace_tree(artifact, cache)
             except (Exception, SystemExit) as exc:
+                if topic == confirmed_topic:
+                    raise SystemExit(f'[{topic}] 已记录确认，但本次构建失败，未推送。修复后重新发布：{exc}') from exc
                 if not cache.exists() and cache.with_name(topic + '.previous').exists():
                     cache.with_name(topic + '.previous').rename(cache)
-                if not (cache / 'site/index.html').is_file():
-                    print(f'[{topic}] 构建失败且没有成功缓存，本次跳过：{exc}', flush=True)
+                if not cache.exists() and not (DIST / topic).is_dir():
+                    if not allow_partial:
+                        raise SystemExit(f'[{topic}] 上线专题构建失败且没有可用缓存，未推送：{exc}') from exc
+                    lines.append(f'[{topic}] 本地预览缺少此专题，构建失败且没有成功缓存：{exc}')
                     continue
-                print(f'[{topic}] 构建失败，沿用上次成功的成品：{exc}', flush=True)
+                if not all((cache / name).is_file() for name in ('result.json', 'site/index.html', 'site/en/index.html')):
+                    raise SystemExit(f'[{topic}] 构建失败且缓存不完整，保留原整站成品：{exc}') from exc
+                print(f'[{topic}] 构建失败，尝试使用上次成功的成品：{exc}', flush=True)
             saved = json.loads((cache / 'result.json').read_text(encoding='utf-8'))
+            scopes[topic] = saved.get('scope')
+            if scopes[topic] != publication_scope(site.context(topic)):
+                raise SystemExit(f'[{topic}] 成品与当前确认快照、公示或参测登记不匹配，未推送。请重新构建。')
             cards.append(saved['card'])
             packages.append((topic, cache / 'site', saved['legacy']))
             lines.extend(saved['summary'])
@@ -251,6 +281,9 @@ def build():
         site.write_hub(hub_data, cards)
         hub_dist = build_project(HUB, hub_data, hub_work, '/')
         count = assemble(hub_dist, packages, work / 'site', config()['domain'])
+        for topic, expected in scopes.items():
+            if publication_scope(site.context(topic)) != expected:
+                raise SystemExit(f'[{topic}] 拼站期间公开范围已变化，保留原站点，请重新构建。')
         replace_tree(work / 'site', DIST)
         site.write_hub(HUB / 'data', cards)
     return lines + [f'整站已生成至 {DIST}，含 {count} 个旧网址跳转页。']
@@ -261,7 +294,7 @@ def wait_pages(cfg, sha, timeout=900):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         r = subprocess.run(['gh', 'api', f'repos/{cfg["pages_repo"]}/pages/builds/latest'],
-                           capture_output=True, text=True, encoding='utf-8')
+                           capture_output=True, text=True, encoding='utf-8', timeout=30)
         build = json.loads(r.stdout) if r.returncode == 0 else {}
         if build.get('commit') == sha:
             if build.get('status') == 'built':
@@ -277,7 +310,7 @@ def refresh_dcdn(cfg, timeout=600):
     aliyun = ['aliyun', 'dcdn', '--profile', cfg['dcdn_profile']]
 
     def call(*args):
-        r = subprocess.run(aliyun + list(args), capture_output=True, text=True, encoding='utf-8')
+        r = subprocess.run(aliyun + list(args), capture_output=True, text=True, encoding='utf-8', timeout=30)
         if r.returncode:
             raise RuntimeError((r.stderr or r.stdout).strip())
         return json.loads(r.stdout)
@@ -322,8 +355,8 @@ def deploy(cfg):
             return
         print('GitHub Pages 已部署，刷新阿里云 DCDN……', flush=True)
         refresh_dcdn(cfg)
-    except (RuntimeError, ValueError, KeyError) as e:
-        print(f'DCDN 没刷新成功（{e}）；{site} 在节点缓存到期后才更新，可手动刷新：{manual}', flush=True)
+    except (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired) as e:
+        print(f'代码已推送，部署检查或 DCDN 刷新未完成（{e}）。请核对 Pages 部署状态，部署完成后可手动刷新：{manual}', flush=True)
         return
     print(f'DCDN 已刷新，{site} 现在就是新版。', flush=True)
 
@@ -341,12 +374,13 @@ def main(argv=()):
             registry = topics()
             if topic not in registry:
                 ap.error(f'没有登记这个专题：{topic}')
-            if registry[topic].website_status == 'none':
-                ap.error(f'专题 {topic} 没有站点，无法确认发布')
+            if registry[topic].website_status != 'online':
+                ap.error(f'专题 {topic} 未上线，无法确认发布')
             site = exporter()
             ctx = site.context(topic)
             site.plugin(ctx).confirm(ctx, model)
-        print('\n'.join(build()), flush=True)
+        print('\n'.join(build(confirmed_topic=args.confirm[0] if args.confirm else None,
+                              fetch_votes=not args.no_upload, allow_partial=args.no_upload)), flush=True)
         if args.no_upload:
             print('按 --no-upload 仅构建已确认正式成绩，没有推送。', flush=True)
             return
