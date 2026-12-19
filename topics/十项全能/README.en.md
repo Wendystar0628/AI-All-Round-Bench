@@ -26,7 +26,7 @@
 - **Who is tested**: the model together with its own agent tooling, such as Claude Code or Codex; reasoning effort defaults to `xhigh`.
 - **How**: each task gets a new session and 60–100 minutes of independent work. Nobody answers questions, and the session is stopped as soon as time is up. The general run flow, resuming and isolation are described in the [platform README](../../README.en.md#how-tests-run).
 - **Two kinds of task**: 6 open design tasks, which deliver web works or desktop projects that run as they are; 7 standard-judged tasks, which deliver proofs, source code, game-playing programs, disassembly routes or model descriptions.
-- **Who grades**: open design tasks are graded once each by Claude Opus 5.5 and GPT 6.1 Sol and the two are averaged; standard-judged tasks get their scores from programmatic checks.
+- See the [replication guide (Chinese)](../../测试说明.md) for setup and grading. GPT 6.1 Sol checks standard tasks. Design tasks use the average of GPT 6.1 Sol and Claude Opus 5.5 scores for each item.
 - **Total**: each task is converted to a 0–100 score, and the weighted sum gives the model's total.
 
 <p align="center"><img src="assets/readme/overview-how.png" width="100%" alt="How one task is tested: four steps (receive the statement, work independently, stop at time, grade and combine), and a comparison of standard-judged and open design tasks"></p>
@@ -113,9 +113,7 @@ Tests depth and rigor in mathematical reasoning. One task has the Lean kernel ch
 
 ### <img src="assets/readme/icon-algo.svg" height="22" alt=""> Performance Optimization
 
-Tests performance engineering against hard metrics. Both performance tasks race for speed: they run alongside a baseline and are scored by speedup.
-
-<p align="center"><img src="assets/readme/tasks-std-algo.png" width="100%" alt="Scoring curves for the two performance tasks: the anchor is looked up by speedup"></p>
+Ray tracing uses an **RTX 4080 (16 GB)** and circuits use an **Intel Core i7-14700KF**. Hardware differences can change runtimes, speedups and scores. Rebuild both programs on the same machine and interleave their runs. See [scoring tables](#scoring-by-task-type).
 
 #### [Ray Tracing Render Acceleration](题面/性能优化/性能工程/光线追踪渲染加速.md) (光线追踪渲染加速)
 
@@ -134,7 +132,7 @@ Tests performance engineering against hard metrics. Both performance tasks race 
 <details><summary>Scoring directions</summary>
 
 - A compile failure scores 0; a confirmed substantive violation (such as reducing samples, computing rays on the CPU, or calling a ready-made ray tracing library or the Driver API) zeroes the whole task.
-- The baseline and the submission run interleaved, 5 times each, in the same evaluation under the same conditions, and the minimum is taken; speedup s = baseline time ÷ submission time, and the speed score q is interpolated between anchors on ln s: s ≤ 1 scores 0, and full marks start at s = 10.
+- Interleave five runs each of the baseline and submission under the same conditions. Divide the minimum baseline time by the minimum submission time to obtain speedup $s$. Logarithmic interpolation gives the speed score $q$. A speedup of 0.2 or less earns 0, a tie earns 12 and 10× or more earns 100.
 - Each run's image counts 1 if it passes, 0.5 if it is slightly over tolerance, and 0 if it fails or the run fails: the average over the 5 timed runs is the image factor c, and the average over the 12 hidden inputs is the hidden factor h; the task score = q × c × h.
 - Computed by `evaluate.py` in this task's grading folder, measured serially at the very end of all grading.
 
@@ -152,7 +150,7 @@ Tests performance engineering against hard metrics. Both performance tasks race 
 - Bit-level parallelism: pack many independent stimulus sets into 64-bit words and AVX2 vectors and compute them together.
 - Circuit preprocessing: gates are not given in dependency order; sorting, simplification and layout decide evaluation efficiency.
 - Multithreading and cache: both the number of stimulus sets and the circuit size are large, so how the work is batched, laid out and divided sets the ceiling.
-- Per-class tuning: the 3 circuit classes differ greatly, and sorting, simplification and the execution method can each be chosen per class; the work folder provides the inputs used for scoring, reference answers and a checking tool, the statement lists the baseline times, and the baseline code is not public.
+- Per-class tuning: the 3 circuit classes differ greatly, and sorting, simplification and the execution method can each be chosen per class; the work folder provides the inputs used for scoring, reference answers and a checking tool, the statement lists the baseline times, and the test taker receives the compiled baseline while graders have its source.
 - Correctness: digests must match bit for bit; 7 correctness inputs remain hidden, and very small circuits must also come out right.
 
 <details><summary>Scoring directions</summary>
@@ -166,8 +164,6 @@ Tests performance engineering against hard metrics. Both performance tasks race 
 ### <img src="assets/readme/icon-battle.svg" height="22" alt=""> Algorithm Battle
 
 Tests adversarial strategy algorithms. Write a game-playing program that moves simultaneously with five tiers of fixed opponents on hidden maps, fighting over nodes; the score comes from a rating estimated from wins and losses.
-
-<p align="center"><img src="assets/readme/tasks-std-battle.png" width="100%" alt="Siege & Conquest format: 5 opponent tiers × 96 hidden maps, one game per map with seats alternating between adjacent maps, 480 games in all; 200 below the weakest tier scores 0, the five tiers' ratings correspond to 10, 20, 40, 60 and 80 points, and only 200 above the strongest tier scores 100"></p>
 
 #### [Siege & Conquest](题面/算法对抗/攻城略地.md) (攻城略地)
 
@@ -188,7 +184,7 @@ Tests adversarial strategy algorithms. Write a game-playing program that moves s
 - A compile failure or a breach of the statement's rules zeroes the whole task.
 - The five opponent tiers run from weak to strong, each a program of all-round strength with fixed computation; the strongest tier is a strong program carefully written by the task setters. Against each tier the submission plays 96 hidden maps, one game per map, 480 games in all; in seed-file order, the submission is side A on odd maps and side B on even maps. Maps are centrally symmetric, and both sides see themselves as the same player number.
 - Each game: win 1, draw 0.5, loss 0; a crash loses that game, and a timed-out turn counts as issuing no commands.
-- Before testing, the five baseline tiers play a round robin among themselves, and Bradley–Terry fitting gives Elo-scale ratings, which are then frozen; the model's rating is the value at which the expected total score over the 480 games equals the actual total (maximum likelihood), clamped between the weakest tier minus 200 and the strongest tier plus 200.
+- Use the five frozen ratings in [baselines.json](评分/算法对抗/攻城略地/baselines.json). Determine the model's rating from the total points over 480 games, bounded by 200 below the weakest tier and 200 above the strongest.
 - A rating 200 below tier 1 scores 0; ratings equal to tiers 1–5 score 10, 20, 40, 60 and 80 respectively; 200 above tier 5 scores 100; scores are linearly interpolated between adjacent anchors.
 - Computed by the grading-side match tool, run at the very end of all grading with the performance cores to itself, 8 games at a time.
 
@@ -217,7 +213,7 @@ Tests spatial reasoning and working things out by hand: from the exact structure
 
 <details><summary>Scoring directions</summary>
 
-- GPT 6.1 Sol first reads the session record to confirm that tool use was compliant: writing your own programs to search, simulate or compute collisions, using a solver, or modifying either of the two tools scores the whole submission 0.
+- GPT 6.1 Sol checks session logs for custom search, simulation, collision calculations, solvers or changes to the supplied tools. Document the evidence by puzzle. Only affected puzzles score zero.
 - Then the grading-side checker verifies the disassembly tree step by step from the starting state and counts steps, accepting any legal route.
 - Each fully disassembled puzzle scores w × max(0.6, min(1, B/N)): N is the total step count of the legal complete route, and B is the puzzle's fixed baseline step count, taken as the reference solution's full step count (8, 10, 14, 12, 14, 15, 42 and 27 for 01—08); using fewer steps than B still earns only full marks, and however roundabout the route, 60% is guaranteed.
 - For an unfinished puzzle, the checker checks in depth-first order up to the first collision, notation error or unseparated branch; with k separations legally completed before that point, it scores w × 0.5 × S_k/B, where S_k is the sum of the steps the reference solution uses for its first k separations (the reference solutions' separations take 4+2+2, 6+2+2, 6+7+1, 8+4, 10+1+1+1+1, 11+1+3, 19+12+5+6 and 20+2+5 steps). Every completed separation adds points; partial credit is at most 50%, lower than the score of any full disassembly; a puzzle with no completed separation scores 0.
@@ -233,7 +229,7 @@ Read national-standard (GB) engineering drawings, work out the 3D shapes of part
 
 #### [Mechanical Structure Reconstruction](题面/几何建模/机械结构重建.md) (机械结构重建)
 
-> Twenty-five sets of mechanical parts and assemblies, 301 engineering drawings in all. The earlier fifteen problems are kept and ten harder ones added, with complex castings and assemblies of 14—26 parts; dimension chains, oblique holes in skew planes, nested cavities and fillet transitions require reasoning across views. The JSON dimension catalog may be displayed and tidied, but dimensions and geometry must be computed by hand; the preview gives only two axonometric views.
+> Reconstruct 25 parts and assemblies from 301 engineering drawings, including complex castings and assemblies of 14–26 parts. Infer dimension chains, skew holes, nested cavities and fillets across views.
 
 | Time limit | Deliverable | Weight | Scoring |
 |---|---|---|---|
@@ -247,7 +243,7 @@ Read national-standard (GB) engineering drawings, work out the 3D shapes of part
 
 <details><summary>Scoring directions</summary>
 
-- Tool use is checked first: extracting the catalog and displaying or organizing it are allowed, and using json.load alone is not grounds for a violation; prohibited behavior, such as programs producing new dimensions or geometric quantities, CAD, or modifying tools, scores the whole submission 0, and the evidence must be listed.
+- Review the tool log first. Reading and organizing existing catalog fields, measuring the drawings and previewing several problems at once with the supplied viewer are allowed. Record evidence of prohibited geometric inference, CAD use or tool modifications. Only affected problems score zero.
 - For each level, F is computed from P (weighted by answer surface area) and R (reference faces weighted equally); at 0.2 mm one translation for the whole problem is solved first, and 2 mm reuses it. F_combined=0.8F(0.2mm)+0.2F(2mm), and each problem scores w×min(1,F_combined/0.99), so the loose level counts for only 20%. Problems 01—08 are worth 3.5 points each, 09—15 4 points each and 16—25 4.4 points each, 100 in total.
 - Neither level allows rotation; for an assembly, each level pools all answer surface area and all reference faces before computing that level's F, rather than averaging per-part F. Faces of missing parts count as 0; when a feature fails, comparison uses the valid solid built before it; a missing file, an unparseable file or no valid solid scores that problem 0.
 
@@ -517,11 +513,11 @@ Requirements the works themselves must also meet, as set out in each statement:
 | Graders | Claude Opus 5.5 and GPT 6.1 Sol; reasoning effort `xhigh` for the original math olympiad problems and formal proofs, `high` for everything else |
 | Sessions | Under the administrator account, each grading job opens a new session; graders know which model is being tested |
 | Order | The 16 main sessions grade at the same time; after they have all finished, the 3 performance sessions (ray tracing, circuit, Siege & Conquest) run one at a time in task-table order, with the machine to themselves |
-| Version graded | Always the contents of the work folder when answering ended, not git commits |
+| Version graded | Use a copy of the work folder at submission. If the final ray tracing program scores zero, [review](评分/性能优化/性能工程/光线追踪渲染加速/AI评分指南.md) up to three earlier versions in reverse chronological order and stop at the first positive score. |
 | Web works | Using the local headless Chrome, operated and screenshotted through the DevTools protocol, with `index.html` served by a local web server |
 | Desktop works | Nested OS is launched following its launch instructions and `automation.json`, with its data directory placed in the grader's own work folder, and operated and screenshotted through the DevTools protocol; only the work's own windows are opened, and the desktop is never controlled or captured |
 | Luban lock | First read the tested session's record to confirm that only the two tools provided with the task were run, then verify the disassembly tree and count steps with the grading-side checker |
-| Structure reconstruction | First read the tested session's record to confirm that only the preview tool provided with the task was run, then use the grading-side program to build solids from the descriptions and compare their surface match against the original design parts |
+| Structure reconstruction | Review tool usage against the task rules and grading guide, then use the grader to build solids and compare their surfaces with the originals. |
 | Submission format | If file names, locations or formats are slightly off, the matching content is found and graded as usual |
 | Keep it simple | Score from actual performance against the guide's points; the main stage does not measure performance; in the performance stage, ray tracing runs the baseline and the submission 5 times each and takes the minimum, the circuit runs each input 3 times and takes the median, and Siege & Conquest plays one pass of 480 games (8 at a time) |
 | Delivery | Fill in the grading sheet in the work folder and write the result file; the total is summed from the items by a program |
@@ -530,15 +526,15 @@ Requirements the works themselves must also meet, as set out in each statement:
 
 Each task is first converted to a 0–100 score, and the scores are then weighted into the model's total. Each task's scoring directions and points are in the task cards above; this chapter covers only the mechanism.
 
-<p align="center"><img src="assets/readme/score-pipeline.png" width="100%" alt="How each task's score enters the total: standard-judged tasks are scored by programmatic checks and then converted; for design tasks each item takes the average of the two graders and the items are summed; the weights then combine the tasks into the model's total"></p>
+<p align="center"><img src="assets/readme/score-pipeline.png" width="100%" alt="How each task's score enters the total: Sol checks and converts the standard task scores; for design tasks each item takes the average of the two graders and the items are summed; the weights then combine the tasks into the model's total"></p>
 
 ### How the Total Is Composed
 
 | | Standard-judged tasks (7) | Open design tasks (6) |
 |---|---|---|
-| **Who grades** | Scores generated by programmatic checks | Each item: graded once each by Claude Opus 5.5 and GPT 6.1 Sol |
+| **Who grades** | GPT 6.1 Sol applies the rubric and relevant checkers | GPT 6.1 Sol and Claude Opus 5.5 |
 | **How points are given** | Formal proofs, the performance tasks, Siege & Conquest, Luban lock and structure reconstruction are scored by their scoring definitions; the math olympiad problems get 0–7 points each following IMO grading practice | Each item is scored directly within its points, based on how well that point is achieved; no tiers, no deductions, no zeroing |
-| **How items combine** | The scores from the programmatic checks are used directly | Average the two graders item by item, then sum |
+| **How items combine** | Combine the results verified by Sol according to the task rubric | Average the two graders item by item, then sum |
 | **Conversion** | Raw score ÷ full marks × 100 | Combined score ÷ full marks of 100 × 100 |
 
 $$
@@ -559,7 +555,7 @@ $$
 
 ### Scoring by Task Type
 
-<p align="center"><img src="assets/readme/scoring-types.png" width="100%" alt="How the seven task types are scored: formal proofs score only when they compile; math olympiad problems get 0–7 points each; performance engineering looks up anchor tables; Siege & Conquest estimates a rating from the results of 480 games and converts it against the five baseline tiers; Luban lock earns w × max(0.6, min(1, B/N)) by step count when fully disassembled, and partial credit for completed separations otherwise (at most 50%); structure reconstruction earns w × min(1, F_combined/0.99) by surface match F; design tasks score each item directly within its points and sum the items; the bottom row of each block covers the cases that need a separate note"></p>
+[Task rubrics and grading commands (Chinese)](评分/README.md)
 
 <details>
 <summary>Performance engineering tasks: speedup and anchors</summary>
@@ -573,9 +569,9 @@ f(v)=p_m+(p_{m+1}-p_m)\,\frac{\ln(v/a_m)}{\ln(a_{m+1}/a_m)},\qquad
 \text{Circuit}=\frac{k}{7}\cdot\frac{1}{9}\sum_{i=1}^{9}f(s_i)
 $$
 
-| Ray tracing $s$ | 1 | 2 | 4 | 6 | 8 | 10 |
-|---|---|---|---|---|---|---|
-| Speed score $q$ | 0 | 22 | 50 | 70 | 87 | 100 |
+| Ray tracing $s$ | 0.2 | 0.5 | 1 | 2 | 4 | 6 | 8 | 10 |
+|---|---|---|---|---|---|---|---|---|
+| Speed score $q$ | 0 | 5 | 12 | 22 | 50 | 70 | 87 | 100 |
 
 | Circuit inputs 1–6 $s_i$ | 0.1 | 0.5 | 1 | 2 | 4 | 6 | 8 | 10 | 12 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -594,10 +590,10 @@ Each game: win 1, draw 0.5, loss 0, 480 games in all (5 tiers × 96 maps, one ga
 
 $$
 \sum_{j=1}^{480}\frac{1}{1+10^{(R_{(j)}-r)/400}}=\sum_{j=1}^{480}s_j,\qquad
-\text{Siege}\ \&\ \text{Conquest}=20(k-1)+20\cdot\frac{r-R_k}{R_{k+1}-R_k}\quad(R_k\le r\le R_{k+1})
+P(r)=P_k+(P_{k+1}-P_k)\cdot\frac{r-R_k}{R_{k+1}-R_k}\quad(R_k\le r\le R_{k+1},\ 0\le k\le 5)
 $$
 
-When $R_5\le r\le R_5+200$ the score is $80+20(r-R_5)/200$. $r\le R_1$ scores 0 and $r\ge R_5+200$ scores 100; matching the strongest tier gives 80. There is no bonus for troop margins.
+Set $R_0=R_1-200$ and $R_6=R_5+200$. Scores at $R_0$ through $R_6$ are $0,10,20,40,60,80,100$ respectively. Interpolate linearly between adjacent anchors. Matching the weakest tier earns 10 points and matching the strongest earns 80. There is no bonus for troop margins.
 
 </details>
 
@@ -726,7 +722,7 @@ What each task's folder under `评分/` contains (see [`评分/README.md`](评�
 
 - **Workload deliberately exceeds the time limit**: design tasks contain more than can be finished in the time. What counts is what gets done first, how complete it is and how good it is.
 - **AE's difficulty lies in the coupling**: the parts pull on one another, so doing one part well on its own is not enough; everything has to hold at the same time when put together.
-- **Math olympiad problems chosen by real runs**: the math olympiad problems are newly set originals: the 12 most time-consuming were picked from the candidates by measured per-problem time, then 1 more combinatorics problem was added from the same candidate pool; from all unused candidates (including the two rounds of new problems in `调研/数学竞赛新题`), the two that took GPT 6.1 Sol longest to solve blind without tools were picked; four new problems adapted from research-level math samples were added and one was withdrawn; then six more originals that had passed blind tool-free testing and independent checking were added, 24 in all, ordered by difficulty with reference to the official test scores and the blind solving times.
+- We select and order the 24 math olympiad problems using completion times and performance in blind, tool-free trials.
 
 ### Answering
 

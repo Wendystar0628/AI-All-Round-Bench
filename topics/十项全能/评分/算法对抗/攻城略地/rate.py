@@ -88,7 +88,7 @@ def export_baselines(games, result, roster_path, output, require_formal=False):
     roster=json.loads(roster_path.read_text(encoding='utf-8-sig'))
     rows=roster['players'] if isinstance(roster,dict) else roster
     if len(rows)!=5 or {p['id'] for p in rows}!=set(result['ratings']):
-        raise ValueError('正式基线输出需要同一套五档名册和拟合结果')
+        raise ValueError('正式基线的五档名册与实力值必须一一对应')
     seeds={g['seed'] for g in games};expected=len(seeds)*10
     if len(games)!=expected or len({(g['seed'],tuple(sorted(g['labels']))) for g in games})!=expected:
         raise ValueError('循环赛必须每张图、每对恰好一局，不能换边重复或缺局')
@@ -110,7 +110,7 @@ def export_baselines(games, result, roster_path, output, require_formal=False):
         except ValueError:source_text=str(source.resolve())
         value=float(result['ratings'][p['id']])
         if opponents and value<=opponents[-1]['rating']:
-            raise ValueError('五档拟合实力值不是严格递增，不写正式基线')
+            raise ValueError('五档实力值必须严格递增，未写入正式基线')
         opponents.append(dict(id=p['id'],name=p.get('name',p['id']),rating=value,score=10 if i == 0 else 20*i,
                               source=source_text,defines=p.get('defines',{})))
     document=dict(schema='siege-baselines-v2',opponents=opponents,

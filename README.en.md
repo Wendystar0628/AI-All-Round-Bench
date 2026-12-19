@@ -120,7 +120,7 @@ Flagship models since replaced by newer generations come back to the exam room, 
 
 ## How Tests Run
 
-The [testing guide in Chinese](测试说明.md) covers hardware, setup, timing and retests. Each published topic’s `topics/<topic>/专题.json` lists the duration, deliverables and resources for each task. The brief specifies which tools and materials are allowed.
+The [replication guide (Chinese)](测试说明.md) covers setup, isolation, timing and grading. We use an RTX 4080 for ray tracing and an i7-14700KF for circuits. Hardware can change speedups and scores. Retest the baseline and submission on the same machine.
 
 ### Ground Rules
 
@@ -170,7 +170,7 @@ The platform prepares the materials, process isolation and agent environment. Ea
 
 <p align="center"><img src="assets/自述配图/grading-en.png" width="100%" alt="Grading tasks can run in parallel when resources allow. AI Decathlon combines scores and AI Decathlon Hard reports each task separately. Submissions, score sheets and costs are archived, and scores are published after confirmation."></p>
 
-For standard AI Decathlon tasks, programs check measurable results and graders assess the remaining criteria. For open design tasks, two AI graders score each item independently. Their scores are averaged item by item. See [Scoring](topics/十项全能/README.en.md#scoring).
+For AI Decathlon replications, GPT 6.1 Sol grades seven standard tasks. For the six design tasks, average the GPT 6.1 Sol and Claude Opus 5.5 scores item by item. See [Scoring](topics/十项全能/README.en.md#scoring).
 
 For AI Aesthetics, the team captures video and screenshots, selects stills and packages eligible works for download. An AI judge reviews each discipline. Once confirmed, the works go online for audience voting.
 

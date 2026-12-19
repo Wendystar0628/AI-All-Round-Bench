@@ -936,7 +936,7 @@ def _witnesses(geometry, definition):
                 pieces = [piece for e in expected for piece in visible_curve_overlap(e,c)]
             elif c['geom']=='polyline' and circle is not None:
                 # 斜投影的孔口以及与弯壁相交的孔口由 HLR 给出折线。
-                # 保留原始节点，沿观察射线核对前表面及有限圆柱，不拟合成真形圆。
+                # 直接用原始节点沿观察射线核对前表面及有限圆柱。
                 pts = np.asarray(c['points'])
                 lo2, hi2 = np.minimum(a,b)-radius-1e-4,np.maximum(a,b)+radius+1e-4
                 if np.all(pts.min(axis=0)>=lo2) and np.all(pts.max(axis=0)<=hi2):

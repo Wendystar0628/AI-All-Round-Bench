@@ -25,7 +25,7 @@
         ],
         [
           "Two kinds",
-          "Standard tasks deliver proofs, source code or disassembly routes and are scored by programs that check the answers; design tasks deliver web works or desktop projects that run as they are, graded once each by Claude Opus 5.5 and GPT 6.1 Sol and averaged."
+          "GPT 6.1 Sol checks proofs, source code, disassembly routes and model descriptions against the standard task guides. For design tasks, scores for each web or desktop project are averaged item by item across the GPT 6.1 Sol and Claude Opus 5.5 sheets."
         ],
         [
           "Total",
@@ -1156,7 +1156,7 @@
             "**Account**: the tested account is an ordinary one outside the administrators group; agents run with `bypassPermissions` (Claude Code) or `approvalPolicy=never` (Codex).",
             "**Logs**: session logs are moved where the tested account cannot read them once the session closes.",
             "**Browser MCP**: chrome-devtools-mcp, with a fresh temporary user-data folder each time.",
-            "**Machine**: answering and grading happen on the same machine: Windows 11, Intel Core i7-14700KF (8 performance cores + 12 efficiency cores, 28 logical processors), NVIDIA GeForce RTX 4080 (16 GB), 64 GB of memory."
+            "**Machine**: answering and grading happen on the same machine: Windows 11, Intel Core i7-14700KF (8 performance cores + 12 efficiency cores, 28 logical processors), NVIDIA GeForce RTX 4080 (16 GB), 64 GB of memory. Changing hardware can change ray tracing and circuit runtimes, speedups and scores. Rebuild and time the baseline and submission on the same machine under the same conditions."
           ]
         }
       ]
@@ -1268,7 +1268,7 @@
               ],
               [
                 "Graded version",
-                "Always grade the contents of the work folder when answering ends, regardless of git commits"
+                "Grade a copy of the work folder at submission. If the final ray tracing program scores zero, check up to three earlier versions in reverse chronological order and stop at the first positive score."
               ],
               [
                 "Web works",
@@ -1341,7 +1341,7 @@
               {
                 "ul": [
                   "Ray tracing: the baseline is a GPU renderer whose full source comes with the task; it and the submission run interleaved in the same evaluation, 5 times each, taking each minimum, on logical processors 16–27 at high priority. Timing runs from the start of `render()` to the synchronization after it, including scene preprocessing, tree building, GPU memory allocation, transfers and rendering.",
-                  "Circuits: the baseline is a general optimized solution written by the task setter, its code not public; it and the submission run interleaved, 3 times each, taking the median, on logical processors 0–15 at high priority; only the wall-clock time of the single call to `simulate()` counts.",
+                  "Circuits: the baseline is a general optimized solution written by the task setter, with source reserved for grading; it and the submission run interleaved, 3 times each, taking the median, on logical processors 0–15 at high priority; only the wall-clock time of the single call to `simulate()` counts.",
                   "Ray tracing has one performance input, $s=R/C$; $c$ is the average image verdict of the 5 timed runs and $h$ that of the 12 hidden correctness inputs (pass 1, slightly out of tolerance 0.5, fail or crash 0). For circuits, $R_i$ and $C_i$ are the baseline and submission times on input $i$, $s_i=R_i/C_i$, and $k$ is the number of correctness inputs passed. Both tasks interpolate the anchors $(a_m,p_m)$ on a log scale, written $f$."
                 ]
               },
@@ -1358,6 +1358,8 @@
                   "num": "rest",
                   "head": [
                     "Ray tracing $s$",
+                    "0.2",
+                    "0.5",
                     "1",
                     "2",
                     "4",
@@ -1369,6 +1371,8 @@
                     [
                       "Score",
                       "0",
+                      "5",
+                      "12",
                       "22",
                       "50",
                       "70",
@@ -1451,7 +1455,7 @@
                 "ul": [
                   "The submission plays five tiers of opponents, one all-round program per tier with a fixed amount of computation. On each of 96 hidden maps it plays one game against each tier, seats alternating by map order (the submission is player A on odd maps and B on even ones): 96 games per tier, 480 in all.",
                   "A win scores 1, a draw 0.5 and a loss 0. A game is lost if the program crashes, exits abnormally or gives no orders within 5 seconds of wall time in some turn; a turn over 50 ms of CPU time only counts as a turn with no orders.",
-                  "Before testing the five opponents play a round robin on the same 96 maps, and a Bradley–Terry fit gives their Elo-scale ratings $R_1<\\dots<R_5$, which are then frozen. The submission's rating $r$ is the value at which its expected total score over the 480 games equals its actual total, clamped to $[R_1-200,\\ R_5+200]$; $R_{(j)}$ and $s_j$ are game $j$'s opponent rating and score.",
+                  "All submissions use the same five fixed ratings $R_1<\\dots<R_5$. The submission's rating $r$ is the value at which its expected total score over the 480 games equals its actual total, clamped to $[R_1-200,\\ R_5+200]$; $R_{(j)}$ and $s_j$ are game $j$'s opponent rating and score.",
                   "Let $R_0=R_1-200$ and $R_6=R_5+200$. $r$ equal to $R_0$–$R_6$ scores 0, 10, 20, 40, 60, 80 and 100 (written $P_0$–$P_6$), interpolated linearly in rating between neighbouring anchors; $r\\le R_0$ scores 0 and $r\\ge R_6$ scores 100. Matching the strongest tier is 80; full marks take a rating 200 above it."
                 ]
               },
@@ -1583,16 +1587,16 @@
         "deliver": "Lean proofs, olympiad solutions, CUDA or C++ source, a C++ game-playing program, Luban lock routes, part model descriptions",
         "time": "60 minutes",
         "grader": [
-          "Programs that check the answers",
-          "Compilers, checkers and evaluation scripts give the scores"
+          "GPT 6.1 Sol applies each rubric",
+          "Compilers, checkers and scripts verify measurable results"
         ],
         "scoring": "Compile checks, IMO-style marking, anchor tables, speedups, game ratings, disassembly steps, surface match"
       },
       "des": {
-        "deliver": "Web works (run by double-clicking index.html) or a Windows desktop project",
+        "deliver": "Web works (serve index.html locally) or a Windows desktop project",
         "time": "90 or 100 minutes, physics and AE 60 minutes",
         "grader": [
-          "Claude Opus 5.5 and GPT 6.1 Sol each grade; items are averaged"
+          "Average the Claude Opus 5.5 and GPT 6.1 Sol sheets item by item"
         ],
         "scoring": "Every item scored directly within its points, adding up to 100"
       }
@@ -1771,7 +1775,7 @@
         "title": "From rating to score",
         "axis": "Rating r (Elo scale: 10 times stronger is 400 higher)",
         "unit": "points",
-        "note": "The five tiers' ratings R₁–R₅ come from a Bradley–Terry fit of their round robin on the same 96 maps and are frozen before testing. The bot's rating r is the value at which its expected total score over the 480 games, Σ 1 / (1 + 10^((R − r)/400)), equals its actual total, clamped to R₁ − 200 … R₅ + 200. R₁ − 200 scores 0; between neighbouring anchors the score is interpolated linearly in rating, to one decimal; matching tier 5 scores 80, and full marks take 200 more. A crash, an abnormal exit or no orders within 5 seconds of wall time in a turn loses that game."
+        "note": "All submissions use the same five opponent ratings R₁–R₅. The bot's rating r is the value at which its expected total score over the 480 games, Σ 1 / (1 + 10^((R − r)/400)), equals its actual total, clamped to R₁ − 200 … R₅ + 200. R₁ − 200 scores 0; between neighbouring anchors the score is interpolated linearly in rating, to one decimal; matching tier 5 scores 80, and full marks take 200 more. A crash, an abnormal exit or no orders within 5 seconds of wall time in a turn loses that game."
       },
       "tools": {
         "eyebrow": "Rules",
@@ -2664,7 +2668,7 @@
           "exText": "Example: puzzle 06 takes twice B and keeps the floor, 12 × 0.6 = 7.2; puzzle 07 completes only its first separation, which takes the reference 19 of its 42 steps, and earns 18 × 0.5 × 19/42 ≈ 4.07; the 8 puzzles total 45.87.",
           "foot": [
             "Scores 0",
-            "puzzles with no separation completed; a whole submission that searched, simulated or used a solver by program"
+            "puzzles with no completed separation and puzzles affected by unauthorized search, simulation or solver use"
           ]
         },
         "drawing": {
@@ -2701,7 +2705,7 @@
           "exText": "Example: question 05 has F=0.9/0.99, combined 0.918, earning 3.25; question 16 has 0.6/0.8, combined 0.64, earning 2.84.",
           "foot": [
             "Zero credit",
-            "Missing/unbuildable files score zero for that question; prohibited dimensional/geometric computation, bulk previews or tool edits invalidate the entire submission. Merely displaying or organizing JSON is allowed."
+            "Missing files, invalid solids and documented violations score zero for the affected problems. Catalog sorting, measuring drawings and previewing multiple problems with the supplied tool are allowed."
           ],
           "w": [
             3.5,
