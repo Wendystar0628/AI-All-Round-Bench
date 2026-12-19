@@ -71,6 +71,41 @@ def scores(result, spec, role):
     return out
 
 
+def estimate_gap(spec, rates, total):
+    """Return the Opus minus Sol gap, choosing exactly one calibration."""
+    items = spec['items']
+    lo, hi = spec['sol_range']
+    bounded = min(hi, max(lo, total))
+    local = spec.get('estimate')
+    if local:
+        method = local['method']
+        if method == 'ae_item_contrast' and spec['key'] == 'ae-editor':
+            width = local['width']
+
+            def contrast(key):
+                return math.fsum(v['max'] * min(width, max(-width, rates[key] - rates[j]))
+                                 for j, v in items.items()) / 100
+
+            delta = local['offset'] + local['slope'] * (bounded - 65) / 25
+            delta += math.fsum(v['max'] * v['contrast'] * contrast(k) for k, v in items.items())
+        elif method == 'os_shortfall' and spec['key'] == 'nested-os':
+            gap = math.fsum(v['max'] * max(0., local['cutoff'] - rates[k]) for k, v in items.items())
+            delta = local['offset'] + local['slope'] * min(gap, local['limit'])
+        elif method == 'jelly_median_hinge' and spec['key'] == 'jelly-tank':
+            delta = local['offset'] + local['slope'] * max(0., bounded - local['pivot'])
+        else:
+            raise ValueError('逐题参数与题目不匹配')
+        return min(total, max(-total, delta))
+    if spec['key'] in ('ae-editor','nested-os','jelly-tank'):
+        raise ValueError('缺少逐题参数，请使用与脚本配套的 opus_fit.json')
+    variance = math.fsum(v['max'] * (rates[k] - total / 100) ** 2
+                         for k, v in items.items()) / 100
+    z = (bounded - 65) / 25
+    a, b, c, d = spec['coefficients']
+    delta = a + b*z + c*z*z + d*variance
+    return delta * total / lo if total < lo else delta
+
+
 def predict(sol, spec):
     """按题估计总分差，再将各分项投影到这个总分。仅使用同题 Sol 实测分。"""
     items = spec['items']
@@ -78,14 +113,7 @@ def predict(sol, spec):
     if not total:
         return dict.fromkeys(items, 0.0)
     rates = {k: sol[k] / v['max'] for k, v in items.items()}
-    variance = math.fsum(v['max'] * (rates[k] - total / 100) ** 2
-                         for k, v in items.items()) / 100
-    lo, hi = spec['sol_range']
-    z = (min(hi, max(lo, total)) - 65) / 25
-    a, b, c, d = spec['coefficients']
-    delta = a + b*z + c*z*z + d*variance
-    if total < lo:
-        delta *= total / lo
+    delta = estimate_gap(spec, rates, total)
     # 没有任何实测得分的分项不补分。其他分项只在各自满分内调整。
     free = {k: v for k, v in items.items() if sol[k] > 0}
     target = min(sum(v['max'] for v in free.values()), max(0.0, total + delta))
@@ -124,8 +152,13 @@ def combine(spec, version, sol_result, opus_result=None):
                   **parts(math.fsum(sol.values()), math.fsum(peer.values())))
     if not measured:
         lo, hi = spec['sol_range']
+        local = spec.get('estimate')
         result['fit'] = dict(version=version, synthetic=True, source_grader='codex',
+                             task_key=spec['key'], scope='task' if local else 'shared',
+                             calibration=local['method'] if local else 'base',
                              error_p90=spec['error_p90'], extrapolation=not lo <= result['sol'] <= hi)
+        if local:
+            result['fit']['error_mae'] = spec['error_mae']
     result['items'] = [dict(name=k, max=v['max'], **parts(sol[k], peer[k]))
                        for k, v in spec['items'].items()]
     return result
