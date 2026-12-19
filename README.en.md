@@ -170,7 +170,7 @@ The platform prepares the materials, process isolation and agent environment. Ea
 
 <p align="center"><img src="assets/自述配图/grading-en.png" width="100%" alt="Grading tasks can run in parallel when resources allow. AI Decathlon combines scores and AI Decathlon Hard reports each task separately. Submissions, score sheets and costs are archived, and scores are published after confirmation."></p>
 
-For AI Decathlon replications, GPT 6.1 Sol grades seven standard tasks. For the six design tasks, average the GPT 6.1 Sol and Claude Opus 5.5 scores item by item. See [Scoring](topics/十项全能/README.en.md#scoring).
+GPT 6.1 Sol grades the seven standard tasks. For the six design tasks, we strongly recommend independent reviews by Claude Opus 5.5 and Sol, averaged per item. If Opus is unavailable, use the [scoring guide](topics/十项全能/评分/README.md) to estimate its scores from Sol’s item scores and label them separately.
 
 For AI Aesthetics, the team captures video and screenshots, selects stills and packages eligible works for download. An AI judge reviews each discipline. Once confirmed, the works go online for audience voting.
 

@@ -26,7 +26,7 @@
 - **Who is tested**: the model together with its own agent tooling, such as Claude Code or Codex; reasoning effort defaults to `xhigh`.
 - **How**: each task gets a new session and 60–100 minutes of independent work. Nobody answers questions, and the session is stopped as soon as time is up. The general run flow, resuming and isolation are described in the [platform README](../../README.en.md#how-tests-run).
 - **Two kinds of task**: 6 open design tasks, which deliver web works or desktop projects that run as they are; 7 standard-judged tasks, which deliver proofs, source code, game-playing programs, disassembly routes or model descriptions.
-- See the [replication guide (Chinese)](../../测试说明.md) for setup and grading. GPT 6.1 Sol checks standard tasks. Design tasks use the average of GPT 6.1 Sol and Claude Opus 5.5 scores for each item.
+- See the [replication guide (Chinese)](../../测试说明.md) for setup and grading. GPT 6.1 Sol checks standard tasks. For design tasks, we strongly recommend independent reviews by Claude Opus 5.5 and Sol, averaged per item. If Opus is unavailable, follow the [scoring guide](评分/README.md) to estimate its scores.
 - **Total**: each task is converted to a 0–100 score, and the weighted sum gives the model's total.
 
 <p align="center"><img src="assets/readme/overview-how.png" width="100%" alt="How one task is tested: four steps (receive the statement, work independently, stop at time, grade and combine), and a comparison of standard-judged and open design tasks"></p>
@@ -547,7 +547,7 @@ $$
 <details>
 <summary>Grading failures and precision</summary>
 
-- If only one main grader's result is valid for a design task, the main items use that grader's scores.
+- When only a complete Sol review is available, [estimate Opus scores from the individual items](评分/README.md#只有-sol-时如何拟合). Keep estimates separate from actual scores. Once an independent Opus review is available, use it in place of the estimate.
 - A failed grading stage is retried at most once. A task still missing a required stage after the retry gets no task score, and the remaining items are not scaled up; it counts as 0 in the model's total for now and is marked provisional.
 - Items, task scores and totals keep one decimal place; weights use exact values and are not rounded.
 

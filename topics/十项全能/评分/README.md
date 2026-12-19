@@ -5,7 +5,8 @@
 ## 评分分工
 
 - 7 道标准题用 GPT 6.1 Sol，填写 `评分表_6.1Sol.md`。两道数学题用 `xhigh`，其余用 `high`。
-- 6 道主动设计题复测用 GPT 6.1 Sol 和 Claude Opus 5.5，均为 `high`。两位分别操作交卷副本，独立填写 `评分表_6.1Sol.md` 和 `评分表_Opus5.5.md`，逐项给分并记录依据。
+- 6 道主动设计题由 GPT 6.1 Sol 打分，**强烈建议同时使用 Claude Opus 5.5 独立实评**。两位均用 `high`，各自操作同一份交卷的独立副本，互不查看对方结果，分别填写 `评分表_6.1Sol.md` 和 `评分表_Opus5.5.md`。
+- **只有确实无法使用 Opus 5.5 时，才推荐从完整的 Sol 分项拟合 Opus 分数。** 拟合不能提供独立评审意见。Sol 缺项时先补评，不能只用总分估算。
 
 ## 评分入口
 
@@ -25,4 +26,23 @@
 
 ## 计分与总分
 
-标准题采用 Sol 核验的结果。设计题逐项取两份评分的平均再相加，仅一份有效时注明原因。各题折成百分制，按 `weight` 加权。十类各占 10%，共 13 题，详见[打分机制](../README.md#打分机制)。
+标准题采用 Sol 核验的结果。设计题逐项取 Sol 和 Opus 的平均再相加。各题折成百分制，按 `weight` 加权。十类各占 10%，共 13 题，详见[打分机制](../README.md#打分机制)。
+
+## 只有 Sol 时如何拟合
+
+在本目录用 Python 3.12 运行[评分脚本](opus_fit.py)，无需安装依赖。将 `harbor` 换成[专题清单](../专题.json)中的设计题 `key`，文件名换成填好的原始评分表路径。也可输入 `result.json`，需含 `complete: true` 和 `items` 列表，每项有 `name`、`max`、`score`。
+
+```sh
+python opus_fit.py --task harbor --sol 评分表_6.1Sol.md --output 拟合结果.json
+python opus_fit.py --task harbor --sol 评分表_6.1Sol.md --opus 评分表_Opus5.5.md --output 实测结果.json
+```
+
+有 Opus 实评就用第二条命令，跳过拟合。分项和总分均记录 Sol 实测 `sol`、Opus 实测 `opus_measured`、Opus 拟合 `opus_fitted` 和合成分 `combined`。两列 Opus 只取一列，另一列为 `null`。拟合结果标记 `score_source=fitted` 和 `fit.version`。补齐实评后以实测结果为准。
+
+### 拟合算法
+
+[参数](opus_fit.json)来自 121 对同题同卷的 Sol 与 Opus 实评，拟合分不参与训练。同题内每个基础型号等权，用带岭惩罚的 Huber 回归估计总分差。按模型系列留一回测，Opus 百分制总分的平均绝对误差为 3.55 分。
+
+1. 令分项满分为 `mᵢ`，Sol 得分为 `sᵢ`，得分率 `rᵢ = sᵢ/mᵢ`。计算 `S = Σsᵢ` 和 `V = Σmᵢ(rᵢ − S/100)²/100`。
+2. 读取本题 `sol_range = [L,U]` 和 `coefficients = [a,b,c,d]`。取 `z = (clip(S,L,U) − 65)/25`，预测分差 `Δ = a + bz + cz² + dV`。若 `S < L`，将 `Δ` 乘以 `S/L`。
+3. 零分项保持零分。其余分项估为 `mᵢ × clip(rᵢ + biasᵢ + slopeᵢ × (rᵢ − S/100) + λ, 0, 1)`。用二分法求统一偏移量 `λ`，使合计等于 `S + Δ`，目标限在 0 到非零分项满分之和之间。
