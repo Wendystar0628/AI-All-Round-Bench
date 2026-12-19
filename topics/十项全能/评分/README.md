@@ -32,7 +32,7 @@
 
 ### 拟合与实评相差多少
 
-**v5.1 用拟合代替 Opus 实评时，单题合成分平均相差 1.65 分，最大相差 6.20 分。** 用 121 对同题同卷的实评按模型系列留一回测。每次用其余系列训练，预测留出的系列。新作品的误差可能更大。
+**用拟合代替 Opus 实评时，单题合成分平均相差 1.65 分，最大相差 6.20 分。** 用 121 对同题同卷的实评按模型系列留一回测。每次用其余系列训练，预测留出的系列。新作品的误差可能更大。
 
 | 相对实评的绝对误差（满分 100 分） | 平均值 | 第 90 百分位 | 最大值 |
 |---|---:|---:|---:|
@@ -41,7 +41,7 @@
 
 ### 三道题的独立估分
 
-这三题各自只用本题的实评数据估分。Opus 给分高于 Sol 时，拟合容易低估。
+这三题分别按[独立公式](#拟合算法)估分，参数只用本题的实评数据训练。Opus 给分高于 Sol 时，拟合容易低估。
 
 - **AE 风味动效设计编辑器**中，常用操作顺畅但复杂图层组合仍有缺陷时，Opus 有时给分更高。
 - **操作系统嵌套**中，桌面功能可用但底层机制尚不完整时，两位评委对完成度的判断容易不同。
@@ -49,7 +49,7 @@
 
 ### 复测命令
 
-在本目录用 Python 3.12 运行[评分脚本](opus_fit.py)，无需安装依赖。将 `harbor` 换成[专题清单](../专题.json)中的设计题 `key`，文件名换成填好的原始评分表路径。也可输入 `result.json`，需含 `complete: true` 和 `items` 列表，每项有 `name`、`max`、`score`。
+在本目录用 Python 运行[评分脚本](opus_fit.py)，无需安装依赖。将 `harbor` 换成[专题清单](../专题.json)中的设计题 `key`，文件名换成填好的原始评分表路径。也可输入 `result.json`，需含 `complete: true` 和 `items` 列表，每项有 `name`、`max`、`score`。
 
 ```sh
 python opus_fit.py --task harbor --sol 评分表_6.1Sol.md --output 拟合结果.json
@@ -58,7 +58,7 @@ python opus_fit.py --task harbor --sol 评分表_6.1Sol.md --opus 评分表_Opus
 
 提供 Opus 实评时直接合成。分项和总分都记录 Sol 实测 `sol`、Opus 实测 `opus_measured`、Opus 拟合 `opus_fitted` 和合成分 `combined`。两列 Opus 只取一列，另一列为 `null`。补齐实评后以实测结果为准。
 
-所有估分标记 `score_source=fitted` 和 `fit.version`。三题独立估分另标 `fit.scope=task`，用 `fit.task_key`、`fit.calibration`、`fit.error_mae` 分别记录题目、方法和本题回测误差。
+所有估分标记 `score_source=fitted`。三题独立估分另标 `fit.scope=task`，用 `fit.task_key`、`fit.calibration`、`fit.error_mae` 分别记录题目、方法和本题回测误差。
 
 ### 拟合算法
 
@@ -72,4 +72,6 @@ python opus_fit.py --task harbor --sol 评分表_6.1Sol.md --opus 评分表_Opus
 
 其余三题读取 `coefficients = [a,b,c,d]`，用 `Δ = a + bz + cz² + dV`，其中 `V = Σmᵢ(rᵢ − S/100)²/100`。若 `S < L`，将 `Δ` 乘以 `S/L`。
 
-分项合成时零分项保持零分。其余分项估为 `mᵢ × clip(rᵢ + biasᵢ + slopeᵢ × (rᵢ − S/100) + λ, 0, 1)`。二分求 `λ`，使合计等于 `S + Δ`，目标限在 0 到非零分项满分之和之间。
+令 `M` 为 Sol 得分大于零的各分项满分之和。Opus 拟合分 `P = clip(S + Δ, 0, M)`，单题合成分为 `(S + P)/2`。
+
+Sol 零分项保持零分。其余分项估为 `mᵢ × clip(rᵢ + biasᵢ + slopeᵢ × (rᵢ − S/100) + λ, 0, 1)`。二分求 `λ`，使分项合计等于 `P`。
