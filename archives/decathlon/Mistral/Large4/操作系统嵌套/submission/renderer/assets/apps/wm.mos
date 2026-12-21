@@ -1,0 +1,288 @@
+// ============================================================
+// wm.mos —— 子系统窗口管理程序（由内核启动的普通程序）
+// 负责：桌面图标、开始菜单、任务栏、窗口的创建/移动/缩放/最小化/最大化/关闭、
+// 层叠次序、焦点与命中判断、把输入分发到对应应用进程。
+// 修改本程序（如层叠规则、焦点规则）并重启子系统后，桌面按新规则运行。
+// ============================================================
+
+var wins = {};          // winId -> {id, app, appPid, title, x,y,w,h, z, state, focused}
+var winSeq = 1;
+var zSeq = 10;
+var icons = [
+  { id: "files", label: "文件管理器", app: "/Apps/files.mos", glyph: "🗂" },
+  { id: "editor", label: "程序编辑器", app: "/Apps/editor.mos", glyph: "📝" },
+  { id: "tasks", label: "进程管理器", app: "/Apps/tasks.mos", glyph: "⚙" },
+  { id: "player", label: "三维播放器", app: "/Apps/player.mos", glyph: "🎬" },
+  { id: "charts", label: "图表工作台", app: "/Apps/charts.mos", glyph: "📊" },
+  { id: "term", label: "终端", app: "/Apps/term.mos", glyph: "⌨" },
+  { id: "sysmgr", label: "系统管理", app: "sysmgr", glyph: "🖥" }
+];
+var selIcon = "";
+var startOpen = false;
+var dragWin = "";
+var dragDX = 0;
+var dragDY = 0;
+var sysPanel = null;
+var cascade = 0;
+
+func emitAll() {
+  emitDesktop();
+  emitWins();
+}
+
+func emitDesktop() {
+  var ic = [];
+  for (var i = 0; i < len(icons); i++) {
+    var icn = icons[i];
+    push(ic, { tag: "div", cls: "dicon" + (selIcon == icn.id ? " sel" : ""), testid: "desktop-icon", appid: icn.app == "sysmgr" ? "sysmgr" : icn.id, iconid: icn.id,
+      children: [ { tag: "div", cls: "glyph", text: icn.glyph }, { tag: "div", text: icn.label } ] });
+  }
+  var children = [ { tag: "div", cls: "desktop-icons", children: ic } ];
+  if (startOpen) {
+    var items = [];
+    for (var j = 0; j < len(icons); j++) {
+      push(items, { tag: "div", cls: "start-item", testid: "launch-" + icons[j].id, iconid: icons[j].id,
+        children: [ { tag: "div", cls: "glyph", text: icons[j].glyph }, { tag: "div", text: icons[j].label } ] });
+    }
+    push(children, { tag: "div", cls: "start-menu", testid: "start-menu", children: [ { tag: "div", cls: "search", text: "搜索应用…" } ].concat(items) });
+  }
+  // 任务栏
+  var titems = [];
+  var wl = winList();
+  for (var k = 0; k < len(wl); k++) {
+    var w = wl[k];
+    if (w.state == "min") {
+      push(titems, { tag: "button", cls: "task-item", testid: "taskbar-item", winid: w.id, text: w.title });
+    } else {
+      push(titems, { tag: "button", cls: "task-item" + (w.focused ? " active" : ""), testid: "taskbar-item", winid: w.id, text: w.title });
+    }
+  }
+  var info = K.sysInfo();
+  push(children, { tag: "div", cls: "taskbar", testid: "taskbar", children: [
+    { tag: "button", cls: "start-btn", testid: "start-toggle", text: "⊞" },
+    { tag: "div", cls: "task-items", children: titems },
+    { tag: "div", cls: "tray", children: [
+      { tag: "button", cls: "tray-btn", testid: "widgets-toggle", text: "🧩" },
+      { tag: "button", cls: "tray-btn", testid: "notifications-toggle", text: "🔔" },
+      { tag: "span", cls: "clock", testid: "sys-clock", text: str(num(info.clock)) + "s" }
+    ] }
+  ] });
+  K.emit("desktop", { tag: "div", cls: "desktop-overlay", children: children });
+}
+
+func winList() {
+  var out = [];
+  var ks = keys(wins);
+  for (var i = 0; i < len(ks); i++) { push(out, wins[ks[i]]); }
+  // 按 z 排序
+  for (var a = 0; a < len(out); a++) {
+    for (var b = a + 1; b < len(out); b++) {
+      if (out[b].z > out[a].z) { var tmp = out[a]; out[a] = out[b]; out[b] = tmp; }
+    }
+  }
+  return out;
+}
+
+func emitWins() {
+  var wl = winList();
+  var out = [];
+  for (var i = 0; i < len(wl); i++) {
+    var w = wl[i];
+    push(out, { id: w.id, app: w.app, title: w.title, x: w.x, y: w.y, w: w.w, h: w.h, z: w.z, state: w.state, focused: w.focused });
+  }
+  K.emit("wins", { list: out });
+}
+
+func openApp(app, arg) {
+  var id = "w" + str(winSeq);
+  winSeq = winSeq + 1;
+  var label = app;
+  for (var i = 0; i < len(icons); i++) { if (icons[i].app == app) { label = icons[i].label; } }
+  if (app == "sysmgr") {
+    // 系统管理面板由 wm 自己绘制
+    var w = { id: id, app: "sysmgr", appPid: 0, title: "系统管理", x: 60 + cascade * 30, y: 50 + cascade * 26, w: 430, h: 360, z: zSeq, state: "normal", focused: true };
+    cascade = (cascade + 1) % 6;
+    zSeq = zSeq + 1;
+    wins[id] = w;
+    unFocusAll();
+    w.focused = true;
+    renderSysPanel(id);
+  } else {
+    var pid = K.spawn(app, arg);
+    if (pid < 0) { K.notify("无法启动应用: " + app); return; }
+    var w2 = { id: id, app: app, appPid: pid, title: label, x: 60 + cascade * 30, y: 50 + cascade * 26, w: 560, h: 380, z: zSeq, state: "normal", focused: true };
+    cascade = (cascade + 1) % 6;
+    zSeq = zSeq + 1;
+    wins[id] = w2;
+    unFocusAll();
+    w2.focused = true;
+    K.send(pid, { type: "open", win: id, arg: arg, rect: { x: w2.x, y: w2.y, w: w2.w, h: w2.h } });
+  }
+  emitAll();
+}
+
+func unFocusAll() {
+  var ks = keys(wins);
+  for (var i = 0; i < len(ks); i++) { wins[ks[i]].focused = false; }
+}
+
+func focusWin(id) {
+  if (!has(wins, id)) { return; }
+  unFocusAll();
+  wins[id].focused = true;
+  wins[id].z = zSeq;
+  zSeq = zSeq + 1;
+}
+
+func renderSysPanel(id) {
+  var r = K.sysctl({ cmd: "list" });
+  var rows = [];
+  if (r.ok and has(r, "children")) {
+    var ch = r.children;
+    for (var i = 0; i < len(ch); i++) {
+      var c = ch[i];
+      var st = c.state;
+      if (c.kernelError != null) { st = "内核错误"; }
+      push(rows, { tag: "div", cls: "row", style: "justify-content:space-between;margin:3px 0", children: [
+        { tag: "span", text: c.name + "  [" + st + " t=" + str(num(c.clock)) + "s]" },
+        { tag: "span", children: [
+          btn("pause", "暂停", c.id, st != "paused"),
+          btn("resume", "继续", c.id, st != "running"),
+          btn("step", "单步", c.id, true),
+          btn("restart", "重启", c.id, true),
+          btn("snap", "快照", c.id, true),
+          btn("close", "关闭", c.id, true)
+        ] }
+      ] });
+    }
+  }
+  var view = { tag: "div", style: "padding:10px;font-size:12px;color:#eee;display:flex;flex-direction:column;gap:6px", children: [
+    { tag: "div", text: "直属子系统（父系统拨付上限由任务管理器调整）", style: "color:#9aa0b8" },
+    btn("new", "新建子系统", "", true)
+  ].concat(rows) };
+  K.emit("win:" + id, view);
+}
+
+func btn(kind, label, target, enabled) {
+  return { tag: "button", cls: "btn", testid: "system-" + kind, target: target, text: label, disabled: !enabled };
+}
+
+func handle(ev) {
+  var k = ev.kind;
+  if (ev.type == "tick") {
+    emitDesktop();
+    return;
+  }
+  if (k == "icondbl") {
+    selIcon = ev.iconid;
+    for (var i = 0; i < len(icons); i++) { if (icons[i].id == ev.iconid) { openApp(icons[i].app, ev.arg); } }
+    startOpen = false;
+    emitAll();
+  } else if (k == "iconclick") {
+    selIcon = ev.iconid;
+    emitDesktop();
+  } else if (k == "start") {
+    startOpen = !startOpen;
+    emitDesktop();
+  } else if (k == "startlaunch") {
+    startOpen = false;
+    for (var j = 0; j < len(icons); j++) { if (icons[j].id == ev.iconid) { openApp(icons[j].app, null); } }
+  } else if (k == "taskbar") {
+    if (!has(wins, ev.winid)) { return; }
+    var w = wins[ev.winid];
+    if (w.state == "min") { w.state = "normal"; }
+    focusWin(ev.winid);
+    emitAll();
+  } else if (k == "tb-down") {
+    dragWin = ev.winid;
+    var w2 = wins[ev.winid];
+    dragDX = num(ev.x) - w2.x;
+    dragDY = num(ev.y) - w2.y;
+    focusWin(ev.winid);
+    emitAll();
+  } else if (k == "tb-move") {
+    if (dragWin != "" and has(wins, dragWin)) {
+      var w3 = wins[dragWin];
+      if (w3.state == "max") { w3.state = "normal"; w3.w = w3.w / 2; }
+      w3.x = num(ev.x) - dragDX;
+      w3.y = num(ev.y) - dragDY;
+      emitWins();
+    }
+  } else if (k == "tb-up") {
+    dragWin = "";
+  } else if (k == "snap") {
+    if (has(wins, ev.winid)) {
+      var w4 = wins[ev.winid];
+      var area = ev.area;
+      if (ev.side == "left") { w4.x = area.x; w4.y = area.y; w4.w = area.w / 2; w4.h = area.h; }
+      else if (ev.side == "right") { w4.x = area.x + area.w / 2; w4.y = area.y; w4.w = area.w / 2; w4.h = area.h; }
+      else if (ev.side == "max") { w4.x = area.x; w4.y = area.y; w4.w = area.w; w4.h = area.h; }
+      w4.state = "normal";
+      emitWins();
+    }
+  } else if (k == "win-down") {
+    focusWin(ev.winid);
+    emitAll();
+  } else if (k == "win-btn") {
+    if (!has(wins, ev.winid)) { return; }
+    var w5 = wins[ev.winid];
+    if (ev.btn == "min") { w5.state = "min"; w5.focused = false; }
+    else if (ev.btn == "max") {
+      if (w5.state == "max") { w5.state = "normal"; }
+      else { w5.state = "max"; w5.px = w5.x; w5.py = w5.y; w5.pw = w5.w; w5.ph = w5.h; w5.x = ev.area.x; w5.y = ev.area.y; w5.w = ev.area.w; w5.h = ev.area.h; }
+    } else if (ev.btn == "restore") {
+      w5.state = "normal"; w5.x = w5.px; w5.y = w5.py; w5.w = w5.pw; w5.h = w5.ph;
+    } else if (ev.btn == "close") {
+      if (w5.appPid > 0) { K.kill(w5.appPid); }
+      deleteKey(wins, ev.winid);
+    }
+    focusTop();
+    emitAll();
+  } else if (k == "resize") {
+    if (has(wins, ev.winid)) {
+      var w6 = wins[ev.winid];
+      w6.w = w6.w + num(ev.dx);
+      w6.h = w6.h + num(ev.dy);
+      if (w6.w < 240) { w6.w = 240; }
+      if (w6.h < 160) { w6.h = 160; }
+      emitWins();
+    }
+  } else if (k == "content") {
+    // 转发到对应应用进程
+    if (has(wins, ev.winid)) {
+      var w7 = wins[ev.winid];
+      if (w7.appPid > 0) {
+        K.send(w7.appPid, { type: "ui", win: ev.winid, ev: ev.ev });
+      }
+    }
+  } else if (k == "launch") {
+    openApp(ev.app, ev.arg);
+  } else if (k == "syscmd") {
+    var cmd = { cmd: ev.cmd };
+    if (has(ev, "target")) { cmd.target = ev.target; }
+    if (has(ev, "value")) { cmd.value = ev.value; }
+    K.sysctl(cmd);
+    if (has(wins, ev.winid)) { renderSysPanel(ev.winid); }
+    emitAll();
+  }
+}
+
+func focusTop() {
+  var wl = winList();
+  if (len(wl) > 0) {
+    // 顶层可见窗口获得焦点
+    var top = null;
+    for (var i = 0; i < len(wl); i++) { if (wl[i].state != "min") { top = wl[i]; break; } }
+    if (top != null) { unFocusAll(); top.focused = true; }
+  }
+}
+
+func main() {
+  emitAll();
+  while (true) {
+    var m = K.recv();
+    handle(m);
+  }
+}
+
+main();

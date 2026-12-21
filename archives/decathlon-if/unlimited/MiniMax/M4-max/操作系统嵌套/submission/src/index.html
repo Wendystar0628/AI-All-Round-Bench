@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Nested OS</title>
+<style>
+:root {
+  --accent: #4f8cff;
+  --accent-2: #7c5cff;
+  --panel: rgba(20, 28, 48, 0.86);
+  --panel-solid: #18213a;
+  --line: rgba(255, 255, 255, 0.12);
+  --text: #e9eefb;
+  --sub: #9fb0d4;
+  --win-bg: #f6f8fc;
+  --win-text: #1c2436;
+  --radius: 10px;
+  --font: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --mono: "Cascadia Mono", "Consolas", "Microsoft YaHei", monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1020; font-family: var(--font); color: var(--text); user-select: none; }
+#root { position: fixed; inset: 0; overflow: hidden; }
+#desktop { position: absolute; inset: 0; overflow: hidden; }
+#wallpaper { position: absolute; inset: 0; background-size: cover; background-position: center; }
+#wallpaper::after { content: ""; position: absolute; inset: 0; background: radial-gradient(1200px 700px at 78% 22%, rgba(255,255,255,0.10), transparent 60%); }
+#icons { position: absolute; left: 14px; top: 14px; display: flex; flex-direction: column; gap: 6px; }
+.desk-icon { width: 86px; padding: 8px 4px; border-radius: 8px; text-align: center; cursor: default; border: 1px solid transparent; }
+.desk-icon:hover { background: rgba(255,255,255,0.10); }
+.desk-icon.sel { background: rgba(120,160,255,0.28); border-color: rgba(160,200,255,0.5); }
+.desk-icon .ic { width: 44px; height: 44px; margin: 0 auto 4px; border-radius: 11px; display: flex; align-items: center; justify-content: center;
+  font-size: 22px; color: #fff; background: linear-gradient(140deg, var(--accent), var(--accent-2)); box-shadow: 0 6px 14px rgba(0,0,0,0.28); }
+.desk-icon .lb { font-size: 12px; color: #eef3ff; text-shadow: 0 1px 3px rgba(0,0,0,0.7); word-break: break-all; }
+
+#windows { position: absolute; inset: 0; pointer-events: none; }
+.app-window { position: absolute; pointer-events: auto; background: var(--win-bg); color: var(--win-text); border-radius: var(--radius);
+  box-shadow: 0 18px 48px rgba(0,0,0,0.45), 0 0 0 1px rgba(10,20,40,0.5); display: flex; flex-direction: column; overflow: hidden; }
+.app-window.min { display: none; }
+.app-window.active { box-shadow: 0 24px 60px rgba(0,0,0,0.55), 0 0 0 1px rgba(10,20,40,0.6); }
+.titlebar { height: 30px; min-height: 30px; display: flex; align-items: center; padding: 0 6px 0 10px; background: linear-gradient(180deg, #dfe6f5, #cfd8ea);
+  border-bottom: 1px solid #b9c3d8; cursor: default; }
+.app-window.active .titlebar { background: linear-gradient(180deg, var(--accent), var(--accent-2)); border-bottom-color: rgba(0,0,0,0.2); }
+.titlebar .ticon { width: 18px; height: 18px; border-radius: 5px; background: rgba(255,255,255,0.35); display: flex; align-items: center; justify-content: center; font-size: 12px; color: #fff; margin-right: 8px; }
+.titlebar .ttitle { font-size: 13px; font-weight: 600; color: #26304a; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-window.active .titlebar .ttitle { color: #fff; }
+.titlebar .tbtns { display: flex; gap: 2px; }
+.titlebar .tbtns button { width: 30px; height: 22px; border: 0; border-radius: 5px; background: transparent; color: #26304a; font-size: 13px; cursor: pointer; }
+.app-window.active .titlebar .tbtns button { color: #fff; }
+.titlebar .tbtns button:hover { background: rgba(0,0,0,0.16); }
+.titlebar .tbtns button.close:hover { background: #e5484d; color: #fff; }
+.wbody { flex: 1; position: relative; overflow: hidden; background: #fff; }
+.wbody canvas.syscanvas { position: absolute; left: 0; top: 0; display: block; }
+.resizer { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+.resizer.e { right: 0; top: 30px; width: 6px; height: calc(100% - 30px); cursor: ew-resize; }
+.resizer.s { left: 0; bottom: 0; width: 100%; height: 6px; cursor: ns-resize; }
+.snap-hint { position: absolute; border: 2px solid rgba(255,255,255,0.7); background: rgba(120,160,255,0.18); border-radius: 10px; pointer-events: none; display: none; }
+
+#taskbar { position: absolute; left: 0; right: 0; bottom: 0; height: 44px; background: var(--panel); backdrop-filter: blur(14px);
+  border-top: 1px solid var(--line); display: flex; align-items: center; padding: 0 8px; gap: 6px; }
+#taskbar .start { height: 32px; padding: 0 14px; border-radius: 8px; border: 0; background: linear-gradient(140deg, var(--accent), var(--accent-2));
+  color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; }
+#taskbar .pin { width: 34px; height: 32px; border-radius: 8px; border: 0; background: rgba(255,255,255,0.06); color: #dbe5ff; font-size: 15px; cursor: pointer; }
+#taskbar .pin:hover, #taskbar .titem:hover { background: rgba(255,255,255,0.16); }
+#taskbar .items { display: flex; gap: 4px; flex: 1; overflow: hidden; margin-left: 6px; }
+#taskbar .titem { height: 32px; max-width: 190px; padding: 0 10px; border-radius: 8px; background: rgba(255,255,255,0.08); color: #e6edff; font-size: 12px;
+  display: flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; }
+#taskbar .titem.active { background: linear-gradient(140deg, var(--accent), var(--accent-2)); color: #fff; }
+#taskbar .titem .dot { width: 8px; height: 8px; border-radius: 50%; background: #7ee2a8; }
+#taskbar .tray { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--sub); }
+#taskbar .tray .tbtn { width: 30px; height: 30px; border-radius: 8px; border: 0; background: rgba(255,255,255,0.06); color: #dbe5ff; cursor: pointer; font-size: 14px; }
+#taskbar .tray .tbtn:hover { background: rgba(255,255,255,0.16); }
+#taskbar .clock { text-align: right; line-height: 1.15; padding: 0 6px; cursor: default; }
+#taskbar .clock b { display: block; color: #fff; font-size: 13px; font-weight: 600; }
+
+#startmenu { position: absolute; left: 8px; bottom: 52px; width: 340px; background: var(--panel); backdrop-filter: blur(18px);
+  border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: none; box-shadow: 0 20px 50px rgba(0,0,0,0.5); }
+#startmenu.open { display: block; }
+#startmenu h4 { margin: 0 0 8px; font-size: 12px; color: var(--sub); font-weight: 600; letter-spacing: 1px; }
+#startmenu .search { width: 100%; height: 32px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255,255,255,0.08); color: #fff; padding: 0 10px; font-size: 13px; margin-bottom: 10px; outline: none; }
+#startmenu .app { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+#startmenu .app:hover { background: rgba(255,255,255,0.12); }
+#startmenu .app .ic { width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(140deg, var(--accent), var(--accent-2)); display: flex; align-items: center; justify-content: center; font-size: 14px; color: #fff; }
+#startmenu .sysname { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--sub); display: flex; justify-content: space-between; }
+
+#ctxmenu { position: absolute; min-width: 180px; background: var(--panel-solid); border: 1px solid var(--line); border-radius: 10px; padding: 6px; display: none; z-index: 9999; box-shadow: 0 14px 36px rgba(0,0,0,0.5); }
+#ctxmenu .mi { padding: 7px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; color: var(--text); }
+#ctxmenu .mi:hover { background: rgba(255,255,255,0.14); }
+#ctxmenu .sep { height: 1px; background: var(--line); margin: 4px 6px; }
+
+#toasts { position: absolute; right: 12px; bottom: 54px; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; z-index: 9000; }
+.toast { background: var(--panel-solid); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; padding: 10px 14px; font-size: 13px; max-width: 340px; box-shadow: 0 10px 30px rgba(0,0,0,0.45); animation: tin 0.2s ease-out; }
+@keyframes tin { from { transform: translateX(30px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+.panel { position: absolute; right: 10px; bottom: 54px; width: 380px; max-height: 70%; background: var(--panel); backdrop-filter: blur(18px); border: 1px solid var(--line);
+  border-radius: 14px; padding: 14px; display: none; overflow: auto; z-index: 8500; box-shadow: 0 20px 50px rgba(0,0,0,0.5); }
+.panel.open { display: block; }
+.panel h3 { margin: 0 0 10px; font-size: 14px; }
+.panel .row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+.panel .row label { width: 84px; color: var(--sub); }
+.btn { height: 28px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--line); background: rgba(255,255,255,0.08); color: #fff; font-size: 12px; cursor: pointer; }
+.btn:hover { background: rgba(255,255,255,0.18); }
+.btn.primary { background: linear-gradient(140deg, var(--accent), var(--accent-2)); border-color: transparent; }
+.btn.danger { background: #c93a3f; border-color: transparent; }
+input.ipt, select.ipt, textarea.ipt { border: 1px solid #c9d2e4; border-radius: 6px; padding: 4px 8px; font-size: 13px; font-family: var(--font); color: #1c2436; background: #fff; }
+.toolbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: #eef2f9; border-bottom: 1px solid #d7deec; flex-wrap: wrap; }
+.toolbar .btn { background: #fff; color: #1c2436; border-color: #c9d2e4; }
+.toolbar .btn:hover { background: #e6ecf8; }
+.toolbar .btn.primary { background: linear-gradient(140deg, var(--accent), var(--accent-2)); color: #fff; border-color: transparent; }
+.statusbar { height: 24px; padding: 0 10px; background: #eef2f9; border-top: 1px solid #d7deec; font-size: 12px; color: #55607a; display: flex; align-items: center; gap: 12px; }
+.split { display: flex; height: 100%; }
+.sidebar { width: 170px; background: #f0f3fa; border-right: 1px solid #d7deec; overflow: auto; padding: 6px; }
+.sidebar .nav { padding: 6px 8px; border-radius: 6px; font-size: 13px; cursor: pointer; color: #26304a; }
+.sidebar .nav:hover { background: #e2e8f6; }
+.sidebar .nav.sel { background: #d6e2ff; font-weight: 600; }
+.filelist { flex: 1; overflow: auto; padding: 6px; }
+.fileitem { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; font-size: 13px; cursor: default; }
+.fileitem:hover { background: #eef2fb; }
+.fileitem.sel { background: #d6e2ff; }
+.fileitem .fi { width: 20px; text-align: center; }
+.fileitem .fs { margin-left: auto; color: #77819a; font-size: 12px; }
+table.sheet { border-collapse: collapse; font-size: 13px; }
+table.sheet td, table.sheet th { border: 1px solid #d5dbe8; height: 24px; padding: 0 6px; min-width: 92px; }
+table.sheet th { background: #eef2f9; color: #44506b; font-weight: 600; text-align: center; min-width: 34px; }
+table.sheet td.sel { outline: 2px solid var(--accent); outline-offset: -2px; }
+table.sheet td.inrange { background: #eaf1ff; }
+table.sheet td.err { color: #c0392b; }
+.editor-area { width: 100%; height: 100%; border: 0; outline: none; resize: none; font-family: var(--mono); font-size: 13px; padding: 10px; color: #1c2436; background: #fff; line-height: 1.5; }
+.mono { font-family: var(--mono); }
+.muted { color: #77819a; }
+.tag { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; background: #e3e9f7; color: #3d4866; }
+.tag.run { background: #d8f5e3; color: #146c3a; }
+.tag.wait { background: #fdf0d0; color: #7a5600; }
+.tag.err { background: #fbdcdc; color: #a12323; }
+.tag.pause { background: #e6e0fb; color: #4a3596; }
+.kv { display: grid; grid-template-columns: 120px 1fr; gap: 6px 10px; font-size: 13px; }
+.kv b { color: #44506b; font-weight: 600; }
+.browser { display: flex; flex-direction: column; height: 100%; background: #fff; }
+.browser .tabs { display: flex; align-items: center; gap: 2px; background: #e6eaf3; padding: 4px 6px 0; overflow: hidden; }
+.browser .tab { display: flex; align-items: center; gap: 6px; max-width: 190px; padding: 6px 8px; border-radius: 8px 8px 0 0; font-size: 12px; color: #44506b; background: transparent; cursor: pointer; white-space: nowrap; }
+.browser .tab.active { background: #fff; color: #1c2436; }
+.browser .tab .x { border: 0; background: transparent; cursor: pointer; color: #667; font-size: 12px; border-radius: 4px; padding: 0 3px; }
+.browser .tab .x:hover { background: #d9deea; }
+.browser .nav { display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: #fff; border-bottom: 1px solid #dde3ee; }
+.browser .nav .url { flex: 1; height: 30px; border-radius: 16px; border: 1px solid #ccd4e4; padding: 0 14px; font-size: 13px; outline: none; }
+.browser .nav .nb { width: 30px; height: 30px; border-radius: 50%; border: 0; background: #eef2f9; cursor: pointer; font-size: 14px; }
+.browser .nav .nb:hover { background: #dfe6f4; }
+.browser .view { flex: 1; position: relative; background: #fff; }
+.browser .view webview { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.browser .status { height: 22px; font-size: 11px; color: #667; padding: 0 10px; display: flex; align-items: center; background: #f4f6fb; border-top: 1px solid #e3e8f2; }
+</style>
+</head>
+<body>
+<div id="root"><div id="desktop">
+  <div id="wallpaper"></div>
+  <div id="icons"></div>
+  <div id="windows"></div>
+  <div class="snap-hint" id="snaphint"></div>
+  <div id="taskbar"></div>
+  <div id="startmenu"></div>
+  <div id="ctxmenu"></div>
+  <div id="panels"></div>
+  <div id="toasts"></div>
+</div></div>
+<script src="../vendor/three.global.js"></script>
+<script src="core/values.js"></script>
+<script src="core/compiler.js"></script>
+<script src="core/builtins.js"></script>
+<script src="core/sysapi.js"></script>
+<script src="core/vm.js"></script>
+<script src="seed-data.js"></script>
+<script src="host/system.js"></script>
+<script src="host/device.js"></script>
+<script src="host/scene3d.js"></script>
+<script src="host/root/shell.js"></script>
+<script src="host/root/bridge.js"></script>
+<script src="host/root/apps-core.js"></script>
+<script src="host/root/hostapps.js"></script>
+<script src="host/root/sheet.js"></script>
+<script src="host/root/widgets.js"></script>
+<script src="host/root/browser.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

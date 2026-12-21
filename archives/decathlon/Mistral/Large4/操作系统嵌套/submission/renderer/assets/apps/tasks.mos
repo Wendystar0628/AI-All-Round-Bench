@@ -1,0 +1,69 @@
+// tasks.mos —— 子系统进程管理器：查看本系统进程表、状态、消息、错误，
+// 挂起/继续/结束/额度调整，设置本系统总预算与直属子系统拨付上限。
+var win = "";
+var selPid = 0;
+
+func render() {
+  var info = K.sysInfo();
+  var pl = K.procList();
+  var rows = [];
+  for (var i = 0; i < len(pl); i++) {
+    var p = pl[i];
+    var w = p.wait;
+    var wtxt = "";
+    if (w != null) { wtxt = stringify(w); }
+    var errtxt = "";
+    if (p.err != null) { errtxt = str(p.err); }
+    push(rows, { tag: "tr", testid: "tasks-row", pid: p.pid, children: [
+      { tag: "td", text: str(p.pid) },
+      { tag: "td", text: p.name },
+      { tag: "td", text: p.status + (wtxt != "" ? " / " + wtxt : "") },
+      { tag: "td", text: str(p.msgs) },
+      { tag: "td", text: str(p.quota) },
+      { tag: "td", text: errtxt, style: "color:#ff8080" }
+    ] });
+  }
+  K.emit("win:" + win, { tag: "div", cls: "tasks", children: [
+    { tag: "div", cls: "row", style: "margin-bottom:8px;flex-wrap:wrap", children: [
+      { tag: "span", text: "系统 " + info.name + "  虚拟时间 " + str(num(info.clock)) + "s  每步预算 " + str(info.budget) + "  本步拨付上限 " + str(info.grant) },
+    ] },
+    { tag: "div", cls: "row", style: "margin-bottom:8px", children: [
+      { tag: "button", cls: "btn", testid: "tasks-suspend", text: "挂起" },
+      { tag: "button", cls: "btn", testid: "tasks-resume", text: "继续" },
+      { tag: "button", cls: "btn", testid: "tasks-kill", text: "结束" },
+      { tag: "input", cls: "input", testid: "tasks-quota", value: "5000", style: "width:80px" },
+      { tag: "button", cls: "btn", testid: "tasks-setquota", text: "设额度" },
+      { tag: "input", cls: "input", testid: "tasks-budget", value: str(info.budget), style: "width:90px" },
+      { tag: "button", cls: "btn", testid: "tasks-setbudget", text: "设总预算" },
+      { tag: "input", cls: "input", testid: "tasks-grant", value: str(info.grant), style: "width:90px" },
+      { tag: "button", cls: "btn", testid: "tasks-setgrant", text: "设拨付上限" },
+      { tag: "button", cls: "btn", testid: "tasks-refresh", text: "刷新" }
+    ] },
+    { tag: "table", children: [ { tag: "tr", children: [ {tag:"th",text:"PID"},{tag:"th",text:"程序"},{tag:"th",text:"状态"},{tag:"th",text:"待处理消息"},{tag:"th",text:"额度"},{tag:"th",text:"错误"} ] } ].concat(rows) }
+  ] });
+}
+
+func main() {
+  while (true) {
+    var m = K.recv();
+    if (m.type == "open") { win = m.win; render(); }
+    else if (m.type == "ui") {
+      var ev = m.ev;
+      if (ev.kind == "click") {
+        if (ev.testid == "tasks-row") { selPid = num(ev.pid); }
+        else if (ev.id == "tasks-suspend") { K.suspend(selPid); render(); }
+        else if (ev.id == "tasks-resume") { K.resume(selPid); render(); }
+        else if (ev.id == "tasks-kill") { K.kill(selPid); render(); }
+        else if (ev.id == "tasks-setquota") { K.setquota(selPid, num(ev.value)); render(); }
+        else if (ev.id == "tasks-setbudget") { K.sysctl({ cmd: "budget", value: num(ev.value) }); render(); }
+        else if (ev.id == "tasks-setgrant") { K.sysctl({ cmd: "grant", value: num(ev.value) }); render(); }
+        else if (ev.id == "tasks-refresh") { render(); }
+      } else if (ev.kind == "change") {
+        // 输入框变化暂存
+      }
+    } else if (m.type == "tick") {
+      render();
+    }
+  }
+}
+main();

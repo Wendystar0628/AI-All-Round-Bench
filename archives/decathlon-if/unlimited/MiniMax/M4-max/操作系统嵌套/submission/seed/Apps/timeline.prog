@@ -1,0 +1,140 @@
+// =====================================================================
+// 时序进程 /Apps/timeline.prog
+// ---------------------------------------------------------------------
+// 负责播放位置：按所属系统的虚拟时间推进，向飞行场景进程与环境特效进程
+// 发送逐帧消息（默认演出与记录回放时附带记录里的控制量）。
+// =====================================================================
+
+var ARGV = ARGS[0] || {};
+var PLAYER = ARGV.player || 0;
+var SCENE = ARGV.scenePid || 0;
+var FX = ARGV.fxPid || 0;
+var FPS = 60;
+var DT = 1 / FPS;
+
+var pos = 0, dur = 15, playing = false, rate = 1, loop = 0;
+var mode = 'show';
+var controls = [];      // 每个物理步的控制量 [c,p,r,y]
+var keys = null, faults = null, wind = [0, 0, 0];
+var tick = 0;
+var lastT = -1;
+var stepOnce = 0;
+
+function expandKeys(k) {
+  // 稀疏关键帧 -> 每个物理步一条控制量
+  var out = [];
+  if (!k || k.length < 2) return out;
+  var n = Math.floor(dur * FPS);
+  var j = 0;
+  for (var i = 0; i < n; i++) {
+    var t = i * DT;
+    while (j < k.length - 2 && t > k[j + 1][0]) j++;
+    var a = k[j], b = k[j + 1] || k[j];
+    var span = b[0] - a[0];
+    var u = span > 0 ? (t - a[0]) / span : 0;
+    if (u < 0) u = 0;
+    if (u > 1) u = 1;
+    out.push([a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u, a[3] + (b[3] - a[3]) * u, a[4] + (b[4] - a[4]) * u]);
+  }
+  return out;
+}
+
+function loadRecord(rec) {
+  keys = rec.keys || null;
+  faults = rec.faults || [];
+  wind = rec.wind || [0, 0, 0];
+  dur = rec.duration || 15;
+  if (rec.controls) controls = rec.controls;
+  else if (keys) controls = expandKeys(keys);
+  else controls = [];
+}
+
+function sendTick() {
+  var ctl = null;
+  if (mode !== 'rehearsal' && controls.length) {
+    var c = controls[tick];
+    if (!c && controls.length) c = controls[controls.length - 1];
+    ctl = c;
+  }
+  var msg = { type: 'tick', n: tick, t: pos, mode: mode, ctl: ctl };
+  sys.send(SCENE, msg);
+  sys.send(FX, msg);
+}
+
+function report() {
+  sys.send(PLAYER, { type: 'pos', pos: pos, dur: dur, playing: playing, tick: tick, mode: mode, rate: rate, loop: loop });
+}
+
+function sendTickAt(n) {
+  var ctl = null;
+  if (mode !== 'rehearsal' && controls.length) {
+    var c = controls[n];
+    if (!c) c = controls[controls.length - 1];
+    ctl = c;
+  }
+  var msg = { type: 'tick', n: n, t: n * DT, mode: mode, ctl: ctl };
+  sys.send(SCENE, msg);
+  sys.send(FX, msg);
+}
+
+function seek(t) {
+  var n = Math.floor(t * FPS + 0.001);
+  if (n < 0) n = 0;
+  if (mode === 'rehearsal') { n = 0; t = 0; }
+  var k = n - (n % 60);
+  sys.send(SCENE, { type: 'seek', tick: k, t: k * DT, mode: mode });
+  sys.send(FX, { type: 'seek', tick: k, t: k * DT });
+  // 从快照点补帧到目标位置：画面只由该位置及之前的过程决定
+  for (var i = k + 1; i <= n; i++) sendTickAt(i);
+  tick = n;
+  pos = n * DT;
+  report();
+}
+
+function main() {
+  while (true) {
+    var m = sys.recvTimeout(0.05);
+    if (m) {
+      var msg = m.msg;
+      if (msg.type === 'load') { loadRecord(msg.record); pos = 0; tick = 0; mode = msg.mode || 'show'; }
+      else if (msg.type === 'play') { playing = true; lastT = -1; }
+      else if (msg.type === 'pause') { playing = false; }
+      else if (msg.type === 'stop') { playing = false; seek(0); }
+      else if (msg.type === 'seek') { seek(msg.t); }
+      else if (msg.type === 'step') { stepOnce = 1; }
+      else if (msg.type === 'rate') { rate = msg.rate; }
+      else if (msg.type === 'loop') { loop = msg.loop; }
+      else if (msg.type === 'mode') { mode = msg.mode; }
+      else if (msg.type === 'record') { loadRecord(msg.record); }
+      else if (msg.type === 'quit') { sys.exit(0); return; }
+    }
+    var now = sys.time();
+    if (playing || stepOnce) {
+      var adv = stepOnce ? 1 : 0;
+      if (!stepOnce) {
+        if (lastT < 0) lastT = now;
+        var d = now - lastT;
+        lastT = now;
+        if (d > 0.5) d = 0.5;
+        adv = Math.floor(d * FPS * rate + 0.0001);
+        if (adv < 1) adv = 1;
+      }
+      stepOnce = 0;
+      for (var i = 0; i < adv; i++) {
+        if (pos >= dur - 0.0001) {
+          if (loop) { pos = 0; tick = 0; sys.send(SCENE, { type: 'seek', tick: 0, t: 0, mode: mode }); sys.send(FX, { type: 'seek', tick: 0, t: 0 }); }
+          else { playing = false; break; }
+        }
+        sendTickAt(tick);
+        tick++;
+        pos = tick * DT;
+        if (pos > dur) pos = dur;
+      }
+      report();
+    } else {
+      lastT = -1;
+    }
+  }
+}
+
+main();

@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>果冻冲击与造浪水槽</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div id="ui">
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo"></span>
+      <div class="brand-text">
+        <b>果冻冲击与造浪水槽</b>
+        <i>软体 · 刚体 · 液体的双向作用</i>
+      </div>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button class="tab active" data-scene="jelly"><span class="num">1</span>重球冲击果冻</button>
+      <button class="tab" data-scene="tank"><span class="num">2</span>多密度球与造浪水槽</button>
+    </nav>
+    <div class="top-right">
+      <button class="chip" id="btnSound" title="开关音效">音效：开</button>
+      <button class="chip" id="btnFull" title="全屏">全屏</button>
+    </div>
+  </header>
+
+  <aside class="panel" id="panelJelly">
+    <section>
+      <h3>冲击</h3>
+      <div class="btn-row three">
+        <button class="btn primary" data-trigger="center">正中</button>
+        <button class="btn primary" data-trigger="offset">偏心</button>
+        <button class="btn primary" data-trigger="multi">连续</button>
+      </div>
+      <p class="hint" id="jellyHint">正中：重球对准果冻中心落下。偏心：球斜向撞上果冻肩部。连续：三颗球一记比一记重。</p>
+    </section>
+    <section>
+      <h3>果冻 <span class="sub">点选要击打的那一块</span></h3>
+      <div class="seg" id="jellyPick">
+        <button class="active" data-jelly="0"><i style="background:#f5223a"></i>A 草莓圆柱</button>
+        <button data-jelly="1"><i style="background:#54db38"></i>B 青柠方块</button>
+        <button data-jelly="2"><i style="background:#ff9414"></i>C 芒果圆顶</button>
+      </div>
+      <div class="slider" data-param="stiff">
+        <label>软硬<span class="val" id="vStiff"></span></label>
+        <input type="range" id="sStiff" min="0" max="1" step="0.01">
+        <div class="scale"><span>软</span><span>硬</span></div>
+      </div>
+      <div class="slider" data-param="tough">
+        <label>结实程度<span class="val" id="vTough"></span></label>
+        <input type="range" id="sTough" min="0" max="1" step="0.01">
+        <div class="scale"><span>易裂</span><span>结实</span></div>
+      </div>
+    </section>
+    <section>
+      <h3>重球</h3>
+      <div class="slider">
+        <label>质量<span class="val" id="vMass"></span></label>
+        <input type="range" id="sMass" min="0.2" max="4" step="0.05">
+      </div>
+      <div class="slider">
+        <label>下落高度<span class="val" id="vHeight"></span></label>
+        <input type="range" id="sHeight" min="0.05" max="0.8" step="0.01">
+      </div>
+      <div class="slider">
+        <label>球的大小<span class="val" id="vRadius"></span></label>
+        <input type="range" id="sRadius" min="0.024" max="0.055" step="0.001">
+      </div>
+      <div class="seg small" id="ballMat">
+        <button class="active" data-mat="steel">钢</button>
+        <button data-mat="stone">石</button>
+        <button data-mat="brass">黄铜</button>
+      </div>
+    </section>
+  </aside>
+
+  <aside class="panel hidden" id="panelTank">
+    <section>
+      <h3>操作</h3>
+      <div class="btn-row two">
+        <button class="btn primary" id="btnDrop">释放小球</button>
+        <button class="btn accent" id="btnWave">开始造浪</button>
+      </div>
+      <p class="hint">释放小球：每组两颗，从水面上方落下。造浪：推板往复推出波浪，幅度越大浪越陡。</p>
+    </section>
+    <section>
+      <h3>小球密度 <span class="sub">同尺寸，密度不同</span></h3>
+      <div class="slider dense">
+        <label><i style="background:#ffb02e"></i>低密度组<span class="val" id="vD0"></span></label>
+        <input type="range" id="sD0" min="0.1" max="3" step="0.01">
+      </div>
+      <div class="slider dense">
+        <label><i style="background:#3ddc84"></i>轻浮组<span class="val" id="vD1"></span></label>
+        <input type="range" id="sD1" min="0.1" max="3" step="0.01">
+      </div>
+      <div class="slider dense">
+        <label><i style="background:#f2f6ff"></i>中性浮力组<span class="val" id="vD2"></span></label>
+        <input type="range" id="sD2" min="0.1" max="3" step="0.01">
+      </div>
+      <div class="slider dense">
+        <label><i style="background:#5b7cff"></i>高密度组<span class="val" id="vD3"></span></label>
+        <input type="range" id="sD3" min="0.1" max="3" step="0.01">
+      </div>
+    </section>
+    <section>
+      <h3>造浪装置</h3>
+      <div class="slider">
+        <label>幅度<span class="val" id="vAmp"></span></label>
+        <input type="range" id="sAmp" min="0" max="1" step="0.01">
+        <div class="scale"><span>平缓长波</span><span>破碎浪</span></div>
+      </div>
+      <div class="slider">
+        <label>频率<span class="val" id="vFreq"></span></label>
+        <input type="range" id="sFreq" min="0.5" max="2.4" step="0.01">
+        <div class="scale"><span>浪距长</span><span>浪距短</span></div>
+      </div>
+    </section>
+  </aside>
+
+  <footer class="transport">
+    <div class="group">
+      <button class="btn" id="btnPause">暂停</button>
+      <button class="btn" id="btnResume">继续</button>
+      <button class="btn" id="btnSlow">慢放</button>
+      <button class="btn" id="btnReset">重置</button>
+      <button class="btn" id="btnReplay">重新运行</button>
+    </div>
+    <div class="divider"></div>
+    <div class="group demos">
+      <span class="lbl">预置演示</span>
+      <button class="btn demo" data-demo="jelly-center">正中单击</button>
+      <button class="btn demo" data-demo="jelly-multi">连击</button>
+      <button class="btn demo" data-demo="jelly-offset">偏击</button>
+      <button class="btn demo" data-demo="tank-full">风浪</button>
+    </div>
+    <div class="divider"></div>
+    <div class="status">
+      <span id="stState">就绪</span>
+      <span id="stTime">0.0 s</span>
+      <span id="stSpeed">1.00×</span>
+    </div>
+  </footer>
+
+  <div class="tip">拖动鼠标转动镜头 · 滚轮缩放 · 空格 暂停/继续 · S 慢放 · R 重置</div>
+</div>
+
+<div id="fatal" class="hidden"></div>
+<div id="loading"><div class="spinner"></div><span>正在初始化 WebGPU…</span></div>
+
+<script src="js/core/math.js"></script>
+<script src="js/render/shaders.js"></script>
+<script src="js/render/renderer.js"></script>
+<script src="js/jelly/mesh.js"></script>
+<script src="js/jelly/sim.js"></script>
+<script src="js/jelly/scene.js"></script>
+<script src="js/water/wgsl.js"></script>
+<script src="js/water/sim.js"></script>
+<script src="js/tank/scene.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/demos.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

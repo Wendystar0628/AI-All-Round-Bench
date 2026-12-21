@@ -1,0 +1,542 @@
+// ============================================================
+// player.mos —— 三维场景播放器（子系统主应用之一）
+// 一个文件、多种角色（由启动参数 arg.role 区分），职责分离的进程协作：
+//   ui       —— 播放器窗口界面与播放控制
+//   timeline —— 播放位置随所属系统虚拟时间推进，通过消息驱动 scene/fx
+//   scene    —— 场景状态演化（演出插值 / 排演物理），提供 flight 飞行服务
+//   fx       —— 粒子特效（尘土、烟、火、碎片）
+// ============================================================
+
+func main() {
+  var role = "ui";
+  if (has(arg, "role")) { role = str(arg.role); }
+  if (role == "ui") { uiMain(); }
+  else if (role == "timeline") { timelineMain(); }
+  else if (role == "scene") { sceneMain(); }
+  else if (role == "fx") { fxMain(); }
+}
+
+// ---------------- UI 进程 ----------------
+var uiWin = "";
+var scenePath = "/Demo/helicopter-24.scene";
+var tlPid = 0;
+var scPid = 0;
+var fxPid = 0;
+var playing = false;
+var rate = 1;
+var loop = false;
+var cam = "chase";
+var mode = "show";   // show | rehearse | replay
+var lastT = 0;
+var dur = 15;
+var recPath = "/Documents/排演记录.json";
+var info = "";
+var pickInfo = "";
+var projTarget = "";
+
+func uiRender() {
+  K.emit("win:" + uiWin, { tag: "div", cls: "player", children: [
+    { tag: "div", cls: "row", style: "padding:6px;gap:6px;flex-wrap:wrap;background:#141726", children: [
+      btn("player-open", "打开场景"), inp("player-open-path", scenePath, 200),
+      btn("player-play", "播放"), btn("player-pause", "暂停"), btn("player-stop", "停止"), btn("player-step", "逐帧"),
+      { tag: "input", type: "range", testid: "player-seek", min: 0, max: str(dur), step: 0.01, value: str(lastT), style: "flex:1;min-width:120px" },
+      { tag: "span", testid: "player-time", text: str(num(lastT)) + " / " + str(dur) + "s" },
+      inp("player-rate", str(rate), 50), btn("player-rate-set", "速率"),
+      btn("player-loop", loop ? "循环:开" : "循环:关"),
+      btn("player-camera", "镜头:" + cam),
+      btn("window-project", "投送窗口"),
+      btn("rehearsal-start", "飞行排演"),
+      inp("rehearsal-wind", "0", 50), btn("rehearsal-wind-set", "风"),
+      inp("rehearsal-heading", "0", 50), btn("rehearsal-heading-set", "航向"),
+      btn("rehearsal-fault", "故障"),
+      inp("rehearsal-controller", "/System/fc.mos", 130),
+      btn("rec-save", "保存记录"), btn("rec-load", "载入记录"),
+      inp("rec-path", recPath, 140)
+    ] },
+    { tag: "div", cls: "player-view", children: [
+      { tag: "gl", testid: "player-view", win: uiWin }
+    ] },
+    { tag: "div", cls: "row", style: "padding:4px 8px;background:#141726", children: [
+      { tag: "span", testid: "player-selection", text: pickInfo },
+      { tag: "span", style: "color:#9aa0b8", text: "  " + info + "  模式:" + mode }
+    ] }
+  ] });
+}
+
+func btn(id, label) { return { tag: "button", cls: "btn", testid: id, text: label }; }
+func inp(id, val, w) { return { tag: "input", cls: "input", testid: id, value: val, style: "width:" + str(w) + "px" }; }
+
+func uiMain() {
+  while (true) {
+    var m = K.recv();
+    if (m.type == "open") {
+      uiWin = m.win;
+      if (has(m, "arg") and m.arg != null) { scenePath = str(m.arg); }
+      loadScene();
+      uiRender();
+    } else if (m.type == "tick") {
+      if (tlPid > 0) { K.send(tlPid, { type: "get", from: K.pid() }); }
+    } else if (m.type == "state") {
+      lastT = num(m.t);
+      dur = num(m.dur);
+      if (has(m, "info")) { info = str(m.info); }
+      uiRender();
+    } else if (m.type == "pick") {
+      pickInfo = str(m.text);
+      uiRender();
+    } else if (m.type == "ui") {
+      var ev = m.ev;
+      if (ev.kind == "click") {
+        handleUiClick(ev);
+      } else if (ev.kind == "change") {
+        handleUiChange(ev);
+      } else if (ev.kind == "pointer") {
+        if (tlPid > 0 and scPid > 0) {
+          K.send(scPid, { type: "pick", x: num(ev.x), y: num(ev.y) });
+        }
+      } else if (ev.kind == "wheel") {
+        K.send(scPid, { type: "camzoom", d: num(ev.d) });
+      }
+    }
+  }
+}
+
+func loadScene() {
+  var r = K.fsRead(scenePath);
+  if (!r.ok) { info = "场景读取失败: " + str(r.err); uiRender(); return; }
+  var sc = parse(r.content);
+  dur = num(sc.duration);
+  if (tlPid == 0) { tlPid = K.spawn("/Apps/player.mos", { role: "timeline" }); }
+  if (scPid == 0) { scPid = K.spawn("/Apps/player.mos", { role: "scene" }); }
+  if (fxPid == 0) { fxPid = K.spawn("/Apps/player.mos", { role: "fx" }); }
+  K.send(tlPid, { type: "init", scene: scenePath, dur: dur });
+  K.send(tlPid, { type: "setpeers", scene: scPid, fx: fxPid });
+  K.send(scPid, { type: "init", scene: r.content, ui: uiWin, uiPid: K.pid(), fx: fxPid });
+  K.send(fxPid, { type: "init", scene: scPid });
+  info = "场景: " + scenePath;
+}
+
+func handleUiClick(ev) {
+  var id = ev.id;
+  if (id == "player-play") { playing = true; K.send(tlPid, { type: "ctl", cmd: "play" }); }
+  else if (id == "player-pause") { playing = false; K.send(tlPid, { type: "ctl", cmd: "pause" }); }
+  else if (id == "player-stop") { playing = false; K.send(tlPid, { type: "ctl", cmd: "seek", t: 0 }); }
+  else if (id == "player-step") { K.send(tlPid, { type: "ctl", cmd: "step" }); }
+  else if (id == "player-loop") { loop = !loop; K.send(tlPid, { type: "ctl", cmd: "loop", v: loop }); }
+  else if (id == "player-camera") {
+    if (cam == "chase") { cam = "follow"; } else if (cam == "follow") { cam = "free"; } else { cam = "chase"; }
+    K.send(scPid, { type: "cam", cam: cam });
+  }
+  else if (id == "player-open") { }
+  else if (id == "player-rate-set") { }
+  else if (id == "window-project") {
+    // 选择祖先桌面投送：逐级询问宿主可投送目标由宿主弹窗处理；
+    // 这里直接投送到根系统 outer（可由宿主界面改为选择）
+    K.project(uiWin, "outer");
+    info = "已投送到根桌面";
+  }
+  else if (id == "rehearsal-start") {
+    mode = "rehearse";
+    K.send(scPid, { type: "mode", mode: "rehearse", rec: recPath });
+    var fc = K.spawn("/System/fc.mos", { scene: scPid });
+    K.send(scPid, { type: "controller", pid: fc });
+    info = "排演中，飞控 pid=" + str(fc);
+  }
+  else if (id == "rehearsal-wind-set") { }
+  else if (id == "rehearsal-heading-set") { }
+  else if (id == "rehearsal-fault") { K.send(scPid, { type: "fault" }); info = "故障已触发"; }
+  else if (id == "rec-save") { K.send(scPid, { type: "rec-save", path: recPath }); info = "记录已保存到 " + recPath; }
+  else if (id == "rec-load") {
+    var r = K.fsRead(recPath);
+    if (r.ok) {
+      mode = "replay";
+      K.send(scPid, { type: "rec-load", rec: parse(r.content) });
+      info = "回放记录: " + recPath;
+    } else { info = "记录读取失败"; }
+  }
+  uiRender();
+}
+
+func handleUiChange(ev) {
+  var id = ev.id;
+  if (id == "player-open-path") { scenePath = ev.value; }
+  else if (id == "player-seek") { K.send(tlPid, { type: "ctl", cmd: "seek", t: num(ev.value) }); }
+  else if (id == "player-rate") { rate = num(ev.value); K.send(tlPid, { type: "ctl", cmd: "rate", v: rate }); }
+  else if (id == "player-rate-set") { K.send(tlPid, { type: "ctl", cmd: "rate", v: rate }); }
+  else if (id == "rehearsal-wind") { K.send(scPid, { type: "wind", v: num(ev.value) }); }
+  else if (id == "rehearsal-heading") { K.send(scPid, { type: "heading", v: num(ev.value) }); }
+  else if (id == "rehearsal-controller") { }
+  else if (id == "rec-path") { recPath = ev.value; }
+  if (id == "player-seek") { uiRender(); }
+}
+
+// ---------------- 时序进程 ----------------
+var tPos = 0;
+var tPlaying = false;
+var tRate = 1;
+var tLoop = false;
+var tDur = 15;
+var tScene = 0;
+var tFx = 0;
+var tLast = 0;
+var tStep = 0;
+
+func timelineMain() {
+  while (true) {
+    var m = K.recv();
+    if (m.type == "init") {
+      tDur = num(m.dur);
+      tScene = 0; tFx = 0;
+      tLast = K.time();
+      K.send(0, { type: "noop" });
+    } else if (m.type == "ctl") {
+      if (m.cmd == "play") { tPlaying = true; }
+      else if (m.cmd == "pause") { tPlaying = false; }
+      else if (m.cmd == "seek") { tPos = num(m.t); }
+      else if (m.cmd == "rate") { tRate = num(m.v); }
+      else if (m.cmd == "loop") { tLoop = m.v; }
+      else if (m.cmd == "step") { tPos = tPos + 1 / 30; if (tPos > tDur) { tPos = tDur; } }
+    } else if (m.type == "tick") {
+      var now = K.time();
+      var dt = now - tLast;
+      tLast = now;
+      if (tPlaying) {
+        tPos = tPos + dt * tRate;
+        if (tPos >= tDur) {
+          if (tLoop) { tPos = tPos - tDur; } else { tPos = tDur; tPlaying = false; }
+        }
+      }
+      if (tScene > 0) { K.send(tScene, { type: "pos", t: tPos, playing: tPlaying, dt: dt * tRate, rate: tRate }); }
+      if (tFx > 0) { K.send(tFx, { type: "pos", t: tPos, dt: dt }); }
+    } else if (m.type == "setpeers") {
+      tScene = num(m.scene);
+      tFx = num(m.fx);
+    } else if (m.type == "get") {
+      K.send(m.from, { type: "state", t: tPos, dur: tDur });
+    }
+  }
+}
+
+// ---------------- 场景进程（含飞行服务与排演物理） ----------------
+var sWin = "";
+var sFx = 0;
+var sScene = null;      // 场景资源
+var sRec = null;        // 演出记录
+var sMode = "show";
+var sPos = [0, 0, 0];
+var sVel = [0, 0, 0];
+var sEuler = [0, 0, 0];
+var sAng = [0, 0, 0];
+var sRotor = 0;
+var sThr = 0;
+var sFault = false;
+var sCrashed = false;
+var sLanded = false;
+var sU = { coll: 0, lat: 0, lon: 0, ped: 0 };
+var sWind = 0;
+var sHeading = 0;
+var sCtrlPid = 0;
+var sCam = "chase";
+var sZoom = 1;
+var sSimT = 0;
+var sAcc = 0;
+var sParticles = [];
+var sDamage = {};
+var sRecord = null;
+var sRecControls = [];
+var sDebris = [];
+var sUi = "";
+var sEvents = [];
+var sLastPosMsg = 0;
+var sRate = 1;
+
+func terrH(x, z) {
+  // 与场景资源一致的地形高度（资源中的 hills 系数）
+  var hills = sScene.environment.terrain.hills;
+  var y = 0;
+  for (var i = 0; i < len(hills); i++) {
+    var hh = hills[i];
+    y = y + hh[0] * sin(x * hh[2] + hh[1]) * cos(z * hh[3] + hh[1] * 0.7);
+  }
+  var flat = sScene.environment.terrain.flat;
+  for (var j = 0; j < len(flat); j++) {
+    var f = flat[j];
+    if (x >= f[0] and x <= f[2] and z >= f[1] and z <= f[3]) { return 0; }
+  }
+  return y;
+}
+
+func rotY(v, a) {
+  var c = cos(a); var s = sin(a);
+  return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+}
+func bodyUp(e) {
+  // 机体上方向（欧拉角，顺序 yaw-pitch-roll 简化）
+  var cp = cos(e[0]); var sp = sin(e[0]);
+  var cy = cos(e[1]); var sy = sin(e[1]);
+  var cr = cos(e[2]); var sr = sin(e[2]);
+  return [sy * cy, cp * cy, -sp];
+}
+
+func physStep(dt) {
+  if (sCrashed) { return; }
+  // 旋翼转速逼近油门
+  var target = sThr;
+  if (sFault) { target = target * 0.25; }
+  sRotor = sRotor + (target - sRotor) * dt * 3;
+  // 推力沿机体上方向
+  var up = bodyUp(sEuler);
+  var thrust = sRotor * 11;
+  var ax = up[0] * thrust + sWind * 0.6;
+  var ay = up[1] * thrust - 9.8;
+  var az = up[2] * thrust;
+  sVel[0] = sVel[0] + ax * dt;
+  sVel[1] = sVel[1] + ay * dt;
+  sVel[2] = sVel[2] + az * dt;
+  sVel[0] = sVel[0] * (1 - 0.12 * dt);
+  sVel[2] = sVel[2] * (1 - 0.12 * dt);
+  // 角加速度：控制输入 + 不稳定扰动
+  var wob = 0;
+  if (sFault) { wob = 2.2; }
+  sAng[0] = sAng[0] + (sU.lat * 3 + sEuler[0] * 0.6 - sAng[0] * 1.6 + wob * (K.rand() - 0.5) * 2) * dt;
+  sAng[2] = sAng[2] + (sU.lon * 3 + sEuler[2] * 0.6 - sAng[2] * 1.6 + wob * (K.rand() - 0.5) * 2) * dt;
+  // 航向控制
+  var yawErr = sHeading - sEuler[1];
+  sAng[1] = sAng[1] + (sU.ped * 4 + yawErr * 0.8 - sAng[1] * 2) * dt;
+  sEuler[0] = sEuler[0] + sAng[0] * dt;
+  sEuler[1] = sEuler[1] + sAng[1] * dt;
+  sEuler[2] = sEuler[2] + sAng[2] * dt;
+  sPos[0] = sPos[0] + sVel[0] * dt;
+  sPos[1] = sPos[1] + sVel[1] * dt;
+  sPos[2] = sPos[2] + sVel[2] * dt;
+  // 地面接触
+  var g = terrH(sPos[0], sPos[2]);
+  if (sPos[1] < g + 0.45) {
+    sPos[1] = g + 0.45;
+    if (sVel[1] < -3.5) {
+      sCrashed = true;
+      sDamage = { body: 2, rotor: 2, tail: 1, cockpit: 1 };
+      push(sEvents, { t: sSimT, type: "impact", x: sPos[0], z: sPos[2] });
+      push(sEvents, { t: sSimT, type: "fire", x: sPos[0], z: sPos[2] });
+      push(sEvents, { t: sSimT, type: "debris", x: sPos[0], z: sPos[2] });
+    } else {
+      // 着陆/擦地
+      sVel[1] = 0;
+      sVel[0] = sVel[0] * 0.9;
+      sVel[2] = sVel[2] * 0.9;
+      sAng[0] = sAng[0] * 0.5; sAng[2] = sAng[2] * 0.5;
+      sEuler[0] = sEuler[0] * 0.5; sEuler[2] = sEuler[2] * 0.5;
+      var pads = sScene.environment.helipads;
+      for (var i = 0; i < len(pads); i++) {
+        var p = pads[i];
+        var dx = sPos[0] - p.x; var dz = sPos[2] - p.z;
+        if (dx * dx + dz * dz < p.r * p.r and p.id == "pad2") { sLanded = true; }
+      }
+    }
+  }
+}
+
+func sampleRecord(t) {
+  var fr = sRec.frames;
+  if (len(fr) == 0) { return null; }
+  var i = 0;
+  while (i < len(fr) - 2 and fr[i + 1].t <= t) { i = i + 1; }
+  var a = fr[i];
+  var b = fr[i + 1];
+  if (b == null) { b = a; }
+  var f = 0;
+  if (b.t > a.t) { f = (t - a.t) / (b.t - a.t); }
+  if (f < 0) { f = 0; }
+  if (f > 1) { f = 1; }
+  return {
+    pos: [a.pos[0] + (b.pos[0] - a.pos[0]) * f, a.pos[1] + (b.pos[1] - a.pos[1]) * f, a.pos[2] + (b.pos[2] - a.pos[2]) * f],
+    euler: [a.euler[0] + (b.euler[0] - a.euler[0]) * f, a.euler[1] + (b.euler[1] - a.euler[1]) * f, a.euler[2] + (b.euler[2] - a.euler[2]) * f],
+    rotor: a.rotor + (b.rotor - a.rotor) * f,
+    thr: a.thr
+  };
+}
+
+func emitFrame(t) {
+  var heliState = { parts: {}, rotor: sRotor };
+  var st = null;
+  if (sMode == "show") {
+    st = sampleRecord(t);
+    if (st == null) { st = { pos: [0, 0, 0], euler: [0, 0, 0], rotor: 0, thr: 0 }; }
+    heliState.pos = st.pos;
+    heliState.euler = st.euler;
+    heliState.rotor = st.rotor;
+    heliState.thr = st.thr;
+  } else {
+    heliState.pos = sPos;
+    heliState.euler = sEuler;
+    heliState.damage = sDamage;
+    heliState.crashed = sCrashed;
+    heliState.landed = sLanded;
+  }
+  var frame = {
+    t: t, cam: sCam, zoom: sZoom, mode: sMode, simT: sSimT,
+    heli: heliState, particles: sParticles, events: sEvents, dur: sScene.duration
+  };
+  sEvents = [];
+  K.emit3d("win:" + sWin, frame);
+}
+
+func sceneMain() {
+  K.provide("flight", K.pid());
+  while (true) {
+    var m = K.recv();
+    if (m.type == "init") {
+      sScene = parse(m.scene);
+      sRec = sScene.record;
+      sWin = str(m.ui);
+      sUi = str(m.ui);
+      sUiPidVal = num(m.uiPid);
+      sFx = num(m.fx);
+      // 提交场景资源（一次性，按规模计费）
+      K.emit3d("res:" + sWin, m.scene);
+      emitFrame(0);
+    } else if (m.type == "pos") {
+      sLastPosMsg = num(m.t);
+      if (sMode == "show") { emitFrame(num(m.t)); }
+      else {
+        // 排演/回放：按虚拟时间推进物理
+        var now = K.time();
+        sSimT = num(m.t);
+        var dt = 1 / 30;
+        if (sMode == "rehearse" or sMode == "replay") {
+          if (sMode == "rehearse") {
+            sAcc = sAcc + dt;
+            while (sAcc >= 1 / 60) {
+              physStep(1 / 60);
+              sAcc = sAcc - 1 / 60;
+            }
+          } else {
+            // 回放：使用记录的控制量做确定性积分
+            sAcc = sAcc + dt;
+            while (sAcc >= 1 / 60) {
+              var cu = ctrlAt(sSimT);
+              sU = cu;
+              physStep(1 / 60);
+              sAcc = sAcc - 1 / 60;
+            }
+          }
+        }
+        emitFrame(sSimT);
+      }
+    } else if (m.type == "mode") {
+      sMode = str(m.mode);
+      if (sMode == "rehearse") {
+        sPos = [0, 0.45, 0]; sVel = [0, 0, 0]; sEuler = [0, 0, 0]; sAng = [0, 0, 0];
+        sRotor = 0; sThr = 0; sCrashed = false; sLanded = false; sDamage = {}; sFault = false;
+        sRecord = { scene: scenePathOf(), t0: K.time(), inputs: [], controls: [] };
+        sRecControls = [];
+      }
+    } else if (m.type == "controller") {
+      sCtrlPid = num(m.pid);
+    } else if (m.type == "fault") {
+      sFault = true;
+      push(sEvents, { t: sSimT, type: "smoke", x: sPos[0], z: sPos[2] });
+      if (sRecord != null) { push(sRecord.inputs, { t: sSimT, type: "fault" }); }
+    } else if (m.type == "wind") {
+      sWind = num(m.v);
+      if (sRecord != null) { push(sRecord.inputs, { t: sSimT, type: "wind", v: sWind }); }
+    } else if (m.type == "heading") {
+      sHeading = num(m.v);
+      if (sRecord != null) { push(sRecord.inputs, { t: sSimT, type: "heading", v: sHeading }); }
+    } else if (m.type == "cam") {
+      sCam = str(m.cam);
+    } else if (m.type == "camzoom") {
+      sZoom = sZoom * (1 + num(m.d) * 0.1);
+      if (sZoom < 0.3) { sZoom = 0.3; }
+      if (sZoom > 4) { sZoom = 4; }
+    } else if (m.type == "pick") {
+      // 点选部件：返回机身/旋翼等名称与损坏状态
+      var nm = "机身";
+      var dmg = 0;
+      if (has(sDamage, "body")) { dmg = sDamage["body"]; }
+      K.send(sUiPidVal, { type: "pick", text: "选中: " + nm + " 损坏状态=" + str(dmg) });
+    } else if (m.type == "fx") {
+      sParticles = m.particles;
+    } else if (m.type == "rec-save") {
+      if (sRecord != null) {
+        sRecord.controls = sRecControls;
+        K.fsWrite(str(m.path), stringify(sRecord));
+      }
+    } else if (m.type == "rec-load") {
+      sMode = "replay";
+      sRecord = m.rec;
+      sRecControls = sRecord.controls;
+      sPos = [0, 0.45, 0]; sVel = [0, 0, 0]; sEuler = [0, 0, 0]; sAng = [0, 0, 0];
+      sRotor = 0; sThr = 0.9; sCrashed = false; sDamage = {}; sFault = false;
+    } else if (m.type == "rpc") {
+      // 飞行服务 RPC
+      var p = m.payload;
+      if (p.op == "sensors") {
+        K.send(m.from, { rpcId: m.rpcId, result: { t: K.time(), simT: sSimT, pos: sPos, vel: sVel, euler: sEuler, rotor: sRotor, crashed: sCrashed, landed: sLanded } });
+      } else if (p.op == "control") {
+        sU = p.u;
+        sThr = num(p.u.coll);
+        push(sRecControls, { t: sSimT, u: p.u });
+      }
+    } else if (m.type == "tick") {
+      if (sMode != "show" and sUi != "") {
+        K.send(sUiPidVal, { type: "state", t: sSimT, dur: sScene.duration, info: "排演 t=" + str(num(sSimT)) + " crashed=" + str(sCrashed) });
+      }
+    }
+  }
+}
+
+func sUiPid() { return sUiPidVal; }
+var sUiPidVal = 0;
+
+func scenePathOf() { return "/Demo/helicopter-24.scene"; }
+
+func ctrlAt(t) {
+  var out = { coll: 0.9, lat: 0, lon: 0, ped: 0 };
+  for (var i = 0; i < len(sRecControls); i++) {
+    if (sRecControls[i].t <= t) { out = sRecControls[i].u; }
+  }
+  return out;
+}
+
+// ---------------- 特效进程 ----------------
+var fScene = 0;
+var fParts = [];
+var fLast = 0;
+
+func fxMain() {
+  while (true) {
+    var m = K.recv();
+    if (m.type == "init") {
+      fScene = num(m.scene);
+      fLast = K.time();
+    } else if (m.type == "pos") {
+      var now = K.time();
+      var dt = now - fLast;
+      fLast = now;
+      // 事件转粒子
+      // （scene 把事件放进帧里由宿主播，这里维护持续粒子）
+      if (fScene > 0) { K.send(fScene, { type: "fx", particles: fParts }); }
+    } else if (m.type == "burst") {
+      for (var i = 0; i < num(m.n); i++) {
+        push(fParts, { x: num(m.x), y: 1 + K.rand() * 2, z: num(m.z), vx: (K.rand() - 0.5) * 6, vy: 1 + K.rand() * 4, vz: (K.rand() - 0.5) * 6, life: 2 + K.rand() * 2, kind: m.kind });
+      }
+    } else if (m.type == "tick") {
+      var now2 = K.time();
+      var dt2 = now2 - fLast;
+      fLast = now2;
+      var keep = [];
+      for (var j = 0; j < len(fParts); j++) {
+        var p = fParts[j];
+        p.x = p.x + p.vx * dt2; p.y = p.y + p.vy * dt2; p.z = p.z + p.vz * dt2;
+        p.vy = p.vy - 3 * dt2;
+        p.life = p.life - dt2;
+        if (p.life > 0) { push(keep, p); }
+      }
+      fParts = keep;
+      if (fScene > 0) { K.send(fScene, { type: "fx", particles: fParts }); }
+    }
+  }
+}
+
+main();

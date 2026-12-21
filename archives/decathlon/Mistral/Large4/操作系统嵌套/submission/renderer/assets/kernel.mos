@@ -1,0 +1,306 @@
+// ============================================================
+// Nested OS 内核程序（MiniLang 编写）
+// 本文件是存放在父系统文件系统中的普通程序文件，由承载进程加载执行。
+// 子系统的进程表、调度、等待与唤醒、消息投递、文件系统与系统调用分发
+// 全部写在本程序里；修改本文件并重启子系统后按新规则运行。
+// 宿主只通过 hw_* 原语提供最底层服务（执行子进程、收发事件、文件存储）。
+// ============================================================
+
+var procs = {};        // pid(str) -> 进程句柄 {pid,name,progId,state,msgs,quota,status,...}
+var nextPid = 1;
+var wmPid = 0;
+var services = {};     // 服务名 -> pid（如 data:<subId>、flight）
+var clock = 0;
+var booted = false;
+var myBudget = 15000;
+var myGrant = 15000;
+var rpcSeq = 1;
+var sysName = "";
+var tickNo = 0;
+var tickDt = 0.05;
+
+func findProc(pid) {
+  var k = str(pid);
+  if (has(procs, k)) { return procs[k]; }
+  return null;
+}
+
+// 向某进程投递消息（保持发送顺序），必要时唤醒等待者
+func sendMsg(handle, from, msg) {
+  push(handle.msgs, { from: from, msg: msg });
+  if (handle.state.status == "blocked") {
+    var w = handle.state.wait;
+    if (w != null) {
+      if (w.kind == "msg") {
+        var m0 = handle.msgs[0];
+        handle.msgs = slice(handle.msgs, 1, len(handle.msgs));
+        K.wake(handle, m0.msg);
+      } else if (w.kind == "rpc") {
+        if (msg != null and has(msg, "rpcId") and msg.rpcId == w.id) {
+          K.wake(handle, msg.result);
+        }
+      }
+    }
+  }
+}
+
+func wakeSleepers() {
+  var pids = keys(procs);
+  for (var i = 0; i < len(pids); i++) {
+    var h = procs[pids[i]];
+    if (h.state.status == "blocked") {
+      var w = h.state.wait;
+      if (w != null and w.kind == "sleep" and w.until <= clock) {
+        K.wake(h, true);
+      }
+    }
+  }
+}
+
+// 处理一个子进程的系统调用请求
+func handleSysreq(req) {
+  var h = req.handle;
+  var n = req.name;
+  var a = req.args;
+  if (n == "time") {
+    K.wake(h, clock);
+  } else if (n == "pid") {
+    K.wake(h, h.pid);
+  } else if (n == "sleep") {
+    h.state.wait = { kind: "sleep", until: clock + num(a[0]) };
+  } else if (n == "rand") {
+    K.wake(h, K.rand());
+  } else if (n == "spawn") {
+    var r = K.spawnFile(str(a[0]));
+    if (r.ok) {
+      var nh = r.handle;
+      nh.pid = nextPid;
+      nextPid = nextPid + 1;
+      if (len(a) > 1) { nh.arg = a[1]; nh.state.globals.arg = a[1]; }
+      else { nh.state.globals.arg = null; }
+      procs[str(nh.pid)] = nh;
+      K.wake(h, nh.pid);
+    } else {
+      K.wake(h, -1);
+    }
+  } else if (n == "suspend") {
+    var t3 = findProc(a[0]);
+    if (t3 != null) { t3.state.status = "suspended"; t3.status = "suspended"; }
+    K.wake(h, true);
+  } else if (n == "resume") {
+    var t4 = findProc(a[0]);
+    if (t4 != null and t4.state.status == "suspended") { t4.state.status = "ready"; t4.status = "ready"; }
+    K.wake(h, true);
+  } else if (n == "setquota") {
+    var t5 = findProc(a[0]);
+    if (t5 != null) { t5.quota = num(a[1]); }
+    K.wake(h, true);
+  } else if (n == "compileSrc") {
+    K.wake(h, K.compileSrc(str(a[0])));
+  } else if (n == "kill") {
+    var t = findProc(a[0]);
+    if (t != null) { K.kill(t); }
+    K.wake(h, true);
+  } else if (n == "send") {
+    var t2 = findProc(a[0]);
+    if (num(a[0]) == 0) { t2 = findProc(wmPid); }
+    if (t2 == null or t2.state.status == "done") {
+      K.wake(h, { ok: false, err: "目标进程不存在: " + str(a[0]) });
+    } else {
+      sendMsg(t2, h.pid, a[1]);
+      K.wake(h, { ok: true });
+    }
+  } else if (n == "recv") {
+    if (len(h.msgs) > 0) {
+      var m = h.msgs[0];
+      h.msgs = slice(h.msgs, 1, len(h.msgs));
+      K.wake(h, m.msg);
+    } else {
+      h.state.wait = { kind: "msg" };
+    }
+  } else if (n == "fsRead") {
+    K.wake(h, K.fsRead(str(a[0])));
+  } else if (n == "fsWrite") {
+    K.wake(h, K.fsWrite(str(a[0]), str(a[1])));
+  } else if (n == "fsList") {
+    K.wake(h, K.fsList(str(a[0])));
+  } else if (n == "fsMkdir") {
+    K.wake(h, K.fsMkdir(str(a[0])));
+  } else if (n == "fsDelete") {
+    K.wake(h, K.fsDelete(str(a[0])));
+  } else if (n == "fsExists") {
+    K.wake(h, K.fsExists(str(a[0])));
+  } else if (n == "fsRename") {
+    K.wake(h, K.fsRename(str(a[0]), str(a[1])));
+  } else if (n == "emit") {
+    K.wake(h, K.emit(str(a[0]), str(a[1])));
+  } else if (n == "emit3d") {
+    K.wake(h, K.emit3d(str(a[0]), str(a[1])));
+  } else if (n == "log") {
+    K.log(str(a[0]));
+    K.wake(h, true);
+  } else if (n == "provide") {
+    services[str(a[0])] = h.pid;
+    K.wake(h, true);
+  } else if (n == "call") {
+    var svc = null;
+    var sk = str(a[0]);
+    if (has(services, sk)) { svc = services[sk]; }
+    if (svc == null) {
+      K.wake(h, { ok: false, err: "服务不存在: " + sk });
+    } else {
+      var id = rpcSeq;
+      rpcSeq = rpcSeq + 1;
+      sendMsg(findProc(svc), h.pid, { type: "rpc", rpcId: id, from: h.pid, payload: a[1] });
+      h.state.wait = { kind: "rpc", id: id };
+    }
+  } else if (n == "sensors") {
+    var svc2 = null;
+    if (has(services, "flight")) { svc2 = services["flight"]; }
+    if (svc2 == null) { K.wake(h, null); }
+    else {
+      var id2 = rpcSeq;
+      rpcSeq = rpcSeq + 1;
+      sendMsg(findProc(svc2), h.pid, { type: "rpc", rpcId: id2, from: h.pid, payload: { op: "sensors" } });
+      h.state.wait = { kind: "rpc", id: id2 };
+    }
+  } else if (n == "control") {
+    var svc3 = null;
+    if (has(services, "flight")) { svc3 = services["flight"]; }
+    if (svc3 == null) { K.wake(h, { ok: false, err: "无飞行服务" }); }
+    else {
+      var id3 = rpcSeq;
+      rpcSeq = rpcSeq + 1;
+      sendMsg(findProc(svc3), h.pid, { type: "rpc", rpcId: id3, from: h.pid, payload: { op: "control", u: a[0] } });
+      h.state.wait = { kind: "rpc", id: id3 };
+    }
+  } else if (n == "registerWin") {
+    K.wake(h, true);
+  } else if (n == "procList") {
+    var out = [];
+    var pids = keys(procs);
+    for (var i = 0; i < len(pids); i++) {
+      var p = procs[pids[i]];
+      push(out, { pid: p.pid, name: p.name, status: p.state.status, wait: p.state.wait, quota: p.quota, msgs: len(p.msgs), err: p.state.err });
+    }
+    K.wake(h, out);
+  } else if (n == "sysInfo") {
+    K.wake(h, { clock: clock, budget: myBudget, grant: myGrant, name: sysName, id: SYSID, pidCount: len(keys(procs)) });
+  } else if (n == "notify") {
+    K.log("notify: " + str(a[0]));
+    K.wake(h, true);
+  } else if (n == "sysctl") {
+    K.wake(h, K.sysctl(a[0]));
+  } else if (n == "project") {
+    K.wake(h, K.project(str(a[0]), str(a[1])));
+  } else if (n == "unproject") {
+    K.wake(h, K.unproject(str(a[0])));
+  } else if (n == "deliver") {
+    K.wake(h, K.deliver(str(a[0]), a[1]));
+  } else {
+    K.wake(h, { ok: false, err: "未知系统调用 " + n });
+  }
+}
+
+func handleEvent(ev) {
+  if (ev.type == "boot") {
+    if (!booted) {
+      booted = true;
+      myBudget = num(ev.budget);
+      myGrant = num(ev.grant);
+      var info = K.bootInfo();
+      sysName = info.name;
+      var r = K.spawnFile("/Apps/wm.mos");
+      if (r.ok) {
+        var h = r.handle;
+        h.pid = nextPid;
+        nextPid = nextPid + 1;
+        procs[str(h.pid)] = h;
+        wmPid = h.pid;
+      } else {
+        K.log("kernel: wm 启动失败 " + stringify(r));
+      }
+    }
+  } else if (ev.type == "tick") {
+    clock = clock + num(ev.dt);
+    tickDt = num(ev.dt);
+    tickNo = tickNo + 1;
+    wakeSleepers();
+    // 每 4 个逻辑步把时钟事件转发给窗口管理程序一次（避免消息 flooding）
+    if (wmPid != 0 and tickNo % 8 == 0) {
+      var w0 = findProc(wmPid);
+      if (w0 != null) { sendMsg(w0, 0, ev); }
+    }
+    // 其余进程每 4 个逻辑步收到一次时钟事件
+    if (tickNo % 8 == 0) {
+      var allp = keys(procs);
+      for (var pi = 0; pi < len(allp); pi++) {
+        var hp = procs[allp[pi]];
+        if (hp.pid != wmPid) { sendMsg(hp, 0, ev); }
+      }
+    }
+  } else if (ev.type == "data") {
+    if (wmPid != 0) {
+      var w = findProc(wmPid);
+      if (w != null) { sendMsg(w, 0, ev); }
+    }
+    var key = "data:" + str(ev.subId);
+    if (has(services, key)) {
+      var t = findProc(services[key]);
+      if (t != null) { sendMsg(t, 0, ev); }
+    }
+  } else {
+    // 其余事件（input、cmd、自定义命令等）转发给窗口管理程序分发
+    if (wmPid != 0) {
+      var w2 = findProc(wmPid);
+      if (w2 != null) { sendMsg(w2, 0, ev); }
+    }
+  }
+}
+
+// 轮转调度：给每个就绪进程一小片额度；预算耗尽时由宿主挂起，下步继续。
+// 返回本轮是否有进程被执行（用于主循环判断是否继续推进）
+func schedule() {
+  var slice = 400;
+  var kslice = 6000;
+  var ran = false;
+  var pids = keys(procs);
+  // 优先调度子系统承载进程（kind == kernel），保证嵌套深度可达；
+  // 处于 idle 阻塞的承载进程也要唤起（宿主会先投入 tick 事件再执行）
+  for (var i = 0; i < len(pids); i++) {
+    var h = procs[pids[i]];
+    var idle = h.state.status == "blocked" and h.state.wait != null and h.state.wait.kind == "idle";
+    if (h.kind == "kernel" and (h.state.status == "ready" or h.state.status == "running" or idle)) {
+      K.run(h, kslice);
+      ran = true;
+    }
+  }
+  for (var j = 0; j < len(pids); j++) {
+    var h2 = procs[pids[j]];
+    if (h2.kind != "kernel" and (h2.state.status == "ready" or h2.state.status == "running")) {
+      K.run(h2, slice);
+      ran = true;
+    }
+  }
+  return ran;
+}
+
+func main() {
+  while (true) {
+    var evs = K.poll();
+    for (var i = 0; i < len(evs); i++) {
+      handleEvent(evs[i]);
+    }
+    wakeSleepers();
+    var reqs = K.takeSysreqs();
+    for (var j = 0; j < len(reqs); j++) {
+      handleSysreq(reqs[j]);
+    }
+    // 每轮每个就绪进程获得一片额度；预算耗尽时宿主挂起，下个逻辑步从断点继续
+    schedule();
+    schedule();
+    K.yield();
+  }
+}
+
+main();

@@ -1,0 +1,110 @@
+// files.mos —— 子系统文件管理器（内核启动的普通程序）
+var win = "";
+var cwd = "/";
+var sel = "";
+var clip = null;
+
+func ls(p) { var r = K.fsList(p); if (r != null and type(r) == "array") { return r; } return []; }
+
+func render() {
+  var items = ls(cwd);
+  var rows = [];
+  for (var i = 0; i < len(items); i++) {
+    var it = items[i];
+    var path = cwd + "/" + it.name;
+    if (cwd == "/") { path = "/" + it.name; }
+    push(rows, { tag: "div", cls: "fm-item" + (sel == it.name ? " sel" : ""), testid: "files-item", filepath: path,
+      children: [ { tag: "span", text: it.type == "dir" ? "📁" : "📄" }, { tag: "span", text: it.name }, { tag: "span", style: "color:#9aa0b8", text: it.type == "dir" ? "" : " " + str(it.size) + "B" } ] });
+  }
+  var navs = ["/", "/Apps", "/Programs", "/System", "/Demo", "/Documents"];
+  var nav = [];
+  for (var j = 0; j < len(navs); j++) {
+    push(nav, { tag: "div", cls: "fm-nav-item" + (cwd == navs[j] ? " cur" : ""), testid: "files-nav", filepath: navs[j], text: navs[j] });
+  }
+  K.emit("win:" + win, { tag: "div", cls: "fm", children: [
+    { tag: "div", cls: "fm-nav", children: nav },
+    { tag: "div", cls: "fm-main", children: [
+      { tag: "div", cls: "fm-toolbar", children: [
+        mkbtn("files-new-file", "新建文件"), mkbtn("files-new-folder", "新建目录"),
+        mkbtn("files-rename", "重命名"), mkbtn("files-copy", "复制"), mkbtn("files-paste", "粘贴"), mkbtn("files-delete", "删除"), mkbtn("files-open", "打开")
+      ] },
+      { tag: "div", cls: "fm-path", children: [ { tag: "input", cls: "input", testid: "files-path", value: cwd } ] },
+      { tag: "div", cls: "fm-list", testid: "files-list", children: rows }
+    ] }
+  ] });
+}
+
+func mkbtn(id, label) { return { tag: "button", cls: "btn", testid: id, text: label }; }
+
+func joinPath(a, b) { if (a == "/") { return "/" + b; } return a + "/" + b; }
+
+func handle(ev) {
+  var k = ev.ev.kind;
+  var id = ev.ev.id;
+  if (k == "click") {
+    if (id == "files-new-file") {
+      var r = K.fsWrite(joinPath(cwd, "新建文件.txt"), "");
+      render();
+    } else if (id == "files-new-folder") {
+      K.fsMkdir(joinPath(cwd, "新建目录"));
+      render();
+    } else if (id == "files-delete") {
+      if (sel != "") { K.fsDelete(joinPath(cwd, sel)); sel = ""; }
+      render();
+    } else if (id == "files-copy") {
+      if (sel != "") { clip = joinPath(cwd, sel); }
+    } else if (id == "files-paste") {
+      if (clip != null) { K.fsCopy(clip, joinPath(cwd, clip)); }
+      render();
+    } else if (id == "files-rename") {
+      if (sel != "") { K.fsRename(joinPath(cwd, sel), joinPath(cwd, sel + ".重命名")); }
+      render();
+    } else if (id == "files-open") {
+      openSel();
+    } else if (ev.ev.filepath != null and ev.ev.filepath != "") {
+      // 点击导航或文件项
+      if (id == "files-nav" or ev.ev.testid == "files-nav") {
+        cwd = ev.ev.filepath;
+        sel = "";
+        render();
+      } else if (ev.ev.testid == "files-item") {
+        sel = ev.ev.name;
+        render();
+      }
+    }
+  } else if (k == "dblclick") {
+    if (ev.ev.testid == "files-item") {
+      var p = ev.ev.filepath;
+      var name = ev.ev.name;
+      var r = K.fsList(p);
+      if (type(r) == "array") { cwd = p; sel = ""; render(); }
+      else { openSelPath(p); }
+    } else if (ev.ev.testid == "files-nav") {
+      cwd = ev.ev.filepath; sel = ""; render();
+    }
+  } else if (k == "change") {
+    if (id == "files-path") { cwd = ev.ev.value; sel = ""; render(); }
+  }
+}
+
+func openSel() { if (sel != "") { openSelPath(joinPath(cwd, sel)); } }
+
+func openSelPath(p) {
+  // 按类型打开到对应应用：.scene 用播放器，其余用编辑器
+  var suf = "";
+  if (len(p) > 6 and substring(p, len(p) - 6, len(p)) == ".scene") { suf = "scene"; }
+  if (suf == "scene") {
+    K.send(0, { type: "input", kind: "launch", app: "/Apps/player.mos", arg: p });
+  } else {
+    K.send(0, { type: "input", kind: "launch", app: "/Apps/editor.mos", arg: p });
+  }
+}
+
+func main() {
+  while (true) {
+    var m = K.recv();
+    if (m.type == "open") { win = m.win; render(); }
+    else if (m.type == "ui") { handle(m); }
+  }
+}
+main();

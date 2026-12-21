@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>Nested OS 操作说明</title>
+<style>
+body{font-family:"MiSans","HarmonyOS Sans SC","Microsoft YaHei UI",sans-serif;font-size:13px;line-height:1.7;color:#c3ccdd;background:#0e1119;margin:0;padding:18px 26px;max-width:980px}
+h1{font-size:20px;color:#fff;margin:0 0 6px}h2{font-size:15px;color:#fff;margin:22px 0 8px;border-left:3px solid #f5b942;padding-left:10px}
+h3{font-size:13px;color:#e3e9f5;margin:14px 0 4px}p,li{font-size:12.5px}code{font-family:Consolas,monospace;font-size:11.5px;background:rgba(255,255,255,.07);padding:1px 5px;border-radius:4px;color:#f0d9a8}
+pre{font-family:Consolas,monospace;font-size:11.5px;background:rgba(0,0,0,.35);border:1px solid #232838;border-radius:8px;padding:10px 12px;overflow:auto;color:#c8d3e6;white-space:pre}
+table{border-collapse:collapse;font-size:11.5px;margin:6px 0}td,th{border:1px solid #232838;padding:4px 9px;text-align:left;vertical-align:top}th{color:#e3e9f5;background:rgba(255,255,255,.04)}
+.k{color:#f5b942}.muted{color:#6b7488}
+</style></head>
+<body>
+<h1>Nested OS 操作说明</h1>
+<p class="muted">嵌套图形操作系统 · 根系统 <code>outer</code> · 子系统按创建顺序命名 <code>inner-1</code>、<code>inner-2</code>…（层级由父子关系表达）</p>
+
+<h2>1. 启动与自动化</h2>
+<p><code>npm start</code>（即 <code>electron .</code>）。支持参数 <code>--data-dir &lt;目录&gt;</code>、<code>--width &lt;n&gt;</code>、<code>--height &lt;n&gt;</code>、<code>--remote-debugging-port=&lt;端口&gt;</code>；端口参数写在应用路径之前或之后均可。数据目录之间相互独立，运行数据不写回源码目录。</p>
+<p>主桌面渲染上下文提供 <code>window.bench</code>：<code>version</code>（1）、<code>await ready()</code>、<code>await reset()</code>（恢复初态：关闭全部应用与子系统、恢复预置文件与默认设置、重置实例编号）、<code>inspect()</code>（返回 systems / windows / browsers / players / charts / projections）。</p>
+<p>关键控件均有稳定的 <code>data-testid</code>（如 <code>start-toggle</code>、<code>launch-files</code>、<code>window-close</code>、<code>sheet-cell</code>、<code>player-play</code>、<code>chart-connect</code>、<code>window-project</code>、<code>system-new</code>），并标注 <code>data-system-id</code>、<code>data-window-id</code>。子系统内部的程序界面由程序自己绘制，它们在画面中声明热点（<code>hotspot</code> 图元），宿主据此在画布上放置同名的透明 DOM 控件（<code>.hotspot[data-testid]</code>），点击即向对应系统注入指针事件，输入仍经各层内核与窗口管理器分发。</p>
+
+<h2>2. 桌面操作</h2>
+<ul>
+<li>根系统与每个子系统都是完整桌面：桌面图标（单击选中、双击打开）、右键菜单、底部任务栏（左侧开始按钮与固定应用、中部运行中的窗口、右侧托盘/时钟/通知）、开始菜单可搜索启动应用。</li>
+<li>窗口：标题栏拖动、边缘缩放、最小化/最大化/关闭、双击标题栏切换最大化、拖到屏幕左右边缘贴靠半屏（根系统）。最小化只改变可见性，程序继续运行。</li>
+<li>子系统桌面完整显示在父系统的「系统窗口」中，可继续在其中创建下一层子系统：在子系统里打开「系统」应用 → 新建子系统 → 选中后点「打开桌面」，子桌面作为该子系统的一个窗口出现，可移动、缩放、最大化。系统窗口标题栏与任务栏显示所属系统名，窗口右上角可直接关闭当前系统窗口。</li>
+<li>键盘输入只送到当前获得焦点的窗口；按 <code>Esc</code> 关闭菜单。</li>
+</ul>
+
+<h2>3. 递归系统树</h2>
+<p>根系统「系统」应用（或桌面右键 → 新建子系统）创建直属子系统；每个子系统的「系统」应用可继续创建它的直属子系统，至少四层。管理操作：新建、打开桌面、暂停、继续、单步（固定逻辑步 1/60 秒虚拟时间）、调速（0.25×–8×，不增加预算）、重启（结束子树内进程、重新载入内核源文件、从初始状态启动，保留已保存的文件）、关闭（停止整棵子树）、快照、恢复、分叉、打开内核源文件。</p>
+<p>暂停一个实例会停止整棵子树；继续后后代保留各自原有的暂停状态。关闭或结束承载进程停止整棵子树，兄弟与祖先照常。快照保存在父系统 <code>/Snapshots/*.snap</code>；恢复只改变选定子树；分叉生成新身份的独立子树。</p>
+
+<h2>4. 程序格式（NSL）</h2>
+<p>程序是普通文本文件（扩展名 <code>.nsl</code>），用编辑器新建、修改、保存，再用「运行」或文件管理器打开启动。编译器 <code>/System/Compiler.nsl</code> 本身也是系统内的程序（「编译自身」按钮用自己重新编译自己，之后的程序用新编译器编译）。</p>
+<pre>// 变量、算术、条件、循环、函数、数组、映射
+var n = 10
+var total = 0
+var arr = [1, 2, 3]
+var cfg = { name: "demo", loop: true }
+func add(a, b) { return a + b }
+for (var i = 1; i <= n; i = i + 1) { total = total + i }
+if (total > 50) { sys.log("总和 " + total) } else { sys.log("很小") }
+while (true) { sys.sleep(1) }   // try / catch / throw、break、continue 同样可用</pre>
+<p>类型：数字、字符串、布尔、数组、映射、null。内置方法：<code>Math.floor/sqrt/sin/cos/atan2/min/max/pow/clamp</code>；字符串 <code>length / substr / split / indexOf / charCodeAt / toNumber / toUpperCase</code>；数组 <code>length / push / pop / shift / slice / sort / join / indexOf / contains / last</code>；映射 <code>keys / has / size</code>。</p>
+
+<h2>5. 系统接口（系统调用）</h2>
+<table>
+<tr><th>调用</th><th>含义</th></tr>
+<tr><td><code>sys.pid()</code> <code>sys.time()</code> <code>sys.screen()</code></td><td>自身身份、本系统虚拟时间（秒）、显示区域尺寸</td></tr>
+<tr><td><code>sys.sleep(sec)</code> <code>sys.yield()</code></td><td>等待指定时长 / 让出一次</td></tr>
+<tr><td><code>sys.send(pid, msg)</code> <code>sys.recv()</code> <code>sys.poll()</code></td><td>向指定进程发消息（目标不存在返回 <code>{ok:false}</code>）；阻塞等待 / 非空则取</td></tr>
+<tr><td><code>sys.publish(key, v)</code> <code>sys.read(key)</code></td><td>本系统内共享数据（传感器值、控制量、点选结果经此交换）</td></tr>
+<tr><td><code>sys.fs_list/read/write/mkdir/delete/move/copy</code> <code>sys.fs_quota()</code></td><td>本系统文件；写入受存储配额限制并返回 <code>{ok,error}</code></td></tr>
+<tr><td><code>sys.draw(buf, list, w, h)</code> <code>sys.scene(buf, state, w, h)</code> <code>sys.scene_load(path)</code></td><td>提交二维图形 / 三维场景状态（数据副本，不取得宿主对象）</td></tr>
+<tr><td><code>sys.launch(path, name, title, arg)</code></td><td>启动本系统程序</td></tr>
+<tr><td><code>sys.request({op:...})</code></td><td>内核服务：launch、open_file、create_subsystem、list_subsystems、control_subsystem、restart_subsystem、snapshot、restore、fork、open_desktop、proc_list/proc_info/proc_control、budget、compile、self_compile、kernel_source、chart_updates、host（投送、数据连接、本机导入导出）</td></tr>
+<tr><td><code>sys.write_control(coll, cyc, tail)</code></td><td>飞控接口：写入总距 / 周期变距 / 尾舵，保持到下一次写入</td></tr>
+<tr><td><code>sys.exit(code)</code> <code>sys.log(s)</code></td><td>结束进程 / 写日志</td></tr>
+</table>
+<p>程序只经系统接口取得服务，不访问宿主 DOM、计时器或其他实例的内部对象；跨层数据以独立副本传递。</p>
+
+<h2>6. 内核源文件与修改方法</h2>
+<p>每个子系统由一份内核程序运行：<code>/Systems/&lt;id&gt;/kernel.nsl</code>（存放在<b>父系统</b>文件系统中；根系统的编辑器或父系统的编辑器都能打开）。子系统内的 <code>/System/Kernel.nsl</code> 是它自己内核的源副本，创建下一层时用它作为新内核。在编辑器中修改并保存后，在「系统」应用（或根系统窗口工具栏）点「重启」即生效，其他子系统不受影响；内核写坏时该子系统显示「内核错误」并停止，改回后可重新启动。</p>
+<h3>可尝试的改写</h3>
+<ul>
+<li><b>调度策略</b>：在 <code>runScheduler()</code> 中把 <code>var q = p.quota</code> 改为按进程名分配（例如让 "busy" 只得 200），或改为优先级顺序：持续计算程序与计时/消息等待程序的进展会随之变化。</li>
+<li><b>新增系统调用</b>：在 <code>handleSys()</code> 中加入 <code>if (op == "uptime") { ret(pid, "运行 " + clock + " 秒"); return }</code>，重启后程序即可调用 <code>sys.uptime()</code>。</li>
+<li><b>消息规则</b>：把 <code>send</code> 分支改为只保留最后一条消息（<code>t.msgs = [a[1]]</code>），接收程序收到的消息随之改变。</li>
+<li><b>文件行为</b>：在 <code>fsList()</code> 中把输出顺序反转或过滤 <code>.tmp</code> 文件，文件管理器按新规则显示。</li>
+</ul>
+<p>窗口管理器 <code>/System/WM.nsl</code>、文件管理器 <code>/System/Files.nsl</code>、图表工作台 <code>/System/Charts.nsl</code>、播放器 <code>/System/Player.nsl</code> 都是内核启动的程序：改写 WM 的 <code>focusWin()</code>（例如点击不改变层叠）或 <code>hitWin()</code>（例如只在标题栏命中）并重启，桌面按新规则工作；改写 Files 的排序/操作、Charts 的取值（如把数值列翻倍）或绘图规则后应用相应变化。新写的同类程序（同名 <code>main</code>，经 <code>sys.draw</code> 提交画面、<code>sys.recv</code> 取输入）可替换原程序运行。</p>
+
+<h2>7. 预置程序</h2>
+<p><code>/Programs/Sum.nsl</code>（累加 1..N）、<code>Send.nsl</code> / <code>Recv.nsl</code>（消息收发：先启动 Recv，再给 Send 发送 <code>{type:"set_target", pid}</code> 或修改源码里的目标；接收端按顺序打印）、<code>Busy.nsl</code>（持续计算，不让出执行权，用于检验调度）、<code>Sensors.nsl</code>（读取飞行状态）。编辑器中修改循环次数或消息内容后直接「运行」即可。</p>
+
+<h2>8. 共享资源与计量</h2>
+<p>工作量单位是<b>逻辑指令</b>：VM 每执行一条指令计 1，字符串拼接、数组/映射构造、文件读写与显示提交按数据规模加费。根系统每逻辑步总预算默认 160 000 指令，逐级拨付给直属子系统（默认拨付上限 60 000，兄弟子树共享父系统剩余预算）；进程额度是其上限而非额外预算。内核自身指令与内部工作（用户程序、子系统的窗口管理与应用服务）分别计入承载进程读数；层数越深到达用户程序的份额越小。时间速率与预算独立。</p>
+<p>内存配额默认 24 MB（变量、数组、消息队列、进程缓存、显示设备中的几何与粒子），存储配额默认 8 MB（文件）。配额不足时分配失败：程序得到错误或被结束，只影响该配额范围内的系统。宿主的实际绘制与 Chromium 网页执行不计入逻辑预算；文件处理、表格重算、图表计算、飞行物理、场景取样与显示提交计入所属系统的预算。任务/进程管理器显示总预算、实际拨付、各进程消耗、内存占用与尚未完成的工作，可调整本系统总预算、内存与存储配额、进程额度与子系统拨付上限。</p>
+
+<h2>9. 虚拟时间、暂停与单步</h2>
+<p>各系统有独立虚拟时钟（逻辑步 1/60 秒），随父系统时间与自身速率推进。暂停覆盖整棵子树，恢复不补进现实时长；单独挂起一个进程不停止时钟。父系统可让暂停的直属子系统「单步」一个固定逻辑步（1/60 秒虚拟时间），后代仍遵守各自的暂停状态、速率与逐级预算。</p>
+
+<h2>10. 文件与跨层传递</h2>
+<p>各系统有独立目录树（<code>/System</code> 程序、<code>/Programs</code> 示例、<code>/Demo</code> 场景、<code>/Documents</code>、<code>/Snapshots</code>、<code>/Systems</code>）。在根系统文件管理器中按住文件拖动，放到任一层子系统桌面的「文件管理器」窗口上（窗口高亮并显示投放目录）即复制一份独立副本；重名时可覆盖、跳过或取消，目标存储不足时失败并提示。根系统文件管理器的「导出到本机 / 从本机导入」（子系统文件管理器 <code>Ctrl+E</code> / <code>Ctrl+I</code>）通过本机对话框保存与读取文件。</p>
+
+<h2>11. 子树快照、恢复与分叉</h2>
+<p>「系统」应用或系统窗口工具栏的「快照」把选定实例及全部后代在同一逻辑时点的全部状态（系统树、内核运行位置、进程与变量、调度与未完成工作、虚拟时间、消息与等待、内存、文件、桌面与应用状态、播放器/排演/图表状态与相机、随机状态）保存为父系统文件；快照的复制与写入按规模消耗父系统预算与存储。「恢复」回到原实例，「分叉」建立新身份的独立子树；范围外的系统不受影响，根系统实时数据源不属于快照（恢复后图表显示“已恢复，待重新连接”，重新连接取得当前完整选区）。</p>
+
+<h2>12. 场景播放器</h2>
+<p>场景资源是 JSON 数据（<code>.scene</code>）：<code>duration</code>、<code>fps</code>（30）、<code>env</code>（天空、太阳、雾）、<code>terrain</code>、<code>pads</code>（停机坪）、<code>props</code>（树木）、<code>heli</code>（部件层级、几何、材质、贴花）、<code>record</code>（默认演出的初态、控制时序与检查点）。播放器与显示设备代码里没有直升机模型：更改资源后重新打开，画面按文件内容变化。最小场景写法：</p>
+<pre>{ "name": "minimal", "duration": 5, "fps": 30,
+  "env": { "sky": { "top": "#141b3d", "bottom": "#e79a5c", "sun": [40, 60, -40] } },
+  "terrain": { "size": 100, "segments": 40, "height": 1 },
+  "pads": [], "props": [],
+  "heli": { "root": "box", "parts": [ { "name": "box", "geo": { "type": "box", "size": [2, 1, 3] }, "mat": { "color": "#f5c542" } } ] } }</pre>
+<p>播放控制：播放/暂停、停止回到开头、逐帧（1/30 秒）、重播、进度条跳转（暂停时跳转仍保持暂停）、速率 0.25×–4×、循环开关、镜头（跟随 / 演出 / 自由环绕：在视图中拖动旋转、滚轮缩放）、点击部件显示名称与损坏状态。默认演出、排演与记录回放由时序（播放器）、飞行场景（Flight）与环境特效（Fx）三个进程协作，时序进程通过消息驱动后两者；排演时另有飞控进程。挂起其中一个进程只停止它负责的更新。</p>
+
+<h2>13. 飞行排演与飞控接口</h2>
+<p>点「开始排演」转入排演：机体随虚拟时间连续演化，没有控制输入就会失去姿态。飞控程序 <code>/System/FlightController.nsl</code> 用 <code>sys.read("aircraft")</code> 读取带时间戳的传感器（<code>pos vel yaw pitch roll rotor rpm t crashed</code>），经 <code>sys.write_control(coll, cyc, tail)</code> 写入总距（0–1）、周期变距与尾舵（−0.5–0.5）；控制量保持到下一次写入，错过周期不补发。按说明新写的飞控同样能驾驶：先给总距让旋翼提速（rpm→34），再按高度误差调节；<code>sys.read("target")</code> 可读取目标点（“航向”按钮或排演中点击地面设定），第二个停机坪在 (46, 0, −34)。“风”“故障”改变正在发生的飞行。调低任一祖先的拨付、同子树运行持续计算或提高时间速率会使控制周期变长、机体抖动发散；及时恢复可拉回。排演记录 <code>.rec</code> 可保存与重开（记录资源、初态、实际输入与控制时序），回放结果与预算无关，并可从任意位置继续排演。</p>
+
+<h2>14. 跨层窗口投送</h2>
+<p>播放器与图表工作台的「投送」把视图送到根桌面（投送窗口由目标桌面承载外框与输入转发，可移动、缩放、贴靠、最小化；源窗口保留，每个源窗口至多一个投送窗口，再次投送聚焦已有窗口）。应用内容与计算仍属于源系统；关闭投送只取消视图，关闭源窗口或停止其子树则投送结束并提示；暂停源系统或其祖先时内容冻结、控件禁用并提示原因。</p>
+
+<h2>15. 实时数据可视化</h2>
+<p>子系统「图表工作台」选择已打开的工作簿（<code>chart-source</code>）、区域（<code>chart-range</code>，如 A1:D4）、标签列与数值列，点「连接」取得完整选区并建立实时连接；之后根系统表格每次提交编辑、粘贴、撤销或重做并重算完成后发布新版本，图表经本系统进程接收、计算坐标并提交图形（过渡使用本系统虚拟时间）。可断开、重新连接，切换柱状图/折线图。暂停目标系统时更新按序暂存，继续后依次处理。</p>
+
+<h2>16. 根系统应用</h2>
+<ul>
+<li><b>文件管理器</b>：文档、下载、回收站（可恢复）、示例；新建、重命名（右键）、复制、粘贴、删除；按类型打开。</li>
+<li><b>电子表格</b>：单工作表，公式支持四则、括号、单元格/区域引用与 <code>SUM</code>；除零、无效引用、循环依赖有提示；撤销/重做；工作簿为 JSON（<code>.sheet</code>：<code>cells</code> 中 <code>{v}</code> 为值、<code>{f}</code> 为公式）。未保存的修改在关闭或打开另一文件前可保存/放弃/取消。</li>
+<li><b>小组件</b>（任务栏右侧按钮或开始菜单）：时钟与日历、倒计时与秒表（到时产生通知）、便笺、剪贴板历史（记录实际复制的文本与表格选区）、通知中心与免打扰、快捷设置（与设置共用同一份状态）。</li>
+<li><b>任务管理器</b>：应用、自定义进程、承载进程及父子关系，状态、工作量、剩余、内存与错误；挂起、继续、结束；调整预算、内存、存储配额、进程额度与子系统拨付。</li>
+<li><b>设置</b>：系统名称、壁纸、强调色、界面缩放（缩放后输入命中仍正确）。</li>
+<li><b>浏览器</b>：Chromium 内核，多标签、前进/后退/刷新/停止、地址与标题随导航更新；新页面在浏览器内打开。</li>
+</ul>
+<p class="muted">素材清单：<code>/Demo/示例工作簿.sheet</code>（= sample.sheet）、<code>/Demo/helicopter-24.scene</code>、<code>/Demo/minimal.scene</code>；各层 <code>/System/Kernel.nsl</code>、<code>/System/Compiler.nsl</code>、<code>/System/FlightController.nsl</code>，父系统中的 <code>/Systems/&lt;id&gt;/kernel.nsl</code>。</p>
+</body></html>

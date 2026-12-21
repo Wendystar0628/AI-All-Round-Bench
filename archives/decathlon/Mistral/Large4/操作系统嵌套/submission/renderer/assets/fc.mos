@@ -1,0 +1,30 @@
+// ============================================================
+// fc.mos —— 飞控程序（飞行排演中保持直升机飞行的进程）
+// 经系统接口读取带时间戳的传感器值（K.sensors()），写入总距与舵面
+// （K.control({coll, lat, lon, ped})）。控制量保持到下一次写入。
+// 可在编辑器中修改本程序，修改后的飞控决定新的飞行。
+// ============================================================
+var scenePid = 0;
+if (has(arg, "scene")) { scenePid = num(arg.scene); }
+
+// 目标：悬停在 8 米高度，并缓慢飞向第二停机坪降落
+var targetAlt = 8;
+var kP = 1.6;   // 俯仰/滚转增益
+var kAlt = 0.9; // 高度增益
+var kYaw = 0.8;
+
+while (true) {
+  var s = K.sensors();
+  if (s != null) {
+    var altErr = targetAlt - s.pos[1];
+    var coll = 0.55 + altErr * kAlt * 0.1;
+    if (coll < 0.05) { coll = 0.05; }
+    if (coll > 1) { coll = 1; }
+    var lat = -s.euler[0] * kP - s.vel[0] * 0.12;
+    var lon = -s.euler[2] * kP - s.vel[2] * 0.12;
+    var ped = -s.euler[1] * kYaw * 0.2;
+    if (s.crashed) { coll = 0; }
+    K.control({ coll: coll, lat: lat, lon: lon, ped: ped });
+  }
+  K.sleep(0.05);
+}

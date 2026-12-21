@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "launch": {
+    "command": "npm",
+    "args": ["start", "--", "--data-dir", "{dataDir}", "--width", "{width}", "--height", "{height}", "--remote-debugging-port={port}"],
+    "cwd": ".",
+    "notes": "也可以直接运行 node boot.js --data-dir 目录 --width 宽 --height 高 --remote-debugging-port 端口；调试端口的等号写法与空格写法都支持。"
+  },
+  "mainWindow": { "title": "Nested OS" },
+  "fixtures": {
+    "outer": {
+      "workbook": "/Demo/sample.sheet",
+      "chartRange": "A1:D4",
+      "helicopter": "/Demo/helicopter-24.scene",
+      "documents": "/Documents",
+      "programs": "/Programs",
+      "manual": "/Documents/操作说明.md"
+    },
+    "inner": {
+      "helicopter": "/Demo/helicopter-24.scene",
+      "documents": "/Documents",
+      "programs": "/Programs",
+      "kernel": "/System/kernel.prog",
+      "compiler": "/System/compiler.prog",
+      "windowManager": "/Apps/wm.prog",
+      "flightController": "/Apps/flightctl.prog",
+      "player": "/Apps/player.prog",
+      "charts": "/Apps/charts.prog"
+    }
+  },
+  "bench": {
+    "version": 1,
+    "ready": "window.bench.ready()",
+    "reset": "window.bench.reset()",
+    "inspect": "window.bench.inspect()"
+  },
+  "apps": {
+    "root": ["files", "spreadsheet", "widgets", "editor", "browser", "tasks", "settings", "systems", "demo"],
+    "inner": ["player", "charts", "files", "editor", "tasks", "systems"]
+  },
+  "testids": {
+    "desktop": ["desktop-icon", "app-window", "window-titlebar", "window-close", "window-maximize", "window-minimize", "start-toggle", "taskbar-item"],
+    "files": ["files-list", "files-item", "files-nav", "files-path", "files-new-file", "files-new-folder", "files-open", "files-delete", "files-restore", "files-purge", "files-rename", "files-copy", "files-paste"],
+    "spreadsheet": ["spreadsheet", "sheet-cell", "sheet-formula", "sheet-name", "sheet-new", "sheet-open", "sheet-save", "sheet-undo", "sheet-redo", "sheet-copy", "sheet-paste", "sheet-status"],
+    "widgets": ["widgets-panel", "widget-countdown-input", "widget-countdown-start", "widget-countdown-remaining", "widget-notes-input", "widget-calendar-next", "widget-calendar-prev", "widget-calendar-title", "widget-stopwatch-toggle"],
+    "browser": ["browser", "browser-address", "browser-go", "browser-back", "browser-forward", "browser-reload", "browser-tab", "browser-webview"],
+    "settings": ["settings-wallpaper", "settings-accent", "settings-scale"],
+    "tasks": ["task-row", "task-suspend", "task-kill", "task-quota", "task-budget", "task-refresh"],
+    "systems": ["system-new", "system-row", "system-pause", "system-step", "system-rate", "system-restart", "system-close", "system-snapshot", "system-restore", "system-fork", "system-name-input"],
+    "player": ["player-open", "player-play", "player-pause", "player-stop", "player-step", "player-loop", "player-rate", "player-camera", "player-view", "player-seek", "rehearsal-start", "rehearsal-wind", "rehearsal-heading", "rehearsal-fault", "rehearsal-controller", "player-record", "window-project"],
+    "charts": ["chart-source", "chart-workbook", "chart-range-input", "chart-label-input", "chart-value-input", "chart-connect", "chart-disconnect", "chart-reconnect", "chart-type-bar", "chart-type-line", "chart-canvas", "window-project"],
+    "projection": ["projection-view"]
+  },
+  "notes": [
+    "子系统画布界面里的控件由窗口管理程序上报，宿主在根桌面上生成同名的透明元素（data-testid、data-system-id、data-window-id），不拦截鼠标。",
+    "被更高层窗口遮住的控件不出现在覆盖层里。",
+    "初始状态只有根系统桌面，不自动创建子系统；桌面图标“嵌套演示”可一次创建 inner-1 → inner-2 → inner-3。"
+  ]
+}

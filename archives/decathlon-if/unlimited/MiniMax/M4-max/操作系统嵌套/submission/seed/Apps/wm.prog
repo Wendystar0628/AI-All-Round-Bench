@@ -1,0 +1,747 @@
+// =====================================================================
+// 窗口管理程序 /Apps/wm.prog
+// ---------------------------------------------------------------------
+// 由内核启动。窗口次序、焦点、命中判断与输入分发都在这份程序里：
+// 改写它的层叠、焦点或命中规则并重启后，桌面按新规则叠放窗口、分配焦点、分发输入。
+// 画面经显示接口提交（sys.draw2d），输入经消息取得。
+// =====================================================================
+
+var W = 1280, H = 720;
+var WIN = [];
+var NEXTID = 1;
+var FOCUS = 0;
+var ZTOP = 1;
+var DRAG = null;
+var START_OPEN = false;
+var MENU = null;
+var DIRTY = true;
+var TB = 40;          // 任务栏高度
+var TH = 28;          // 标题栏高度
+var ACCENT = '#6c5ce7';
+var BG1 = '#1d2b53', BG2 = '#0f1730';
+var PANEL = '#18233f';
+var TEXT = '#e8ecf8';
+var SUB = '#9aa7c7';
+var SYSNAME = 'system';
+var DEPTH = 1;
+var CLOCKSTR = '';
+var LASTSEC = -1;
+var NOTIF = [];
+var LASTCLICK = { t: 0, id: 0 };
+var LASTCTRL = -1;
+var FROZEN = {};
+var HOSTDRAG = false;
+var NEXTREQ = 1;
+var SYSWIN = {};      // sysId -> 窗口
+
+var FONT = '13px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTS = '12px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTT = 'bold 13px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+
+var APPS = [
+  { id: 'player', title: '场景播放器', prog: '/Apps/player.prog', icon: '▶' },
+  { id: 'charts', title: '图表工作台', prog: '/Apps/charts.prog', icon: '▊' },
+  { id: 'files', title: '文件管理器', prog: '/Apps/files.prog', icon: '▤' },
+  { id: 'editor', title: '编辑器', prog: '/Apps/editor.prog', icon: '✎' },
+  { id: 'tasks', title: '进程管理器', prog: '/Apps/tasks.prog', icon: '⚙' },
+  { id: 'systems', title: '系统管理', prog: '/Apps/systems.prog', icon: '◈' }
+];
+
+function init() {
+  sys.service('wm', sys.self());
+  var dsz = sys.device('size');
+  if (dsz && dsz.w > 0 && dsz.h > 0) { W = dsz.w; H = dsz.h; }
+  var st = sys.sysStat();
+  SYSNAME = st.name; DEPTH = st.depth + 1;
+  var cols = ['#6c5ce7', '#00b894', '#e17055', '#0984e3', '#d63031', '#fdcb6e'];
+  ACCENT = cols[(DEPTH - 1) % cols.length];
+  if (DEPTH % 2 === 0) { BG1 = '#12303a'; BG2 = '#0a1a22'; PANEL = '#12262f'; }
+  if (DEPTH % 3 === 0) { BG1 = '#3a2416'; BG2 = '#1c110b'; PANEL = '#2b1c12'; }
+  // 开机启动播放器
+  var pid = sys.spawn('/Apps/player.prog', { boot: 1 });
+  if (pid > 0) { /* 窗口由应用自己申请 */ }
+  // 已经存在的子系统（开机时自动创建的下一层）直接开窗
+  var kids = sys.systems();
+  for (var i = 0; i < kids.length; i++) {
+    if (kids[i].id) openSystem(kids[i].id, kids[i].name, 900, 540);
+  }
+}
+
+// ---------------------------------------------------------------------
+// 子系统窗口：把子系统的显示表面放进本桌面的窗口里
+// ---------------------------------------------------------------------
+function openSystem(sysId, title, w, h) {
+  if (SYSWIN[sysId]) { focusWin(SYSWIN[sysId].id); return SYSWIN[sysId]; }
+  var id = NEXTID++;
+  var win = {
+    id: id, pid: 0, sysId: sysId, title: title, viewId: 0, appId: 'system',
+    icon: '◈',
+    x: 150 + ((id * 26) % 120), y: 40 + ((id * 22) % 60), w: w || 900, h: h || 540,
+    min: false, max: false, z: ++ZTOP, proj: '', saved: null, sstate: 'running', auto: true
+  };
+  WIN.push(win);
+  SYSWIN[sysId] = win;
+  FOCUS = id;
+  layoutAuto();
+  DIRTY = true;
+  return win;
+}
+
+function refreshSystems() {
+  var list = sys.systems();
+  var seen = {};
+  for (var i = 0; i < list.length; i++) {
+    var si = list[i];
+    if (!si.id) continue;
+    seen[si.id] = 1;
+    var w = SYSWIN[si.id];
+    if (!w) continue;
+    var st = si.paused ? '已暂停' : (si.state === 'running' ? '运行中' : si.state);
+    var t = si.name + '（第 ' + (si.depth + 1) + ' 层）· ' + st;
+    if (w.title !== t) { w.title = t; DIRTY = true; }
+    var st2 = si.paused ? 'paused' : si.state;
+    if (w.sstate !== st2) { w.sstate = st2; DIRTY = true; }
+  }
+  for (var k = WIN.length - 1; k >= 0; k--) {
+    var ww = WIN[k];
+    if (ww.sysId && !seen[ww.sysId]) {
+      delete SYSWIN[ww.sysId];
+      WIN.splice(k, 1);
+      notify('子系统已停止：' + ww.title);
+      if (FOCUS === ww.id) FOCUS = 0;
+      DIRTY = true;
+    }
+  }
+}
+
+function winById(id) {
+  for (var i = 0; i < WIN.length; i++) if (WIN[i].id === id) return WIN[i];
+  return null;
+}
+
+function focusWin(id) {
+  if (FOCUS === id) return;
+  FOCUS = id;
+  var w = winById(id);
+  if (w) { w.z = ++ZTOP; w.min = false; }
+  DIRTY = true;
+}
+
+function topWinAt(x, y) {
+  var best = null;
+  for (var i = 0; i < WIN.length; i++) {
+    var w = WIN[i];
+    if (w.min) continue;
+    if (x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h) {
+      if (!best || w.z > best.z) best = w;
+    }
+  }
+  return best;
+}
+
+function clientRect(w) {
+  return { x: w.x + 1, y: w.y + TH, w: w.w - 2, h: w.h - TH - 1 };
+}
+
+function notify(text) {
+  NOTIF.push({ t: sys.time(), text: text });
+  if (NOTIF.length > 4) NOTIF.shift();
+  DIRTY = true;
+}
+
+function openWindow(pid, title, w, h, appId) {
+  var info = sys.procInfo(pid);
+  var viewId = info ? info.viewId : 0;
+  var id = NEXTID++;
+  var ww = Math.min(w || 720, W - 40), hh = Math.min(h || 460, H - TB - 40);
+  var win = {
+    id: id, pid: pid, title: title, viewId: viewId, appId: appId || (info ? info.name : 'app'),
+    x: 30 + ((id * 26) % 120), y: 24 + ((id * 22) % 90), w: ww, h: hh,
+    min: false, max: false, z: ++ZTOP, proj: '', saved: null, auto: !hasAutoApp()
+  };
+  WIN.push(win);
+  FOCUS = id;
+  layoutAuto();
+  var c = clientRect(win);
+  sys.send(pid, { type: 'win', id: id, x: c.x, y: c.y, w: c.w, h: c.h, viewId: viewId });
+  DIRTY = true;
+  return win;
+}
+
+function hasAutoApp() {
+  for (var i = 0; i < WIN.length; i++) if (WIN[i].auto && !WIN[i].sysId) return true;
+  return false;
+}
+
+// 开机自动摆放：播放器在左、子系统窗口在右，两者都完整可见。
+// 用户拖动或缩放过的窗口（auto = false）不再参与自动摆放。
+function layoutAuto() {
+  var player = null, sysw = null;
+  for (var i = 0; i < WIN.length; i++) {
+    var w = WIN[i];
+    if (!w.auto || w.min || w.max) continue;
+    if (w.sysId) { if (!sysw) sysw = w; }
+    else if (!player) player = w;
+  }
+  var top = 10, availH = H - TB - 20, left = 92;
+  if (player && sysw) {
+    var pw = Math.max(220, Math.round((W - left - 20) * 0.42));
+    player.x = left; player.y = top; player.w = pw; player.h = availH;
+    sysw.x = left + pw + 8; sysw.y = top; sysw.w = Math.max(200, W - (left + pw + 8) - 8); sysw.h = availH;
+  } else if (player) {
+    player.x = left; player.y = top; player.w = Math.min(900, W - left - 12); player.h = Math.min(availH, 620);
+  } else if (sysw) {
+    sysw.x = left; sysw.y = top; sysw.w = Math.min(900, W - left - 12); sysw.h = Math.min(availH, 620);
+  }
+  for (var j = 0; j < WIN.length; j++) {
+    var ww = WIN[j];
+    if (ww.auto && !ww.min && !ww.max && ww.pid) sendResize(ww);
+  }
+}
+
+function closeWindow(w, killProc) {
+  var i = WIN.indexOf(w);
+  if (i >= 0) WIN.splice(i, 1);
+  if (w.sysId) {
+    delete SYSWIN[w.sysId];
+    notify('系统仍在后台运行，可在“系统管理”里重新打开或关闭');
+  }
+  if (w.proj) { sys.projClose(w.proj); }
+  if (killProc && w.pid) {
+    sys.send(w.pid, { type: 'winClosed', id: w.id });
+    sys.kill(w.pid);
+  }
+  if (FOCUS === w.id) {
+    FOCUS = 0;
+    var best = null;
+    for (var j = 0; j < WIN.length; j++) if (!WIN[j].min && (!best || WIN[j].z > best.z)) best = WIN[j];
+    if (best) FOCUS = best.id;
+  }
+  DIRTY = true;
+}
+
+function maximize(w) {
+  w.auto = false;
+  if (!w.max) {
+    w.saved = { x: w.x, y: w.y, w: w.w, h: w.h };
+    w.x = 0; w.y = 0; w.w = W; w.h = H - TB; w.max = true;
+  } else {
+    var s = w.saved || { x: 60, y: 40, w: 720, h: 460 };
+    w.x = s.x; w.y = s.y; w.w = s.w; w.h = s.h; w.max = false;
+  }
+  sendResize(w);
+  DIRTY = true;
+}
+
+function sendResize(w) {
+  var c = clientRect(w);
+  if (w.proj) {
+    sys.projInput(w.proj, { type: 'resize', w: c.w, h: c.h });
+  } else if (w.pid) {
+    sys.send(w.pid, { type: 'resize', id: w.id, x: c.x, y: c.y, w: c.w, h: c.h });
+  }
+}
+
+function snap(w, side) {
+  w.auto = false;
+  if (!w.saved) w.saved = { x: w.x, y: w.y, w: w.w, h: w.h };
+  w.max = false;
+  w.x = side === 'left' ? 0 : W / 2;
+  w.y = 0; w.w = W / 2; w.h = H - TB;
+  sendResize(w);
+  DIRTY = true;
+}
+
+// ---------------------------------------------------------------------
+// 绘制
+// ---------------------------------------------------------------------
+function drawWindow(c, w) {
+  var active = (w.id === FOCUS);
+  c.push(['rr', w.x, w.y, w.w, w.h, 8, active ? '#f4f6fc' : '#e9ecf5']);
+  c.push(['rr', w.x, w.y, w.w, TH, 8, active ? ACCENT : '#8f9bb8']);
+  c.push(['r', w.x, w.y + TH - 8, w.w, 8, active ? ACCENT : '#8f9bb8']);
+  c.push(['t', w.x + 12, w.y + 19, w.icon || '▣', FONTT, '#ffffff', 0]);
+  c.push(['t', w.x + 30, w.y + 19, w.title, FONTT, '#ffffff', 0]);
+  var bx = w.x + w.w - 30;
+  c.push(['t', bx, w.y + 19, '×', FONT, '#ffffff', 1]);
+  c.push(['t', bx - 30, w.y + 19, '□', FONT, '#ffffff', 1]);
+  c.push(['t', bx - 60, w.y + 19, '–', FONT, '#ffffff', 1]);
+  var cr = clientRect(w);
+  c.push(['r', cr.x, cr.y, cr.w, cr.h, '#ffffff']);
+  if (w.sysId) {
+    c.push(['vp', w.sysId, cr.x, cr.y, cr.w, cr.h]);
+    if (w.sstate && w.sstate !== 'running') {
+      c.push(['rr', cr.x + cr.w - 128, cr.y + 8, 120, 24, 6, '#00000099']);
+      c.push(['t', cr.x + cr.w - 68, cr.y + 25, w.sstate === 'paused' ? '系统已暂停' : '已停止', FONTS, '#fff', 1]);
+    }
+  } else if (w.proj) {
+    c.push(['pj', w.proj, cr.x, cr.y, cr.w, cr.h]);
+    var pi = sys.projInfo(w.proj);
+    if (!pi) {
+      c.push(['r', cr.x, cr.y, cr.w, cr.h, '#f0f2f8']);
+      c.push(['t', cr.x + cr.w / 2, cr.y + cr.h / 2, '投送已结束', FONT, '#667', 1]);
+    } else if (pi.frozen) {
+      c.push(['rr', cr.x + cr.w - 150, cr.y + 8, 142, 24, 6, '#00000088']);
+      c.push(['t', cr.x + cr.w - 79, cr.y + 25, '源系统已暂停', FONTS, '#fff', 1]);
+    }
+  } else {
+    c.push(['view', w.viewId, cr.x, cr.y, cr.w, cr.h]);
+  }
+  c.push(['s', w.x + 0.5, w.y + 0.5, w.w - 1, w.h - 1, active ? '#2b3350' : '#9aa3b8', 1]);
+}
+
+function drawTaskbar(c) {
+  c.push(['r', 0, H - TB, W, TB, PANEL]);
+  c.push(['r', 0, H - TB, W, 1, '#ffffff22']);
+  // 窄桌面（嵌套得很深时）逐级收起固定应用与托盘，保证窗口按钮不与托盘重叠
+  var wide = W >= 620, mid = W >= 430;
+  var trayW = wide ? 250 : (mid ? 200 : 100);
+  // 开始按钮
+  c.push(['rr', 6, H - TB + 6, 74, TB - 12, 6, START_OPEN ? ACCENT : '#ffffff18']);
+  c.push(['t', 43, H - TB + 25, '开始', FONTT, '#fff', 1]);
+  // 固定应用
+  var x = 88;
+  if (mid) {
+    for (var i = 0; i < APPS.length; i++) {
+      c.push(['rr', x, H - TB + 6, 34, TB - 12, 6, '#ffffff10']);
+      c.push(['t', x + 17, H - TB + 25, APPS[i].icon, FONT, '#dfe6ff', 1]);
+      x += 38;
+    }
+  }
+  // 运行中的窗口
+  x += 8;
+  var limit = W - trayW - 8;
+  for (var j = 0; j < WIN.length; j++) {
+    var w = WIN[j];
+    var tw = Math.min(150, Math.max(70, w.title.length * 13 + 30));
+    if (x + tw > limit) break;
+    var act = (w.id === FOCUS);
+    c.push(['rr', x, H - TB + 6, tw, TB - 12, 6, act ? ACCENT : (w.min ? '#ffffff08' : '#ffffff1c')]);
+    c.push(['t', x + 10, H - TB + 25, w.title.substring(0, 9), FONTS, act ? '#fff' : '#c8d2ee', 0]);
+    x += tw + 4;
+  }
+  // 托盘
+  c.push(['t', W - 96, H - TB + 25, CLOCKSTR, FONTS, '#dfe6ff', 2]);
+  if (mid) {
+    c.push(['rr', W - 196, H - TB + 8, 26, TB - 16, 6, '#ffffff14']);
+    c.push(['t', W - 183, H - TB + 25, '🔔', FONTS, '#ffd166', 1]);
+  }
+  if (wide) {
+    c.push(['rr', W - 230, H - TB + 8, 26, TB - 16, 6, '#ffffff14']);
+    c.push(['t', W - 217, H - TB + 25, '◈', FONTS, '#8fd3ff', 1]);
+    c.push(['t', W - 250, H - TB + 25, W >= 820 ? (SYSNAME + ' · 第' + DEPTH + '层') : ('第' + DEPTH + '层'), FONTS, SUB, 2]);
+  }
+}
+
+function drawStart(c) {
+  var mw = 260, mh = 60 + APPS.length * 40;
+  var mx = 6, my = H - TB - mh - 6;
+  c.push(['rr', mx, my, mw, mh, 10, '#1b2542']);
+  c.push(['s', mx + 0.5, my + 0.5, mw - 1, mh - 1, '#ffffff30', 1]);
+  c.push(['t', mx + 16, my + 26, SYSNAME + '（第 ' + DEPTH + ' 层）', FONTT, '#fff', 0]);
+  c.push(['r', mx + 12, my + 38, mw - 24, 1, '#ffffff20']);
+  for (var i = 0; i < APPS.length; i++) {
+    var y = my + 48 + i * 40;
+    c.push(['rr', mx + 8, y, mw - 16, 34, 6, '#ffffff10']);
+    c.push(['t', mx + 26, y + 23, APPS[i].icon, FONT, ACCENT, 1]);
+    c.push(['t', mx + 48, y + 23, APPS[i].title, FONT, TEXT, 0]);
+  }
+}
+
+function drawMenu(c) {
+  var m = MENU;
+  var w = 190, h = 14 + m.items.length * 28;
+  var x = Math.min(m.x, W - w - 4), y = Math.min(m.y, H - TB - h - 4);
+  c.push(['rr', x, y, w, h, 8, '#1b2542']);
+  c.push(['s', x + 0.5, y + 0.5, w - 1, h - 1, '#ffffff30', 1]);
+  for (var i = 0; i < m.items.length; i++) {
+    c.push(['t', x + 16, y + 22 + i * 28, m.items[i].label, FONT, TEXT, 0]);
+  }
+}
+
+function drawIcons(c) {
+  for (var i = 0; i < APPS.length; i++) {
+    var x = 18, y = 18 + i * 78;
+    c.push(['rr', x, y, 64, 64, 10, '#ffffff14']);
+    c.push(['t', x + 32, y + 40, APPS[i].icon, '26px "Microsoft YaHei UI",sans-serif', '#ffffff', 1]);
+    c.push(['t', x + 32, y + 80, APPS[i].title.substring(0, 5), FONTS, '#dfe6ff', 1]);
+  }
+}
+
+function drawNotif(c) {
+  for (var i = 0; i < NOTIF.length; i++) {
+    var n = NOTIF[i];
+    var age = sys.time() - n.t;
+    if (age > 6) continue;
+    var y = H - TB - 46 - i * 44;
+    c.push(['rr', W - 300, y, 288, 38, 8, '#1b2542ee']);
+    c.push(['t', W - 288, y + 24, n.text, FONTS, TEXT, 0]);
+  }
+}
+
+function draw() {
+  var c = [];
+  c.push(['grad', 0, 0, W, H, BG1, BG2, 1]);
+  // 壁纸装饰
+  for (var i = 0; i < 6; i++) {
+    var r = 60 + i * 46;
+    c.push(['e', W * 0.78, H * 0.32, r, r, ACCENT + (i % 2 === 0 ? '18' : '10')]);
+  }
+  c.push(['r', 0, H - TB - 1, W, 1, '#ffffff10']);
+  drawIcons(c);
+  var order = [];
+  for (var j = 0; j < WIN.length; j++) if (!WIN[j].min) order.push(WIN[j]);
+  order.sort(function (a, b) { return a.z - b.z; });
+  for (var k = 0; k < order.length; k++) drawWindow(c, order[k]);
+  drawTaskbar(c);
+  if (START_OPEN) drawStart(c);
+  if (MENU) drawMenu(c);
+  drawNotif(c);
+  sys.draw2d(0, c);
+  reportControls();
+  DIRTY = false;
+}
+
+// 把各窗口控件换算到桌面坐标后上报，供自动化定位（data-testid 覆盖层）
+function reportControls() {
+  var list = [];
+  for (var i = 0; i < WIN.length; i++) {
+    var w = WIN[i];
+    if (w.min) continue;
+    var cr = clientRect(w);
+    var cx = w.x + w.w - 30;
+    list.push({ id: 'window-titlebar', label: w.title, x: w.x, y: w.y, w: w.w - 90, h: TH, win: w.id });
+    list.push({ id: 'window-close', label: '关闭', x: cx - 14, y: w.y + 3, w: 28, h: 22, win: w.id });
+    list.push({ id: 'window-maximize', label: '最大化', x: cx - 44, y: w.y + 3, w: 28, h: 22, win: w.id });
+    list.push({ id: 'window-minimize', label: '最小化', x: cx - 74, y: w.y + 3, w: 28, h: 22, win: w.id });
+    if (w.pid) {
+      var cs = sys.controlsOf(w.pid);
+      if (cs && cs.length) {
+        for (var j = 0; j < cs.length; j++) {
+          var cc = cs[j];
+          list.push({ id: cc.id, label: cc.label, x: cr.x + cc.x, y: cr.y + cc.y, w: cc.w, h: cc.h, win: w.id });
+        }
+      }
+    }
+    list.push({ id: 'taskbar-item', label: w.title, x: taskbarX(w), y: H - TB + 6, w: taskbarW(w), h: TB - 12, win: w.id });
+  }
+  list.push({ id: 'start-toggle', label: '开始', x: 6, y: H - TB + 6, w: 74, h: TB - 12, win: 0 });
+  if (W >= 430) list.push({ id: 'notifications-toggle', label: '通知', x: W - 196, y: H - TB + 8, w: 26, h: TB - 16, win: 0 });
+  for (var k = 0; k < APPS.length; k++) {
+    if (W >= 430) list.push({ id: 'launch-' + APPS[k].id, label: APPS[k].title, x: 88 + k * 38, y: H - TB + 6, w: 34, h: TB - 12, win: 0 });
+    list.push({ id: 'desktop-icon', label: APPS[k].title, x: 18, y: 18 + k * 78, w: 64, h: 90, win: 0, app: APPS[k].id });
+  }
+  var wins = [];
+  for (var m = 0; m < WIN.length; m++) {
+    var ww = WIN[m];
+    var crr = clientRect(ww);
+    wins.push({
+      id: ww.id, appId: ww.appId, title: ww.title, state: ww.min ? 'minimized' : (ww.max ? 'maximized' : 'normal'),
+      x: ww.x, y: ww.y, w: ww.w, h: ww.h, cx: crr.x, cy: crr.y, cw: crr.w, ch: crr.h, proj: ww.proj || '',
+      sysId: ww.sysId || '', depth: DEPTH, z: ww.z, min: !!ww.min
+    });
+  }
+  sys.report('controls', list);
+  sys.report('windows', wins);
+  sys.report('desktop', { name: SYSNAME, depth: DEPTH, w: W, h: H });
+}
+
+function taskbarW(w) { return Math.min(150, Math.max(70, w.title.length * 13 + 30)); }
+function taskbarX(w) {
+  var x = (W >= 430 ? 88 + APPS.length * 38 : 88) + 8;
+  for (var i = 0; i < WIN.length; i++) {
+    if (WIN[i] === w) return x;
+    x += taskbarW(WIN[i]) + 4;
+    if (x > W - 220) break;
+  }
+  return x;
+}
+
+// ---------------------------------------------------------------------
+// 输入分发
+// ---------------------------------------------------------------------
+function launch(app) {
+  var pid = sys.spawn(app.prog, { app: app.id });
+  if (pid < 0) notify('无法启动 ' + app.title);
+  return pid;
+}
+
+function appAt(x, y) {
+  var mx = 6, my = H - TB - (60 + APPS.length * 40) - 6;
+  if (x < mx || x > mx + 260 || y < my || y > my + 60 + APPS.length * 40) return -1;
+  var i = Math.floor((y - my - 48) / 40);
+  if (i < 0 || i >= APPS.length) return -1;
+  return i;
+}
+
+function taskbarWinAt(x, y) {
+  if (y < H - TB) return null;
+  var tx = (W >= 430 ? 88 + APPS.length * 38 : 88) + 8;
+  var limit = W - (W >= 620 ? 250 : (W >= 430 ? 200 : 100)) - 8;
+  for (var j = 0; j < WIN.length; j++) {
+    var w = WIN[j];
+    var tw = Math.min(150, Math.max(70, w.title.length * 13 + 30));
+    if (tx + tw > limit) break;
+    if (x >= tx && x < tx + tw) return w;
+    tx += tw + 4;
+  }
+  return null;
+}
+
+function onMouseDown(ev) {
+  var x = ev.x, y = ev.y;
+  if (MENU) {
+    var m = MENU, w = 190, h = 14 + m.items.length * 28;
+    var mx = Math.min(m.x, W - w - 4), my = Math.min(m.y, H - TB - h - 4);
+    if (x >= mx && x < mx + w && y >= my && y < my + h) {
+      var idx = Math.floor((y - my - 7) / 28);
+      if (idx >= 0 && idx < m.items.length) m.items[idx].act();
+    }
+    MENU = null; DIRTY = true;
+    return;
+  }
+  if (START_OPEN) {
+    var ai = appAt(x, y);
+    if (ai >= 0) { launch(APPS[ai]); START_OPEN = false; DIRTY = true; return; }
+    if (y < H - TB) { START_OPEN = false; DIRTY = true; }
+  }
+  if (y >= H - TB) {
+    if (x < 84) { START_OPEN = !START_OPEN; DIRTY = true; return; }
+    var pin = Math.floor((x - 88) / 38);
+    if (x >= 88 && pin >= 0 && pin < APPS.length) { launch(APPS[pin]); return; }
+    var tw = taskbarWinAt(x, y);
+    if (tw) {
+      if (tw.min) { tw.min = false; FOCUS = tw.id; tw.z = ++ZTOP; }
+      else if (FOCUS === tw.id) tw.min = true;
+      else focusWin(tw.id);
+      DIRTY = true;
+      return;
+    }
+    if (x > W - 196 && x < W - 170) { notify('通知中心：' + (NOTIF.length ? NOTIF[NOTIF.length - 1].text : '暂无新通知')); return; }
+    return;
+  }
+  var w = topWinAt(x, y);
+  if (w) {
+    focusWin(w.id);
+    var lx = x - w.x, ly = y - w.y;
+    if (ly < TH) {
+      var bx = w.x + w.w - 30;
+      if (x >= bx - 14) { closeWindow(w, true); return; }
+      if (x >= bx - 44 && x < bx - 16) { maximize(w); return; }
+      if (x >= bx - 74 && x < bx - 46) { w.min = true; DIRTY = true; return; }
+      var now = sys.time();
+      if (LASTCLICK.id === w.id && now - LASTCLICK.t < 0.4) { maximize(w); LASTCLICK = { t: 0, id: 0 }; return; }
+      LASTCLICK = { t: now, id: w.id };
+      DRAG = { mode: 'move', win: w, dx: lx, dy: ly, sx: x, moved: false };
+      w.auto = false;
+      return;
+    }
+    // 边缘缩放
+    var edge = '';
+    if (lx < 6) edge = 'w';
+    else if (lx > w.w - 6) edge = 'e';
+    if (ly > w.h - 6) edge = edge + 's';
+    if (edge) { w.auto = false; DRAG = { mode: 'resize', win: w, edge: edge, sx: x, sy: y, ox: w.x, oy: w.y, ow: w.w, oh: w.h }; return; }
+    var cr = clientRect(w);
+    var ev2 = { type: 'mousedown', x: x - cr.x, y: y - cr.y, button: ev.button };
+    if (w.sysId) sys.inputTo(w.sysId, ev2);
+    else if (w.proj) sys.projInput(w.proj, ev2);
+    else sys.send(w.pid, { type: 'input', ev: ev2 });
+    return;
+  }
+  // 桌面图标
+  for (var i = 0; i < APPS.length; i++) {
+    var ix = 18, iy = 18 + i * 78;
+    if (x >= ix && x < ix + 64 && y >= iy && y < iy + 90) {
+      var now2 = sys.time();
+      if (LASTCLICK.id === -(i + 1) && now2 - LASTCLICK.t < 0.45) { launch(APPS[i]); LASTCLICK = { t: 0, id: 0 }; }
+      else LASTCLICK = { t: now2, id: -(i + 1) };
+      return;
+    }
+  }
+  if (ev.button === 2) {
+    MENU = { x: x, y: y, items: [
+      { label: '打开文件管理器', act: function () { launch(APPS[2]); } },
+      { label: '打开编辑器', act: function () { launch(APPS[3]); } },
+      { label: '新建第四层系统…', act: function () { launch(APPS[5]); } },
+      { label: '刷新桌面', act: function () { DIRTY = true; } }
+    ] };
+    DIRTY = true;
+  }
+}
+
+function onMouseMove(ev) {
+  if (!DRAG) {
+    var w = topWinAt(ev.x, ev.y);
+    if (w) {
+      var cr = clientRect(w);
+      if (ev.y < w.y + TH) return;
+      var e2 = { type: 'mousemove', x: ev.x - cr.x, y: ev.y - cr.y };
+      if (w.sysId) sys.inputTo(w.sysId, e2);
+      else if (w.proj) sys.projInput(w.proj, e2); else sys.send(w.pid, { type: 'input', ev: e2 });
+    }
+    return;
+  }
+  var d = DRAG, w2 = d.win;
+  if (d.mode === 'move') {
+    var nx = ev.x - d.dx, ny = ev.y - d.dy;
+    if (Math.abs(ev.x - d.sx) + Math.abs(ev.y - d.sy) > 3) d.moved = true;
+    if (!d.moved) return;
+    if (w2.max) { w2.max = false; w2.w = w2.saved ? w2.saved.w : 720; w2.h = w2.saved ? w2.saved.h : 460; sendResize(w2); }
+    w2.x = Math.max(-w2.w + 60, Math.min(W - 60, nx));
+    w2.y = Math.max(0, Math.min(H - TB - TH, ny));
+    if (ev.x < 12) { snap(w2, 'left'); DRAG = null; return; }
+    if (ev.x > W - 12) { snap(w2, 'right'); DRAG = null; return; }
+    DIRTY = true;
+  } else {
+    var dx = ev.x - d.sx, dy = ev.y - d.sy;
+    if (d.edge.indexOf('e') >= 0) w2.w = Math.max(200, d.ow + dx);
+    if (d.edge.indexOf('s') >= 0) w2.h = Math.max(140, d.oh + dy);
+    if (d.edge.indexOf('w') >= 0) { w2.w = Math.max(200, d.ow - dx); w2.x = d.ox + (d.ow - w2.w); }
+    w2.max = false;
+    sendResize(w2);
+    DIRTY = true;
+  }
+}
+
+function onMouseUp(ev) {
+  if (DRAG) { DRAG = null; return; }
+  var w = topWinAt(ev.x, ev.y);
+  if (w) {
+    var cr = clientRect(w);
+    if (ev.y < w.y + TH) return;
+    var e2 = { type: 'mouseup', x: ev.x - cr.x, y: ev.y - cr.y, button: ev.button };
+    if (w.sysId) sys.inputTo(w.sysId, e2);
+    else if (w.proj) sys.projInput(w.proj, e2); else sys.send(w.pid, { type: 'input', ev: e2 });
+  }
+}
+
+function onWheel(ev) {
+  var w = topWinAt(ev.x, ev.y);
+  if (!w || ev.y < w.y + TH) return;
+  var cr = clientRect(w);
+  var e2 = { type: 'wheel', x: ev.x - cr.x, y: ev.y - cr.y, dy: ev.dy, dx: ev.dx };
+  if (w.sysId) sys.inputTo(w.sysId, e2);
+  else if (w.proj) sys.projInput(w.proj, e2); else sys.send(w.pid, { type: 'input', ev: e2 });
+}
+
+function onKey(ev) {
+  if (ev.key === 'Escape') { MENU = null; START_OPEN = false; DIRTY = true; return; }
+  var w = winById(FOCUS);
+  if (!w || w.min) return;
+  if (w.sysId) sys.inputTo(w.sysId, ev);
+  else if (w.proj) sys.projInput(w.proj, ev);
+  else sys.send(w.pid, { type: 'input', ev: ev });
+}
+
+function tick() {
+  var sec = Math.floor(sys.time());
+  if (sec !== LASTSEC) {
+    LASTSEC = sec;
+    var s = sec % 60, m = Math.floor(sec / 60) % 60, h = Math.floor(sec / 3600) % 24;
+    CLOCKSTR = (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+    DIRTY = true;
+    refreshSystems();
+  }
+}
+
+// 文件投放：落在窗口上交给该应用，落在桌面上导入到 /Downloads
+function importFile(f) {
+  var reqId = 'drop-' + (NEXTREQ++);
+  sys.fetchFile(f.sysId || '', f.path, '/Downloads/' + f.name, reqId);
+}
+
+function onDrop(ev) {
+  var files = ev.files || [];
+  var w = topWinAt(ev.x, ev.y);
+  if (w && ev.y >= w.y + TH) {
+    var cr = clientRect(w);
+    var e2 = { type: 'drop', x: ev.x - cr.x, y: ev.y - cr.y, files: files };
+    if (w.sysId) sys.inputTo(w.sysId, e2);
+    else if (w.proj) sys.projInput(w.proj, e2);
+    else if (w.pid) sys.send(w.pid, { type: 'input', ev: e2 });
+    return;
+  }
+  for (var i = 0; i < files.length; i++) importFile(files[i]);
+  if (files.length) notify('正在导入 ' + files[0].name + ' …');
+}
+
+init();
+while (true) {
+  var m = sys.recvTimeout(0.2);
+  if (m) {
+    var msg = m.msg;
+    if (msg.type === 'input') {
+      var ev = msg.ev;
+      if (ev.type === 'drop') { HOSTDRAG = false; onDrop(ev); tick(); if (DIRTY) draw(); continue; }
+      if (ev.type === 'dragEnd') { HOSTDRAG = false; continue; }
+      if (HOSTDRAG) continue;
+      if (ev.type === 'resize') {
+        W = ev.w; H = ev.h;
+        for (var i = 0; i < WIN.length; i++) if (WIN[i].max) { WIN[i].w = W; WIN[i].h = H - TB; sendResize(WIN[i]); }
+        layoutAuto();
+        DIRTY = true;
+      }
+      else if (ev.type === 'mousedown') onMouseDown(ev);
+      else if (ev.type === 'mousemove') onMouseMove(ev);
+      else if (ev.type === 'mouseup') onMouseUp(ev);
+      else if (ev.type === 'wheel') onWheel(ev);
+      else if (ev.type === 'keydown' || ev.type === 'keyup') onKey(ev);
+      else if (ev.type === 'contextmenu') { onMouseDown({ x: ev.x, y: ev.y, button: 2 }); }
+    } else if (msg.type === 'openWindow') {
+      openWindow(msg.pid, msg.title, msg.w, msg.h, null);
+    } else if (msg.type === 'openSystem') {
+      openSystem(msg.sysId, msg.title, msg.w, msg.h);
+    } else if (msg.type === 'dragFile') {
+      sys.dragOut(msg.file);
+      HOSTDRAG = true;
+    } else if (msg.type === 'fileResult') {
+      notify(msg.ok ? ('已导入 ' + msg.name) : ('导入失败：' + (msg.err || '')));
+    } else if (msg.type === 'procEnded') {
+      var pw2 = null;
+      for (var wi = 0; wi < WIN.length; wi++) if (WIN[wi].pid === msg.pid) pw2 = WIN[wi];
+      if (pw2) {
+        closeWindow(pw2, false);
+        if (msg.state === 'error') notify('程序异常退出：' + (msg.name || '') + (msg.err ? '（' + msg.err + '）' : ''));
+      }
+    } else if (msg.type === 'closeWin') {
+      var cw = winById(msg.id);
+      if (cw) closeWindow(cw, false);
+    } else if (msg.type === 'setTitle') {
+      var sw = winById(msg.id);
+      if (sw) { sw.title = msg.title; DIRTY = true; }
+    } else if (msg.type === 'projOpen') {
+      var pw = openWindow(0, msg.title, msg.w, msg.h, 'projection');
+      pw.proj = msg.id;
+      pw.icon = '⇱';
+      pw.title = msg.title + ' ← ' + (msg.srcName || msg.srcSys);
+      DIRTY = true;
+    } else if (msg.type === 'projClose' || msg.type === 'projEnded') {
+      for (var j = WIN.length - 1; j >= 0; j--) {
+        if (WIN[j].proj === msg.id) {
+          if (msg.type === 'projEnded') notify('投送已结束：' + WIN[j].title);
+          WIN.splice(j, 1);
+          if (FOCUS === WIN[j] ? false : false) { }
+          DIRTY = true;
+        }
+      }
+    } else if (msg.type === 'projInput') {
+      // 投送窗口的输入：转交给源应用
+      var pi0 = sys.projInfo(msg.projId);
+      if (pi0 && pi0.srcPid) sys.send(pi0.srcPid, { type: 'projInput', ev: msg.ev });
+    } else if (msg.type === 'projResize') {
+      var pi1 = sys.projInfo(msg.projId);
+      if (pi1 && pi1.srcPid) sys.send(pi1.srcPid, { type: 'projResize', id: msg.projId, w: msg.w, h: msg.h });
+    } else if (msg.type === 'projClosed') {
+      var pi2 = sys.projInfo(msg.projId);
+      if (pi2 && pi2.srcPid) sys.send(pi2.srcPid, { type: 'projClosed', projId: msg.projId });
+    } else if (msg.type === 'notify') {
+      notify(msg.text);
+    }
+  }
+  tick();
+  if (DIRTY) draw();
+  // 控件表定时刷新：应用重绘后控件位置会变，自动化需要读到最新的
+  var q = Math.floor(sys.time() * 5);
+  if (q !== LASTCTRL) { LASTCTRL = q; reportControls(); }
+}

@@ -1,0 +1,16 @@
+// compiler.mos —— 系统内的编译器程序。
+// 把程序源文件编译为可执行形式（字节码），此后启动的程序使用编译结果。
+// 本程序自身也是 MiniLang 程序，可在编辑器中修改。
+// 用法：作为程序运行时，编译 arg.path 指定的源文件并报告结果。
+var src = "";
+if (has(arg, "path")) {
+  var r = K.fsRead(str(arg.path));
+  if (r.ok) { src = r.content; }
+}
+if (src == "") { src = "func main() { return 1; } main();"; }
+var c = K.compileSrc(src);
+if (c.ok) {
+  K.send(arg.out, { type: "term", text: "编译成功: " + str(arg.path) + " (" + str(len(src)) + " 字符)" });
+} else {
+  K.send(arg.out, { type: "term", text: "编译失败: " + str(c.err) });
+}

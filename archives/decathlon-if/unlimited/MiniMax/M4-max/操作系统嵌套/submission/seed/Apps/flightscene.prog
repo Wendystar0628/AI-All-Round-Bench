@@ -1,0 +1,372 @@
+// =====================================================================
+// 飞行场景进程 /Apps/flightscene.prog
+// ---------------------------------------------------------------------
+// 负责机体状态演化（物理）与机体图层的提交。
+// 由时序进程的消息驱动：每个逻辑步推进一个物理步（1/60 秒）。
+// 记录回放与默认演出使用消息里带来的控制量（按记录时序，结果不随预算变化）；
+// 排演时读取飞控进程经系统接口写入的控制量（sys.control）。
+// =====================================================================
+
+var ARGV = ARGS[0] || {};
+var VIEW = ARGV.view || 0;
+var DT = 1 / 60;
+var G = 9.8;
+var TMAX = 16.0;
+var DRAG = 0.018;
+var KP = 3.2;
+var KT = 2.6;
+var KD = 2.3;
+var KA = 2.4;
+var KS = 70;
+var KDG = 13;
+var KF = 2.4;
+
+var RES = null;
+var TN = 0, TSIZE = 0, TH = null;
+var px = 0, py = 0, pz = 0, vx = 0, vy = 0, vz = 0;
+var qx = 0, qy = 0, qz = 0, qw = 1;
+var wx = 0, wy = 0, wz = 0;
+var rpm = 0, engine = 1, power = 1, tailOk = 1;
+var rotorAng = 0, tailAng = 0;
+var onGround = 1, crashed = 0, crashT = -1, tick = 0, simT = 0;
+var dmgF = 0, dmgR = 0, dmgT = 0;
+var rotorOff = 0, tailOff = 0;
+var wind = [0, 0, 0];
+var DEB = [];
+var MODE = 'show';
+var faultEngine = -1, faultTail = -1;
+var padX = 0, padZ = 0;
+var groundY = 0;
+
+// 机体坐标系：+Y 向上，+Z 机头，+X 右侧
+var GEAR = [
+  [-0.95, -1.35, 1.6],
+  [0.95, -1.35, 1.6],
+  [-0.95, -1.35, -1.2],
+  [0.95, -1.35, -1.2],
+  [0, 0.2, -6.2]
+];
+
+function terrainH(x, z) {
+  var fx = (x / TSIZE + 0.5) * (TN - 1), fz = (z / TSIZE + 0.5) * (TN - 1);
+  if (fx < 0) fx = 0;
+  if (fx > TN - 1.001) fx = TN - 1.001;
+  if (fz < 0) fz = 0;
+  if (fz > TN - 1.001) fz = TN - 1.001;
+  var ix = fx - fx % 1, iz = fz - fz % 1;
+  var tx = fx - ix, tz = fz - iz;
+  var a = TH[iz * TN + ix], b = TH[iz * TN + ix + 1], c = TH[(iz + 1) * TN + ix], d = TH[(iz + 1) * TN + ix + 1];
+  return (a * (1 - tx) + b * tx) * (1 - tz) + (c * (1 - tx) + d * tx) * tz;
+}
+
+function loadRes(path) {
+  var r = sys.read(path);
+  if (!r.ok) return false;
+  RES = JSON.parse(r.data);
+  TN = RES.terrain.n; TSIZE = RES.terrain.size; TH = RES.terrain.heights;
+  padX = RES.pads[0].pos[0]; padZ = RES.pads[0].pos[2];
+  return true;
+}
+
+function reset(st) {
+  px = st.x; pz = st.z; py = terrainH(px, pz) + 1.38;
+  vx = 0; vy = 0; vz = 0;
+  qx = 0; qy = 0; qz = 0; qw = 1;
+  wx = 0; wy = 0; wz = 0;
+  rpm = 0; engine = 1; power = 1; tailOk = 1;
+  rotorAng = 0; tailAng = 0;
+  onGround = 1; crashed = 0; crashT = -1; tick = 0; simT = 0;
+  dmgF = 0; dmgR = 0; dmgT = 0; rotorOff = 0; tailOff = 0;
+  DEB = [];
+  faultEngine = -1; faultTail = -1;
+  wind = st.wind || [0, 0, 0];
+  groundY = terrainH(px, pz);
+}
+
+function spawnDebris(id, lx, ly, lz, vxx, vyy, vzz) {
+  DEB.push({ id: id, p: [px + lx, py + ly, pz + lz], v: [vxx, vyy, vzz], q: [qx, qy, qz, qw], w: [wx + 3, wy + 2, wz - 4], vis: 1, rest: 0 });
+}
+
+function stepDebris() {
+  for (var i = 0; i < DEB.length; i++) {
+    var d = DEB[i];
+    if (d.rest) continue;
+    d.v[1] -= G * DT;
+    d.p[0] += d.v[0] * DT; d.p[1] += d.v[1] * DT; d.p[2] += d.v[2] * DT;
+    var q = d.q, w = d.w;
+    var nx = q[0] + 0.5 * (q[3] * w[0] + q[1] * w[2] - q[2] * w[1]) * DT;
+    var ny = q[1] + 0.5 * (q[3] * w[1] + q[2] * w[0] - q[0] * w[2]) * DT;
+    var nz = q[2] + 0.5 * (q[3] * w[2] + q[0] * w[1] - q[1] * w[0]) * DT;
+    var nw = q[3] - 0.5 * (q[0] * w[0] + q[1] * w[1] + q[2] * w[2]) * DT;
+    var len = Math.sqrt(nx * nx + ny * ny + nz * nz + nw * nw);
+    if (len > 0) { nx /= len; ny /= len; nz /= len; nw /= len; }
+    d.q = [nx, ny, nz, nw];
+    var gh = terrainH(d.p[0], d.p[2]) + 0.25;
+    if (d.p[1] < gh) {
+      d.p[1] = gh;
+      if (d.v[1] < -1.2) {
+        d.v[1] = -d.v[1] * 0.28;
+        d.v[0] *= 0.6; d.v[2] *= 0.6;
+        d.w[0] *= 0.5; d.w[1] *= 0.5; d.w[2] *= 0.5;
+      } else {
+        d.v[1] = 0; d.v[0] *= 0.82; d.v[2] *= 0.82;
+        d.w[0] *= 0.7; d.w[1] *= 0.7; d.w[2] *= 0.7;
+        if (d.v[0] * d.v[0] + d.v[2] * d.v[2] < 0.02 && Math.abs(d.w[0]) + Math.abs(d.w[1]) + Math.abs(d.w[2]) < 0.3) d.rest = 1;
+      }
+    }
+  }
+}
+
+function step(c, p, r, y) {
+  tick++;
+  simT = tick * DT;
+  // 故障
+  if (faultEngine >= 0 && simT >= faultEngine) power = 0.42;
+  if (faultTail >= 0 && simT >= faultTail) tailOk = 0;
+  // 旋翼转速
+  var target = engine * power;
+  rpm += (target - rpm) * (target > rpm ? 0.05 : 0.022);
+  if (rotorOff) rpm *= 0.9;
+  rotorAng = (rotorAng + rpm * 38 * DT) % 6.2832;
+  tailAng = (tailAng + rpm * 60 * DT) % 6.2832;
+  if (tailOff) tailAng = 0;
+
+  // 旋转矩阵
+  var m00 = 1 - 2 * (qy * qy + qz * qz), m01 = 2 * (qx * qy - qw * qz), m02 = 2 * (qx * qz + qw * qy);
+  var m10 = 2 * (qx * qy + qw * qz), m11 = 1 - 2 * (qx * qx + qz * qz), m12 = 2 * (qy * qz - qw * qx);
+  var m20 = 2 * (qx * qz - qw * qy), m21 = 2 * (qy * qz + qw * qx), m22 = 1 - 2 * (qx * qx + qy * qy);
+
+  var T = c * rpm * rpm * TMAX;
+  var ax = m01 * T, ay = m11 * T - G, az = m21 * T;
+  var sp = Math.sqrt(vx * vx + vy * vy + vz * vz);
+  ax -= vx * sp * DRAG; ay -= vy * sp * DRAG; az -= vz * sp * DRAG;
+  ax += wind[0] * 0.6; az += wind[2] * 0.6;
+
+  var tax = 0, tay = 0, taz = 0;
+  var contact = 0, maxPen = 0;
+  for (var i = 0; i < GEAR.length; i++) {
+    var g = GEAR[i];
+    var ox = m00 * g[0] + m01 * g[1] + m02 * g[2];
+    var oy = m10 * g[0] + m11 * g[1] + m12 * g[2];
+    var oz = m20 * g[0] + m21 * g[1] + m22 * g[2];
+    var gh = terrainH(px + ox, pz + oz);
+    var pen = gh - (py + oy);
+    if (pen > 0) {
+      contact = 1;
+      if (pen > maxPen) maxPen = pen;
+      var fy = pen * KS - vy * KDG;
+      if (fy < 0) fy = 0;
+      if (fy > 90) fy = 90;
+      ax += -vx * KF; az += -vz * KF;
+      ay += fy;
+      var twx = -oz * fy, twz = ox * fy;
+      tax += m00 * twx + m20 * twz;
+      tay += m01 * twx + m21 * twz;
+      taz += m02 * twx + m22 * twz;
+    }
+  }
+  // 撞击判定
+  if (contact && !onGround) {
+    var impact = -vy;
+    if (impact > 4.5 || m11 < 0.55) {
+      var sev = Math.min(1, (impact - 3) / 9 + (m11 < 0.55 ? 0.4 : 0));
+      dmgF = Math.min(1, dmgF + sev * 0.8);
+      dmgR = Math.min(1, dmgR + sev);
+      dmgT = Math.min(1, dmgT + sev * 0.7);
+      if (sev > 0.35 && !crashed) {
+        crashed = 1; crashT = simT;
+        rotorOff = 1; tailOff = 1;
+        spawnDebris('mainrotor', 0, 1.4, 0, vx * 0.6 + 2, 4.5, vz * 0.6 - 1);
+        spawnDebris('blade2', 2.7, 1.4, 0, vx + 4, 3, vz + 2);
+        spawnDebris('tailfin', 0, 0.9, -6.1, vx * 0.8 - 1, 2.5, vz * 0.8);
+        spawnDebris('tailrotor', 0.2, 1.2, -6.2, vx + 1, 3.2, vz - 2);
+      }
+    }
+  }
+  onGround = contact;
+
+  vx += ax * DT; vy += ay * DT; vz += az * DT;
+  px += vx * DT; py += vy * DT; pz += vz * DT;
+
+  // 力矩（机体系）
+  var pitchAng = Math.asin(m12 > 1 ? 1 : (m12 < -1 ? -1 : m12));
+  var rollAng = -Math.atan2(m10, m11);
+  tax += pitchAng * KA;           // 气动恢复力矩：抬头 → 低头
+  taz += rollAng * KA;            // 侧倾恢复
+  tax += p * rpm * rpm * KP;      // p > 0：机头向下
+  taz += -r * rpm * rpm * KP;
+  tay += -y * rpm * rpm * KT;
+  if (!tailOk) tay += rpm * rpm * 3.4;
+  tax -= wx * KD; tay -= wy * KD; taz -= wz * KD;
+  // 风标效应：机头对准来流
+  tay -= (m00 * vx + m20 * vz) * 0.05;
+  wx += tax * DT; wy += tay * DT; wz += taz * DT;
+  if (wx > 6) wx = 6; if (wx < -6) wx = -6;
+  if (wy > 6) wy = 6; if (wy < -6) wy = -6;
+  if (wz > 6) wz = 6; if (wz < -6) wz = -6;
+  var dq0 = 0.5 * (qw * wx + qy * wz - qz * wy) * DT;
+  var dq1 = 0.5 * (qw * wy + qz * wx - qx * wz) * DT;
+  var dq2 = 0.5 * (qw * wz + qx * wy - qy * wx) * DT;
+  var dq3 = -0.5 * (qx * wx + qy * wy + qz * wz) * DT;
+  qx += dq0; qy += dq1; qz += dq2; qw += dq3;
+  var ql = Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+  if (ql > 0) { qx /= ql; qy /= ql; qz /= ql; qw /= ql; }
+  if (rotorOff || tailOff) stepDebris();
+  groundY = terrainH(px, pz);
+}
+
+function sensor() {
+  var m00 = 1 - 2 * (qy * qy + qz * qz), m01 = 2 * (qx * qy - qw * qz), m02 = 2 * (qx * qz + qw * qy);
+  var m10 = 2 * (qx * qy + qw * qz), m11 = 1 - 2 * (qx * qx + qz * qz), m12 = 2 * (qy * qz - qw * qx);
+  var m20 = 2 * (qx * qz - qw * qy), m21 = 2 * (qy * qz + qw * qx), m22 = 1 - 2 * (qx * qx + qy * qy);
+  return {
+    t: simT, tick: tick,
+    alt: py - groundY - 1.35,
+    vx: vx, vy: vy, vz: vz,
+    x: px, y: py, z: pz,
+    roll: -Math.atan2(m10, m11),
+    pitch: Math.asin(m12 > 1 ? 1 : (m12 < -1 ? -1 : m12)),
+    yaw: Math.atan2(m02, m22),
+    rpm: rpm, onGround: onGround, crashed: crashed, power: power, engine: engine,
+    targetX: padX, targetZ: padZ,
+    windX: wind[0], windZ: wind[2]
+  };
+}
+
+function submit() {
+  var parts = {};
+  if (dmgF > 0.02) parts.fuselage = { dmg: dmgF };
+  if (rotorOff) parts.mainrotor = { detached: 1 };
+  if (dmgR > 0.02 && !rotorOff) parts.mainrotor = { dmg: dmgR };
+  if (tailOff) { parts.tailrotor = { detached: 1 }; parts.tailfin = { detached: 1 }; }
+  if (dmgT > 0.02) parts.tailboom = { dmg: dmgT };
+  var body = {
+    pos: [px, py, pz], quat: [qx, qy, qz, qw],
+    rotor: rotorAng, tail: tailAng, rpm: rpm,
+    parts: parts, debris: DEB, visible: 1
+  };
+  sys.draw3d(VIEW, 'body', body);
+}
+
+function applyInputs(msg) {
+  if (msg.wind) wind = msg.wind;
+  if (msg.faults) {
+    faultEngine = -1; faultTail = -1;
+    for (var i = 0; i < msg.faults.length; i++) {
+      if (msg.faults[i].kind === 'engine') faultEngine = msg.faults[i].t;
+      if (msg.faults[i].kind === 'tail') faultTail = msg.faults[i].t;
+    }
+  }
+}
+
+function main() {
+  var ok = loadRes(ARGV.scene || '/Demo/helicopter-24.scene');
+  if (!ok) { sys.log('flightscene: 无法载入场景资源'); sys.exit(1); return; }
+  reset({ x: padX, z: padZ, wind: [0, 0, 0] });
+  submit();
+  sys.flightSensor(sensor());
+  while (true) {
+    var m = sys.recv();
+    var msg = m.msg;
+    if (msg.type === 'tick') {
+      var c = 0, p = 0, r = 0, y = 0;
+      var fromReplay = false;
+      if (msg.ctl) { c = msg.ctl[0]; p = msg.ctl[1]; r = msg.ctl[2]; y = msg.ctl[3]; }
+      else if (REPLAY && REPLAY.length) {
+        var rc = REPLAY[tick % REPLAY.length];
+        if (rc) { c = rc[0]; p = rc[1]; r = rc[2]; y = rc[3]; }
+        fromReplay = true;
+        if (REPLAY_EVENTS.length) {
+          for (var ei = 0; ei < REPLAY_EVENTS.length; ei++) {
+            if (REPLAY_EVENTS[ei].tick === tick) applyInputs(REPLAY_EVENTS[ei]);
+          }
+        }
+      }
+      else {
+        var ct = sys.control();
+        if (ct) { c = ct.c; p = ct.p; r = ct.r; y = ct.y; }
+      }
+      MODE = msg.mode || MODE;
+      if (MODE === 'rehearsal' && !fromReplay && REC.length < 20000) REC.push([c, p, r, y]);
+      step(c, p, r, y);
+      if (tick % 60 === 0) takeSnap();
+      sys.flightSensor(sensor());
+      submit();
+    } else if (msg.type === 'seek') {
+      restoreSnap(msg.tick);
+      sys.flightSensor(sensor());
+      submit();
+    } else if (msg.type === 'reset') {
+      reset(msg.state || { x: padX, z: padZ, wind: [0, 0, 0] });
+      REC = []; EVENTS = []; REPLAY = null; REPLAY_EVENTS = [];
+      INIT = msg.state || { x: padX, z: padZ, wind: [0, 0, 0] };
+      applyInputs(msg);
+      submit();
+      sys.flightSensor(sensor());
+    } else if (msg.type === 'input') {
+      if (EVENTS.length < 400) EVENTS.push({ tick: tick, wind: msg.wind, faults: msg.faults });
+      applyInputs(msg);
+    } else if (msg.type === 'replay') {
+      REPLAY = msg.controls || null;
+      REPLAY_EVENTS = msg.events || [];
+    } else if (msg.type === 'getRecord') {
+      sys.send(msg.pid, {
+        type: 'record', controls: REC, events: EVENTS, initial: INIT, ticks: tick,
+        scene: ARGV.scene || '/Demo/helicopter-24.scene'
+      });
+    } else if (msg.type === 'state') {
+      sys.send(msg.reply, { type: 'state', state: stateSnapshot() });
+    } else if (msg.type === 'quit') { sys.exit(0); return; }
+  }
+}
+
+var SNAPS = [];
+var REC = [];            // 排演时逐帧记录的控制量
+var EVENTS = [];         // 排演时的风与故障输入
+var INIT = null;         // 初始状态
+var REPLAY = null;       // 回放用的控制量
+var REPLAY_EVENTS = [];
+
+function takeSnap() {
+  SNAPS.push({
+    tick: tick, px: px, py: py, pz: pz, vx: vx, vy: vy, vz: vz,
+    qx: qx, qy: qy, qz: qz, qw: qw, wx: wx, wy: wy, wz: wz,
+    rpm: rpm, engine: engine, power: power, tailOk: tailOk,
+    rotorAng: rotorAng, tailAng: tailAng, onGround: onGround, crashed: crashed, crashT: crashT,
+    dmgF: dmgF, dmgR: dmgR, dmgT: dmgT, rotorOff: rotorOff, tailOff: tailOff,
+    faultEngine: faultEngine, faultTail: faultTail, simT: simT,
+    debris: JSON.parse(JSON.stringify(DEB)), wind: [wind[0], wind[1], wind[2]]
+  });
+  if (SNAPS.length > 40) SNAPS.shift();
+}
+
+function restoreSnap(k) {
+  if (k <= 0 || !SNAPS.length) {
+    reset({ x: padX, z: padZ, wind: wind });
+    return;
+  }
+  var s = null;
+  for (var i = 0; i < SNAPS.length; i++) if (SNAPS[i].tick === k) s = SNAPS[i];
+  if (!s) { reset({ x: padX, z: padZ, wind: wind }); return; }
+  tick = s.tick; px = s.px; py = s.py; pz = s.pz; vx = s.vx; vy = s.vy; vz = s.vz;
+  qx = s.qx; qy = s.qy; qz = s.qz; qw = s.qw; wx = s.wx; wy = s.wy; wz = s.wz;
+  rpm = s.rpm; engine = s.engine; power = s.power; tailOk = s.tailOk;
+  rotorAng = s.rotorAng; tailAng = s.tailAng; onGround = s.onGround; crashed = s.crashed; crashT = s.crashT;
+  dmgF = s.dmgF; dmgR = s.dmgR; dmgT = s.dmgT; rotorOff = s.rotorOff; tailOff = s.tailOff;
+  faultEngine = s.faultEngine; faultTail = s.faultTail; simT = s.simT;
+  DEB = JSON.parse(JSON.stringify(s.debris));
+  wind = [s.wind[0], s.wind[1], s.wind[2]];
+}
+
+function stateSnapshot() {
+  return {
+    x: px, y: py, z: pz, vx: vx, vy: vy, vz: vz,
+    q: [qx, qy, qz, qw], w: [wx, wy, wz],
+    rpm: rpm, engine: engine, power: power, tailOk: tailOk,
+    tick: tick, onGround: onGround, crashed: crashed,
+    dmgF: dmgF, dmgR: dmgR, dmgT: dmgT, rotorOff: rotorOff, tailOff: tailOff,
+    debris: DEB, wind: wind
+  };
+}
+
+main();

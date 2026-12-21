@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>网络安全攻防战 · 汐域守护进程</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script type="importmap">
+{ "imports": { "three": "./lib/three.module.js", "three/addons/": "./lib/addons/" } }
+</script>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="stage" tabindex="0"></canvas>
+<div id="floaters"></div>
+
+<div id="ui">
+  <!-- 战斗界面 -->
+  <div id="hud" class="hidden">
+    <div id="topbar" class="panel">
+      <div class="tb-left">
+        <div class="tb-level"><span id="tb-level-name">分段内网</span><span id="tb-level-kind">企业网</span></div>
+        <div class="tb-wave"><span class="lbl">波次</span><span id="tb-wave" class="num">0/14</span><span id="tb-wave-state" class="chip">备战中</span></div>
+      </div>
+      <div class="tb-res">
+        <div class="res" id="res-compute" title="算力：随时间增长、消灭敌人回收，用于部署塔与备份还原">
+          <span class="res-ico">◈</span><span class="res-name">算力</span><span class="num" id="v-compute">0</span>
+        </div>
+        <div class="res intel" id="res-intel" title="情报：通过波次、消灭重点威胁、守住隔离节点获得，用于隔离节点、升级分支与情报道具">
+          <span class="res-ico">❖</span><span class="res-name">情报</span><span class="num" id="v-intel">0</span>
+        </div>
+        <div class="res core" id="res-core" title="中枢完整度：敌人进入出口时下降，归零即失败">
+          <span class="res-ico">⬢</span><span class="res-name">中枢完整度</span>
+          <div class="corebar"><div id="core-fill"></div></div><span class="num" id="v-core">100</span>
+        </div>
+      </div>
+      <div class="tb-ctrl">
+        <button class="btn sq" id="btn-pause" title="暂停 / 继续（空格）">❚❚</button>
+        <button class="btn sq speed on" data-speed="1" title="1 倍速">1×</button>
+        <button class="btn sq speed" data-speed="2" title="2 倍速">2×</button>
+        <button class="btn sq speed" data-speed="3" title="3 倍速（F 切换）">3×</button>
+        <button class="btn sq" id="btn-view" title="回到默认视角（H）">⌖</button>
+        <button class="btn sq" id="btn-mute" title="静音">♪</button>
+        <button class="btn" id="btn-menu" title="菜单（Esc）">菜单</button>
+      </div>
+    </div>
+
+    <div id="leftcol">
+      <div id="forecast" class="panel">
+        <div class="p-title"><span>流量预报</span><span class="en">TRAFFIC FORECAST</span></div>
+        <div id="fc-body"></div>
+        <div id="fc-actions"></div>
+      </div>
+      <div id="logpanel" class="panel">
+        <div class="p-title"><span>系统日志</span><span class="en">SYSTEM LOG</span></div>
+        <div id="log-body"></div>
+      </div>
+    </div>
+
+    <div id="selpanel" class="panel">
+      <div class="p-title"><span id="sel-title">选中信息</span><span class="en">INSPECTOR</span></div>
+      <div id="sel-body"></div>
+    </div>
+
+    <div id="toasts"></div>
+    <div id="bossbar" class="hidden"><div class="bb-name"></div><div class="bb-track"><div class="bb-fill"></div><div class="bb-mark" style="left:66%"></div><div class="bb-mark" style="left:33%"></div></div><div class="bb-phase"></div></div>
+    <div id="banner" class="hidden"></div>
+
+    <div id="bottom">
+      <div id="hint"></div>
+      <div id="confirmbar" class="panel hidden"></div>
+      <div id="subtitle" class="hidden"></div>
+      <div id="deploybar" class="panel"></div>
+    </div>
+    <button id="btn-exit-demo" class="btn hidden">退出演示（Esc）</button>
+  </div>
+
+  <!-- 主菜单 -->
+  <div id="menu" class="screen">
+    <div class="menu-box">
+      <div class="logo">
+        <div class="logo-sub">汐域 · 守护进程操作系统</div>
+        <h1>网络安全攻防战</h1>
+        <div class="logo-tag">自治域“汐域”遭到攻击组织“蛰影”入侵。守住中枢，改写入侵路线。</div>
+      </div>
+      <div class="menu-btns">
+        <button class="btn big primary" data-go="levels">开始作战<small>选择网络战场</small></button>
+        <button class="btn big" data-go="demos">实战演示<small>三段实时演出</small></button>
+        <button class="btn big" data-go="codex">图鉴<small>设备手册 · 威胁档案</small></button>
+        <button class="btn big" data-go="help">操作说明<small>镜头 · 部署 · 规则</small></button>
+        <button class="btn big" data-go="settings">设置<small>音量 · 画质</small></button>
+      </div>
+      <div class="menu-foot">提示：首次点击或按键后才会播放声音 · 全部操作使用鼠标与键盘</div>
+    </div>
+  </div>
+
+  <div id="levels" class="screen hidden">
+    <div class="scr-head"><button class="btn back" data-back>‹ 返回</button><h2>关卡选择</h2><span class="en">SELECT NETWORK</span></div>
+    <div id="level-cards"></div>
+  </div>
+
+  <div id="demos" class="screen hidden">
+    <div class="scr-head"><button class="btn back" data-back>‹ 返回</button><h2>实战演示</h2><span class="en">LIVE DEMONSTRATION</span></div>
+    <div id="demo-cards"></div>
+  </div>
+
+  <div id="codex" class="screen hidden">
+    <div class="scr-head"><button class="btn back" data-back>‹ 返回</button><h2>图鉴</h2><span class="en">CODEX</span></div>
+    <div id="codex-tabs"></div>
+    <div id="codex-main"><div id="codex-list"></div><div id="codex-detail"></div></div>
+  </div>
+
+  <div id="help" class="screen hidden">
+    <div class="scr-head"><button class="btn back" data-back>‹ 返回</button><h2>操作说明</h2><span class="en">MANUAL</span></div>
+    <div id="help-body"></div>
+  </div>
+
+  <div id="settings" class="screen hidden">
+    <div class="scr-head"><button class="btn back" data-back>‹ 返回</button><h2>设置</h2><span class="en">SETTINGS</span></div>
+    <div id="settings-body"></div>
+  </div>
+
+  <div id="pause" class="screen dim hidden">
+    <div class="dialog">
+      <h2>作战暂停</h2>
+      <button class="btn big primary" id="pz-resume">继续作战</button>
+      <button class="btn big" id="pz-restart">重开本图</button>
+      <button class="btn big" id="pz-codex">图鉴</button>
+      <button class="btn big" id="pz-help">操作说明</button>
+      <button class="btn big" id="pz-settings">设置</button>
+      <button class="btn big" id="pz-levels">返回关卡选择</button>
+    </div>
+  </div>
+
+  <div id="result" class="screen dim hidden">
+    <div class="report">
+      <div class="rep-head">
+        <div class="rep-tag" id="rep-tag">事件报告</div>
+        <h2 id="rep-title">防御成功</h2>
+        <div id="rep-sub"></div>
+      </div>
+      <div id="rep-body"></div>
+      <div class="rep-actions">
+        <button class="btn big primary" id="rp-restart">重开本图</button>
+        <button class="btn big" id="rp-levels">返回关卡选择</button>
+        <button class="btn big" id="rp-menu">主菜单</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="cursor" class="hidden"><svg viewBox="0 0 24 24" width="28" height="28"><path d="M4 2 L4 19 L8.5 15 L11.5 22 L14.5 20.6 L11.6 14 L18 14 Z" fill="#fff" stroke="#0a1626" stroke-width="1.6" stroke-linejoin="round"/></svg><div class="ripple"></div></div>
+<div id="boot">正在加载守护进程…</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

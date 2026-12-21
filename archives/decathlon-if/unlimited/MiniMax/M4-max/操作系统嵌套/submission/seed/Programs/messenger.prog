@@ -1,0 +1,12 @@
+// 示例程序：发信
+// 每隔一段时间给目标进程发一条消息。目标 pid 由参数给出（默认发给 pid 1）。
+var ARGV = ARGS[0] || {};
+var target = ARGV.target || 1;
+var count = 0;
+sys.log('发信开始：目标 pid ' + target);
+while (count < 20) {
+  sys.send(target, { type: 'hello', from: sys.self(), n: count, text: '第 ' + count + ' 条消息' });
+  count++;
+  sys.sleep(0.5);
+}
+sys.log('发信结束：共 ' + count + ' 条');

@@ -1,0 +1,175 @@
+// ============================================================
+// charts.mos —— 图表工作台（子系统主应用之一）
+// 两个职责分离的进程：receiver（接收根系统电子表格发布的数据版本，
+// 通过 provide 注册 data:<subId> 服务）与 chart（计算坐标并提交二维图形）。
+// ============================================================
+
+func main() {
+  var role = "chart";
+  if (has(arg, "role")) { role = str(arg.role); }
+  if (role == "receiver") { receiverMain(); } else { chartMain(); }
+}
+
+// ---------------- 数据接收进程 ----------------
+var rChart = 0;
+var rSubId = "";
+var rVersions = 0;
+
+func receiverMain() {
+  while (true) {
+    var m = K.recv();
+    if (m.type == "open") {
+      // 由 chart 进程登记
+    } else if (m.type == "register") {
+      rChart = num(m.pid);
+      rSubId = str(m.subId);
+      K.provide("data:" + rSubId, K.pid());
+    } else if (m.type == "data") {
+      // 根系统发布的新版本（完整选区副本）
+      rVersions = rVersions + 1;
+      if (rChart > 0) {
+        K.send(rChart, { type: "data", subId: m.subId, version: m.version, workbook: m.workbook, range: m.range, labelCol: m.labelCol, series: m.series, values: m.values });
+      }
+    }
+  }
+}
+
+// ---------------- 图表进程 ----------------
+var cWin = "";
+var cSubId = "";
+var cRecv = 0;
+var cWorkbook = "";
+var cRange = "A1:D4";
+var cLabel = "A";
+var cSeries = ["D"];
+var cType = "bar";
+var cConn = "未连接";
+var cData = null;
+var cVersion = 0;
+var cPick = "";
+
+func chartRender() {
+  var ops = [];
+  var W = 520; var H = 300;
+  push(ops, { t: "rect", x: 0, y: 0, w: W, h: H, fill: "#171a28" });
+  if (cData != null) {
+    var vals = cData.values;
+    var rows = vals.rows;
+    var n = len(rows);
+    var maxV = 1;
+    for (var i = 0; i < n; i++) {
+      var r = rows[i];
+      for (var j = 0; j < len(cSeries); j++) {
+        var v = num(r[cSeries[j]]);
+        if (v > maxV) { maxV = v; }
+      }
+    }
+    var bw = W / (n + 1);
+    for (var i2 = 0; i2 < n; i2++) {
+      var row = rows[i2];
+      var label = str(row[cLabel]);
+      var x0 = bw * (i2 + 0.5);
+      for (var j2 = 0; j2 < len(cSeries); j2++) {
+        var vv = num(row[cSeries[j2]]);
+        var bh = (H - 60) * vv / maxV;
+        var bx = x0 - bw * 0.35 + j2 * (bw * 0.7 / len(cSeries));
+        var col = j2 == 0 ? "#7c5cff" : "#facc15";
+        push(ops, { t: "rect", x: bx, y: H - 30 - bh, w: bw * 0.7 / len(cSeries) - 2, h: bh, fill: col });
+        push(ops, { t: "text", x: bx + 2, y: H - 34 - bh, text: str(vv), fill: "#fff", size: 10 });
+      }
+      push(ops, { t: "text", x: x0 - 14, y: H - 16, text: label, fill: "#cfd2e2", size: 10 });
+    }
+    push(ops, { t: "line", x1: 20, y1: H - 30, x2: W - 10, y2: H - 30, stroke: "#555c78", w: 1 });
+    push(ops, { t: "text", x: 20, y: 18, text: cWorkbook + " " + cRange + " 版本 v" + str(cVersion) + " 类型:" + (cType == "bar" ? "柱状图" : "折线图"), fill: "#fff", size: 12 });
+    if (cType == "line") {
+      var pts = [];
+      for (var i3 = 0; i3 < n; i3++) {
+        var vv2 = num(rows[i3][cSeries[0]]);
+        push(pts, [bw * (i3 + 0.5), H - 30 - (H - 60) * vv2 / maxV]);
+      }
+      for (var k = 0; k + 1 < len(pts); k++) {
+        push(ops, { t: "line", x1: pts[k][0], y1: pts[k][1], x2: pts[k + 1][0], y2: pts[k + 1][1], stroke: "#7c5cff", w: 2 });
+      }
+      for (var k2 = 0; k2 < len(pts); k2++) {
+        push(ops, { t: "circle", x: pts[k2][0], y: pts[k2][1], r: 3, fill: "#facc15" });
+      }
+    }
+  } else {
+    push(ops, { t: "text", x: 20, y: 40, text: "尚无数据。请连接根系统工作簿。", fill: "#9aa0b8", size: 12 });
+  }
+  K.emit("win:" + cWin, { tag: "div", cls: "charts", children: [
+    { tag: "div", cls: "bar", children: [
+      { tag: "input", cls: "input", testid: "chart-source", value: cWorkbook, ph: "工作簿" },
+      { tag: "input", cls: "input", testid: "chart-range", value: cRange, style: "width:70px" },
+      { tag: "input", cls: "input", testid: "chart-label-column", value: cLabel, style: "width:40px" },
+      { tag: "input", cls: "input", testid: "chart-series", value: join(cSeries, ","), style: "width:60px" },
+      { tag: "button", cls: "btn primary", testid: "chart-connect", text: "连接" },
+      { tag: "button", cls: "btn", testid: "chart-disconnect", text: "断开" },
+      { tag: "button", cls: "btn", testid: "chart-type", text: cType == "bar" ? "切换折线图" : "切换柱状图" },
+      { tag: "button", cls: "btn", testid: "window-project", text: "投送窗口" },
+      { tag: "span", testid: "chart-state", text: "连接状态: " + cConn }
+    ] },
+    { tag: "canvas2d", testid: "chart-canvas", ops: ops, w: W, h: H },
+    { tag: "div", style: "padding:4px 8px;color:#9aa0b8", children: [ { tag: "span", text: cPick } ] }
+  ] });
+}
+
+func parseSeries(s) {
+  var parts = split(s, ",");
+  var out = [];
+  for (var i = 0; i < len(parts); i++) { push(out, trim(parts[i])); }
+  return out;
+}
+
+func chartMain() {
+  while (true) {
+    var m = K.recv();
+    if (m.type == "open") {
+      cWin = m.win;
+      cSubId = "sub-" + str(K.pid()) + "-" + str(int(K.time() * 100));
+      cRecv = K.spawn("/Apps/charts.mos", { role: "receiver" });
+      K.send(cRecv, { type: "register", pid: K.pid(), subId: cSubId });
+      chartRender();
+    } else if (m.type == "ui") {
+      var ev = m.ev;
+      if (ev.kind == "click") {
+        if (ev.id == "chart-connect") {
+          // 向根系统请求建立连接
+          cConn = "已连接";
+          K.deliver("outer", { type: "chart-sub", subId: cSubId, sysId: sysIdOf(), workbook: cWorkbook, range: cRange, labelCol: cLabel, series: cSeries });
+          chartRender();
+        } else if (ev.id == "chart-disconnect") {
+          cConn = "已断开";
+          K.deliver("outer", { type: "chart-unsub", subId: cSubId, sysId: sysIdOf() });
+          chartRender();
+        } else if (ev.id == "chart-type") {
+          if (cType == "bar") { cType = "line"; } else { cType = "bar"; }
+          chartRender();
+        } else if (ev.id == "window-project") {
+          K.project(cWin, "outer");
+        }
+      } else if (ev.kind == "change") {
+        if (ev.id == "chart-source") { cWorkbook = ev.value; }
+        else if (ev.id == "chart-range") { cRange = ev.value; }
+        else if (ev.id == "chart-label-column") { cLabel = ev.value; }
+        else if (ev.id == "chart-series") { cSeries = parseSeries(ev.value); }
+        chartRender();
+      } else if (ev.kind == "pointer") {
+        cPick = "悬停/点选: x=" + str(num(ev.x)) + " y=" + str(num(ev.y));
+        chartRender();
+      }
+    } else if (m.type == "data") {
+      cData = m;
+      cVersion = num(m.version);
+      cConn = "已连接 v" + str(cVersion);
+      chartRender();
+    }
+  }
+}
+
+func sysIdOf() {
+  var info = K.sysInfo();
+  return info.id;
+}
+
+main();

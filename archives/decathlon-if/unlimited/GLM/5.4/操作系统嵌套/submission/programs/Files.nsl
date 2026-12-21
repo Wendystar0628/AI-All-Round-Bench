@@ -1,0 +1,300 @@
+// ===========================================================================
+//  Files.nsl —— 子系统文件管理器（内核启动的程序）
+//  目录导航、新建/重命名/复制/移动/删除、按类型打开到对应应用
+// ===========================================================================
+var path = "/"
+var items = []
+var sel = -1
+var clipMode = ""
+var clipPath = ""
+var hist = []
+var W = 640
+var H = 380
+var dirty = true
+var status = ""
+var inputMode = ""      // "" | "newfile" | "newdir" | "rename"
+var inputBuf = ""
+var error = ""
+var dropFiles = []      // 等待写入的跨层投放文件
+var dropAsk = false     // 重名：等待用户选择覆盖/跳过/取消
+var dropOver = false    // 正有文件拖到本窗口上方
+
+func R(L, x, y, w, h, c, r) { L.push({ op: "rect", x: x, y: y, w: w, h: h, color: c, r: r }) }
+func T(L, x, y, s, size, c) { L.push({ op: "text", x: x, y: y, s: s, size: size, color: c }) }
+func TC(L, x, y, s, size, c) { L.push({ op: "text", x: x, y: y, s: s, size: size, color: c, align: "center" }) }
+func IC(L, name, x, y, s, c) { L.push({ op: "icon", name: name, x: x, y: y, size: s, color: c }) }
+func btn(L, x, y, w, h, label, hot, primary) {
+  var c = primary ? "#f5b942" : (hot ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.07)")
+  R(L, x, y, w, h, c, 7)
+  TC(L, x + w / 2, y + h / 2 + 4, label, 11.5, primary ? "#211803" : "#dfe5f1")
+}
+
+func refresh() {
+  items = sys.fs_list(path)
+  dirty = true
+}
+func updir() {
+  if (path == "/") { return }
+  var parts = path.split("/")
+  var out = ""
+  for (var i = 0; i < parts.length - 1; i++) { if (parts[i] != "") { out = out + "/" + parts[i] } }
+  if (out == "") { out = "/" }
+  path = out
+  sel = -1
+  refresh()
+}
+func uniqueName(base, dir) {
+  var name = base
+  var n = 1
+  var exist = sys.fs_list(dir)
+  while (true) {
+    var found = false
+    for (var i = 0; i < exist.length; i++) { if (exist[i].name == name) { found = true } }
+    if (!found) { return name }
+    var dot = base.lastIndexOf(".")
+    if (dot > 0) { name = base.substr(0, dot) + "-" + n + base.substr(dot) } else { name = base + "-" + n }
+    n = n + 1
+    if (n > 99) { return name }
+  }
+  return name
+}
+func openItem(it) {
+  var p = it.path
+  if (it.dir) { path = p; sel = -1; refresh(); return }
+  if (p.indexOf(".nsl") > 0) { sys.request({ op: "launch", path: "/System/Editor.nsl", name: "editor", title: "编辑器", arg: p }); return }
+  if (p.indexOf(".scene") > 0 || p.indexOf(".rec") > 0) { sys.request({ op: "launch", path: "/System/Player.nsl", name: "player", title: "场景播放器", arg: p }); return }
+  if (p.indexOf(".snap") > 0) { status = "快照文件：请在「系统」应用中恢复"; dirty = true; return }
+  sys.request({ op: "launch", path: "/System/Editor.nsl", name: "editor", title: "编辑器", arg: p })
+}
+func deleteSel() {
+  if (sel < 0 || sel >= items.length) { return }
+  var it = items[sel]
+  var r = sys.fs_delete(it.path)
+  if (!r.ok) { error = r.error; dirty = true; return }
+  status = "已删除 " + it.name
+  sel = -1
+  refresh()
+}
+func copySel(mode) {
+  if (sel < 0 || sel >= items.length) { return }
+  clipMode = mode
+  clipPath = items[sel].path
+  status = (mode == "copy" ? "已复制 " : "已剪切 ") + items[sel].name
+  dirty = true
+}
+func paste() {
+  if (clipPath == "") { return }
+  var parts = clipPath.split("/")
+  var nm = parts[parts.length - 1]
+  var target = (path == "/" ? "" : path) + "/" + nm
+  var r
+  if (clipMode == "copy") { r = sys.fs_copy(clipPath, target) } else { r = sys.fs_move(clipPath, target) }
+  if (!r.ok) { error = r.error; dirty = true; return }
+  if (clipMode != "copy") { clipPath = "" }
+  refresh()
+}
+func commitInput() {
+  if (inputBuf == "") { inputMode = ""; dirty = true; return }
+  var target = (path == "/" ? "" : path) + "/" + inputBuf
+  if (inputMode == "newfile") {
+    var r = sys.fs_write(target, "", "text")
+    if (!r.ok) { error = r.error } else { status = "已新建 " + inputBuf }
+  } else if (inputMode == "newdir") {
+    sys.fs_mkdir(target)
+    status = "已新建目录 " + inputBuf
+  } else if (inputMode == "rename") {
+    if (sel >= 0 && sel < items.length) {
+      var r2 = sys.fs_move(items[sel].path, (path == "/" ? "" : path) + "/" + inputBuf)
+      if (!r2.ok) { error = r2.error } else { status = "已重命名" }
+    }
+  }
+  inputMode = ""
+  inputBuf = ""
+  sel = -1
+  refresh()
+}
+
+// ---- 跨层文件投放 ----
+func writeDropped(mode) {
+  // mode: "overwrite" | "skip"
+  var done = 0
+  for (var i = 0; i < dropFiles.length; i++) {
+    var f = dropFiles[i]
+    var target = (path == "/" ? "" : path) + "/" + f.name
+    var ex = sys.fs_read(target)
+    if (ex != null && mode == "skip") { continue }
+    var r = sys.fs_write(target, f.data, f.kind)
+    if (!r.ok) { error = "投放失败：" + r.error; break }
+    done = done + 1
+  }
+  status = "已接收 " + done + " 个文件到 " + path
+  dropFiles = []
+  dropAsk = false
+  refresh()
+}
+func onDrop(files) {
+  if (files == null || files.length == 0) { return }
+  dropFiles = files
+  var clash = false
+  for (var i = 0; i < files.length; i++) {
+    var target = (path == "/" ? "" : path) + "/" + files[i].name
+    if (sys.fs_read(target) != null) { clash = true }
+  }
+  if (clash) { dropAsk = true; dirty = true; return }
+  writeDropped("overwrite")
+}
+
+func build() {
+  var L = []
+  R(L, 0, 0, W, H, "#0e1119", 0)
+  if (dropOver) { L.push({ op: "frame", x: 2, y: 2, w: W - 4, h: H - 4, color: "#f5b942", lw: 2.5, r: 8 }); R(L, 8, 40, 150, 22, "rgba(245,185,66,0.92)", 6); T(L, 16, 55, "投放到 " + (path == "/" ? "/ 根目录" : path), 10.5, "#211803") }
+  // 工具栏
+  R(L, 0, 0, W, 36, "rgba(255,255,255,0.03)", 0)
+  IC(L, "chevronLeft", 8, 10, 16, "#c8d2e3")
+  IC(L, "chevronRight", 30, 10, 16, "#6b7488")
+  IC(L, "home", 54, 10, 15, "#9aa4ba")
+  R(L, 76, 6, W - 76 - 190, 24, "rgba(0,0,0,0.3)", 6)
+  T(L, 84, 23, path, 11.5, "#c8d2e3")
+  var bx = W - 184
+  IC(L, "plus", bx, 10, 16, "#c8d2e3"); bx = bx + 26
+  IC(L, "folder", bx, 10, 16, "#c8d2e3"); bx = bx + 26
+  IC(L, "copy", bx, 10, 15, "#9aa4ba"); bx = bx + 26
+  IC(L, "paste", bx, 10, 15, "#9aa4ba"); bx = bx + 26
+  IC(L, "trash", bx, 10, 15, "#ef8a9a")
+  // 列表
+  var cols = 4
+  if (W > 700) { cols = 5 }
+  var cw = (W - 16) / cols
+  for (var i = 0; i < items.length; i++) {
+    var cx = 8 + (i % cols) * cw
+    var cy = 46 + ((i / cols).floor()) * 96
+    if (i == sel) { R(L, cx, cy, cw - 6, 90, "rgba(245,185,66,0.18)", 9) }
+    IC(L, items[i].dir ? "folder" : "file", cx + cw / 2 - 18, cy + 8, 36, items[i].dir ? "#f5b942" : "#c8d2e3")
+    var nm = items[i].name
+    if (nm.length > 14) { nm = nm.substr(0, 13) + "…" }
+    TC(L, cx + cw / 2 - 3, cy + 66, nm, 10.5, "#dfe5f1")
+    if (!items[i].dir) { TC(L, cx + cw / 2 - 3, cy + 80, "" + items[i].size + " B", 9, "#6b7488") }
+  }
+  // 状态栏
+  R(L, 0, H - 22, W, 22, "rgba(255,255,255,0.03)", 0)
+  T(L, 8, H - 7, status, 10.5, "#8f99ad")
+  T(L, W - 10, H - 7, "Ctrl+E 导出到本机 · Ctrl+I 从本机导入", 9, "#454d61")
+  if (error != "") { T(L, W - 10, H - 7, error, 10.5, "#ff8d9c"); error = "" }
+  // 输入框
+  if (inputMode != "") {
+    R(L, 0, 0, W, H, "rgba(0,0,0,0.45)", 0)
+    R(L, W / 2 - 150, H / 2 - 34, 300, 68, "rgba(26,30,43,0.98)", 10)
+    T(L, W / 2 - 138, H / 2 - 12, inputMode == "newfile" ? "新建文件（含扩展名）" : (inputMode == "newdir" ? "新建目录" : "重命名"), 10.5, "#8f99ad")
+    R(L, W / 2 - 138, H / 2 - 2, 276, 24, "rgba(0,0,0,0.35)", 6)
+    T(L, W / 2 - 130, H / 2 + 14, inputBuf + "|", 11.5, "#e9edf6")
+  }
+  if (dropAsk) {
+    R(L, 0, 0, W, H, "rgba(0,0,0,0.45)", 0)
+    R(L, W / 2 - 170, H / 2 - 46, 340, 104, "rgba(28,32,45,0.98)", 10)
+    T(L, W / 2 - 150, H / 2 - 18, "目标目录中有同名文件：" + path, 11.5, "#e3e9f5")
+    T(L, W / 2 - 150, H / 2 + 2, "共 " + dropFiles.length + " 个文件，覆盖还是跳过重名文件？", 10.5, "#8f99ad")
+    btn(L, W / 2 - 150, H / 2 + 16, 90, 26, "覆盖", false, true)
+    btn(L, W / 2 - 50, H / 2 + 16, 80, 26, "跳过", false, false)
+    btn(L, W / 2 + 40, H / 2 + 16, 80, 26, "取消", false, false)
+  }
+  return L
+}
+
+func onClick(x, y) {
+  error = ""
+  if (dropAsk) {
+    if (x > W / 2 - 150 && x < W / 2 - 60 && y > H / 2 + 16 && y < H / 2 + 42) { writeDropped("overwrite"); return }
+    if (x > W / 2 - 50 && x < W / 2 + 30 && y > H / 2 + 16 && y < H / 2 + 42) { writeDropped("skip"); return }
+    if (x > W / 2 + 40 && x < W / 2 + 120 && y > H / 2 + 16 && y < H / 2 + 42) { dropAsk = false; dropFiles = []; status = "已取消投放"; dirty = true; return }
+    return
+  }
+  if (inputMode != "") {
+    if (x > W / 2 + 60 && x < W / 2 + 138 && y > H / 2 + 22 && y < H / 2 + 44) { commitInput(); return }
+    if (x > W / 2 - 138 && x < W / 2 - 60 && y > H / 2 + 22 && y < H / 2 + 44) { inputMode = ""; inputBuf = ""; dirty = true; return }
+    return
+  }
+  if (y < 36) {
+    if (x < 24) { updir(); return }
+    if (x > 48 && x < 72) { path = "/"; sel = -1; refresh(); return }
+    var bx = W - 184
+    if (x >= bx && x < bx + 24) { inputMode = "newfile"; inputBuf = "新建文本.txt"; dirty = true; return }
+    bx = bx + 26
+    if (x >= bx && x < bx + 24) { inputMode = "newdir"; inputBuf = "新建目录"; dirty = true; return }
+    bx = bx + 26
+    if (x >= bx && x < bx + 24) { copySel("copy"); return }
+    bx = bx + 26
+    if (x >= bx && x < bx + 24) { paste(); return }
+    bx = bx + 26
+    if (x >= bx && x < bx + 24) { deleteSel(); return }
+    return
+  }
+  if (y > H - 22) { return }
+  var cols = 4
+  if (W > 700) { cols = 5 }
+  var cw = (W - 16) / cols
+  var col = ((x - 8) / cw).floor()
+  var row = ((y - 46) / 96).floor()
+  if (col < 0 || col >= cols || row < 0) { return }
+  var idx = row * cols + col
+  if (idx < items.length) { sel = idx; status = items[idx].path; dirty = true }
+  else { sel = -1; dirty = true }
+}
+func onDbl(x, y) {
+  var cols = 4
+  if (W > 700) { cols = 5 }
+  var cw = (W - 16) / cols
+  var col = ((x - 8) / cw).floor()
+  var row = ((y - 46) / 96).floor()
+  var idx = row * cols + col
+  if (idx >= 0 && idx < items.length) { openItem(items[idx]) }
+}
+func onKey(key, shift, ctrl) {
+  if (inputMode != "") {
+    if (key == "Enter") { commitInput(); return }
+    if (key == "Escape") { inputMode = ""; inputBuf = ""; dirty = true; return }
+    if (key == "Backspace") { if (inputBuf.length > 0) { inputBuf = inputBuf.substr(0, inputBuf.length - 1) }; dirty = true; return }
+    if (key.length == 1 && !ctrl) { inputBuf = inputBuf + key; dirty = true; return }
+    return
+  }
+  if (key == "Backspace") { updir(); return }
+  if (key == "Delete") { deleteSel(); return }
+  if (ctrl && key == "c") { copySel("copy"); return }
+  if (ctrl && key == "x") { copySel("cut"); return }
+  if (ctrl && key == "v") { paste(); return }
+  if (ctrl && key == "n") { inputMode = "newfile"; inputBuf = "新建文本.txt"; dirty = true; return }
+  if (ctrl && key == "e") { exportSel(); return }
+  if (ctrl && key == "i") { importHost(); return }
+}
+func exportSel() {
+  if (sel < 0 || sel >= items.length) { status = "先选中一个文件"; dirty = true; return }
+  var it = items[sel]
+  var r = sys.request({ op: "host", service: "file_export", args: { name: it.name, data: sys.fs_read(it.path) } })
+  status = r.ok ? "已保存到本机：" + r.path : (r.error == "已取消" ? "已取消导出" : "导出失败：" + r.error)
+  dirty = true
+}
+func importHost() {
+  var r = sys.request({ op: "host", service: "file_import", args: {} })
+  if (!r.ok) { status = r.error == "已取消" ? "已取消导入" : "导入失败：" + r.error; dirty = true; return }
+  var target = (path == "/" ? "" : path) + "/" + r.name
+  var w = sys.fs_write(target, r.data, "text")
+  status = w.ok ? "已导入 " + r.name + " 到 " + path : "导入失败：" + w.error
+  refresh()
+}
+func main() {
+  refresh()
+  var first = sys.poll()
+  if (first != null && first.type == "open") { openItem({ path: first.path, dir: false, name: "" }) }
+  sys.draw("main", build(), W, H)
+  while (true) {
+    var m = sys.recv()
+    if (m.type == "resize") { W = m.w; H = m.h; dirty = true }
+    else if (m.type == "mouse") {
+      if (m.kind == "down") { onClick(m.x, m.y) }
+      else if (m.kind == "dblclick") { onDbl(m.x, m.y) }
+    } else if (m.type == "key") { onKey(m.key, m.shift, m.ctrl) }
+    else if (m.type == "drop") { onDrop(m.files) }
+    else if (m.type == "dragover") { dropOver = m.on; if (m.on) { status = "投放到 " + path }; dirty = true }
+    else if (m.type == "close") { sys.exit(0) }
+    if (dirty) { sys.draw("main", build(), W, H); dirty = false }
+  }
+}

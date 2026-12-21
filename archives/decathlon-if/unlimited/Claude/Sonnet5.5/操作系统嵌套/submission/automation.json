@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "launch": {
+    "command": "npm",
+    "args": ["start", "--", "--data-dir", "{dataDir}", "--width", "{width}", "--height", "{height}", "--remote-debugging-port={port}"],
+    "cwd": "."
+  },
+  "mainWindow": { "title": "Nested OS", "locate": "Electron 主窗口（标题 Nested OS）；调试端口上 type=page 且 url 以 index.html 结尾的目标即主桌面渲染上下文" },
+  "bench": {
+    "access": "主桌面渲染上下文中的 window.bench（经 --remote-debugging-port 的 Runtime.evaluate 访问）",
+    "members": ["version", "ready()", "reset()", "inspect()"]
+  },
+  "fixtures": {
+    "outer": {
+      "workbook": "/Demo/sample.sheet",
+      "chartRange": "A1:D4",
+      "helicopter": "/Demo/helicopter-24.scene",
+      "minimalScene": "/Demo/minimal.scene",
+      "documents": "/Documents",
+      "downloads": "/Downloads",
+      "recycle": "/Recycle",
+      "programs": {
+        "sum": "/Programs/sum.ns",
+        "send": "/Programs/msg-send.ns",
+        "receive": "/Programs/msg-recv.ns",
+        "busy": "/Programs/busy.ns"
+      },
+      "flightController": "/Programs/flightctl.ns",
+      "kernel": "/System/kernel.ns",
+      "kernelOfChild": "/System/Kernels/{systemId}/kernel.ns",
+      "windowManager": "/System/wm.ns",
+      "compiler": "/System/compiler.ns",
+      "appCatalog": "/System/apps.json",
+      "snapshots": "/Snapshots",
+      "manual": "/Documents/操作说明.md"
+    },
+    "inner": {
+      "helicopter": "/Demo/helicopter-24.scene",
+      "minimalScene": "/Demo/minimal.scene",
+      "documents": "/Documents",
+      "programs": {
+        "sum": "/Programs/sum.ns",
+        "send": "/Programs/msg-send.ns",
+        "receive": "/Programs/msg-recv.ns",
+        "busy": "/Programs/busy.ns"
+      },
+      "flightController": "/Programs/flightctl.ns",
+      "kernel": "/System/kernel.ns",
+      "kernelOfChild": "/System/Kernels/{systemId}/kernel.ns",
+      "windowManager": "/System/wm.ns",
+      "compiler": "/System/compiler.ns",
+      "appCatalog": "/System/apps.json",
+      "snapshots": "/Snapshots"
+    }
+  },
+  "notes": {
+    "systemIds": "根系统为 outer；其余按全局创建顺序为 inner-1、inner-2 …（reset() 后重新从 inner-1 开始）",
+    "kernelOfChild": "子系统 inner-N 的内核源文件存放在它的父系统文件系统里：/System/Kernels/inner-N/kernel.ns（在父系统的系统管理里点“内核源码”即 kernel-open 打开）",
+    "controls": "控件使用 data-testid，并带 data-system-id；窗口内控件带 data-window-id；窗口容器 data-testid=app-window 且带 data-app-id。所有自制界面都在主页面 DOM 里，没有 iframe；浏览器网页是 <webview>。",
+    "manual": "桌面“操作说明”图标 / 开始菜单打开；源文件 ns/Documents/操作说明.md；README.md 说明启动方法"
+  }
+}

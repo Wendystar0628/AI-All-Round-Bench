@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>果冻冲击与造浪水槽</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body data-scene="jelly">
+<canvas id="view"></canvas>
+
+<div id="loading"><div class="box"><div class="ttl">果冻冲击与造浪水槽</div><div id="loadmsg">正在初始化 WebGPU 与仿真器…</div></div></div>
+
+<header id="top">
+  <h1>果冻冲击与造浪水槽</h1>
+  <nav id="tabs">
+    <button data-scene="jelly" class="on">场景一 · 重球冲击果冻</button>
+    <button data-scene="tank">场景二 · 多密度球与造浪水槽</button>
+  </nav>
+  <div id="status"></div>
+</header>
+
+<aside id="panel">
+  <section id="p-jelly">
+    <h2>果冻与重球</h2>
+    <label>果冻软硬 <output id="o-soft"></output><input type="range" id="s-soft" min="0" max="1" step="0.01" value="0.55"></label>
+    <label>果冻韧性 <output id="o-tough"></output><input type="range" id="s-tough" min="0.05" max="1" step="0.01" value="0.42"></label>
+    <label>重球质量 <output id="o-mass"></output><input type="range" id="s-mass" min="0.2" max="3" step="0.05" value="1.2"></label>
+    <label>下落高度 <output id="o-height"></output><input type="range" id="s-height" min="0.05" max="0.6" step="0.01" value="0.32"></label>
+    <label class="row">重球材质 <select id="s-kind"><option value="metal">金属球</option><option value="stone">石球</option></select></label>
+    <label class="row">目标果冻 <select id="s-target"><option value="0">布丁（圆顶）</option><option value="1">方块</option><option value="2">花朵</option><option value="3">高塔</option></select></label>
+    <div class="btns">
+      <button data-act="center" class="pri">正中冲击</button>
+      <button data-act="offset" class="pri">偏心冲击</button>
+      <button data-act="multi" class="pri">连续冲击</button>
+    </div>
+  </section>
+  <section id="p-tank">
+    <h2>造浪水槽</h2>
+    <label>波浪振幅 <output id="o-amp"></output><input type="range" id="s-amp" min="0.005" max="0.06" step="0.001" value="0.03"></label>
+    <label>波浪频率 <output id="o-freq"></output><input type="range" id="s-freq" min="0.4" max="2.5" step="0.05" value="1.25"></label>
+    <label>放球高度 <output id="o-drop"></output><input type="range" id="s-drop" min="0.05" max="0.4" step="0.01" value="0.16"></label>
+    <h3>各组球的密度（kg/m³）</h3>
+    <div id="dens"></div>
+    <div class="btns">
+      <button data-act="balls" class="pri">重新放球</button>
+      <button data-act="waveOn" class="pri">启动造浪</button>
+      <button data-act="waveOff">停止造浪</button>
+    </div>
+  </section>
+</aside>
+
+<footer id="bar">
+  <div class="grp">
+    <button id="b-pause">暂停</button>
+    <button id="b-slow">慢放 0.25×</button>
+    <button id="b-reset">重置</button>
+    <button id="b-rerun">重跑</button>
+  </div>
+  <div class="grp">
+    <span class="lab">演示</span>
+    <button data-demo="jelly-center">正中</button>
+    <button data-demo="jelly-multi">连续</button>
+    <button data-demo="jelly-offset">偏心</button>
+    <button data-demo="tank-full">水槽全景</button>
+  </div>
+  <div class="grp">
+    <button id="b-sound">声音：关</button>
+  </div>
+  <div id="hint">拖动旋转视角 · 滚轮缩放</div>
+</footer>
+
+<script src="js/core.js"></script>
+<script src="js/render_common.js"></script>
+<script src="js/fluid_mg.js"></script>
+<script src="js/fluid_sim.js"></script>
+<script src="js/tank_scene.js"></script>
+<script src="js/jelly_sim.js"></script>
+<script src="js/jelly_scene.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/demos.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

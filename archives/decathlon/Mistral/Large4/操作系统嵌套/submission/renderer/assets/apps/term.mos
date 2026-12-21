@@ -1,0 +1,40 @@
+// term.mos —— 子系统终端：运行程序、显示程序输出
+var win = "";
+var lines = [];
+var runPath = "";
+
+func addLine(s) {
+  push(lines, s);
+  if (len(lines) > 200) { lines = slice(lines, len(lines) - 200, len(lines)); }
+  render();
+}
+
+func render() {
+  var rows = [];
+  for (var i = 0; i < len(lines); i++) {
+    push(rows, { tag: "div", text: lines[i], style: "white-space:pre-wrap;font-family:Consolas,monospace;font-size:12px;color:#c8f0c8" });
+  }
+  K.emit("win:" + win, { tag: "div", style: "height:100%;overflow:auto;background:#0e1018;padding:8px", children: rows });
+}
+
+func main() {
+  while (true) {
+    var m = K.recv();
+    if (m.type == "open") {
+      win = m.win;
+      if (has(m, "arg") and m.arg != null) { runPath = str(m.arg); }
+      addLine("终端就绪。运行: " + runPath);
+      if (runPath != "") {
+        var pid = K.spawn(runPath, { win: win, out: K.pid() });
+        addLine("已启动进程 pid=" + str(pid));
+      }
+      render();
+    } else if (m.type == "ui") {
+      // 终端显示其他程序发到本窗口的输出
+      if (m.ev.kind == "print") { addLine(str(m.ev.text)); }
+    } else if (m.type == "term") {
+      addLine(str(m.text));
+    }
+  }
+}
+main();

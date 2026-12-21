@@ -1,0 +1,11 @@
+// 示例程序：空转
+// 故意不做任何等待，用来观察预算：它会吃光分给它的时间片，但不会影响别的进程。
+var ARGV = ARGS[0] || {};
+var rounds = ARGV.rounds || 1000000;
+var x = 0;
+sys.log('空转开始：' + rounds + ' 轮');
+for (var i = 0; i < rounds; i++) {
+  x = (x * 31 + i) % 1000003;
+  if (i % 100000 === 0) sys.yield();
+}
+sys.log('空转结束：' + x);

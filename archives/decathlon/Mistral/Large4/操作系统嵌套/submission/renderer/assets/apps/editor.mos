@@ -1,0 +1,67 @@
+// editor.mos —— 子系统文本与程序编辑器：新建/编辑/保存/运行自定义程序，
+// 也能打开直属子系统的内核源文件（/System/<名称>/kernel.mos 由父系统持有，
+// 本系统内核源见父系统文件系统）与本系统飞控程序 /System/fc.mos。
+var win = "";
+var curPath = "/Programs/新建程序.mos";
+var text = "// 新建 MiniLang 程序\nfunc main() {\n  K.log(\"hello\");\n}\nmain();\n";
+var saved = true;
+
+func render() {
+  var progs = K.fsList("/Programs");
+  var sysf = K.fsList("/System");
+  var items = [];
+  var i = 0;
+  if (type(progs) == "array") { for (i = 0; i < len(progs); i++) { push(items, { tag: "div", cls: "fm-nav-item", testid: "editor-file", filepath: "/Programs/" + progs[i].name, text: "📄 " + progs[i].name }); } }
+  if (type(sysf) == "array") { for (i = 0; i < len(sysf); i++) { push(items, { tag: "div", cls: "fm-nav-item", testid: "editor-file", filepath: "/System/" + sysf[i].name, text: "⚙ " + sysf[i].name }); } }
+  K.emit("win:" + win, { tag: "div", cls: "editor", children: [
+    { tag: "div", cls: "editor-bar", children: [
+      { tag: "input", cls: "input", testid: "editor-filename", value: curPath, style: "width:240px" },
+      { tag: "button", cls: "btn", testid: "editor-save", text: "保存" + (saved ? "" : " *") },
+      { tag: "button", cls: "btn primary", testid: "editor-run", text: "运行" },
+      { tag: "span", text: curPath, style: "color:#9aa0b8" }
+    ] },
+    { tag: "div", cls: "row", style: "flex:1;min-height:0", children: [
+      { tag: "div", cls: "fm-nav", children: items },
+      { tag: "textarea", testid: "editor-text", text: text, style: "flex:1" }
+    ] }
+  ] });
+}
+
+func main() {
+  while (true) {
+    var m = K.recv();
+    if (m.type == "open") {
+      win = m.win;
+      if (has(m, "rect") and has(m, "arg") == false) { }
+      if (m != null and has(m, "arg") and m.arg != null) {
+        curPath = str(m.arg);
+        var r = K.fsRead(curPath);
+        if (r.ok) { text = r.content; saved = true; }
+      }
+      render();
+    } else if (m.type == "ui") {
+      var ev = m.ev;
+      if (ev.kind == "click") {
+        if (ev.id == "editor-save") {
+          var w = K.fsWrite(curPath, text);
+          saved = w.ok;
+          render();
+        } else if (ev.id == "editor-run") {
+          K.fsWrite(curPath, text);
+          saved = true;
+          // 在终端窗口中运行
+          K.send(0, { type: "input", kind: "launch", app: "/Apps/term.mos", arg: curPath });
+        } else if (ev.testid == "editor-file") {
+          curPath = ev.filepath;
+          var r2 = K.fsRead(curPath);
+          if (r2.ok) { text = r2.content; saved = true; }
+          render();
+        }
+      } else if (ev.kind == "change") {
+        if (ev.id == "editor-filename") { curPath = ev.value; saved = false; render(); }
+        else if (ev.id == "editor-text") { text = ev.value; saved = false; render(); }
+      }
+    }
+  }
+}
+main();

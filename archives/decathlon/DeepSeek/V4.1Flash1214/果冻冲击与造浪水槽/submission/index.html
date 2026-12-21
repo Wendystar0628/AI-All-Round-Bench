@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>果冻冲击与造浪水槽 · JELLY / WAVE LAB</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ffc46d'/%3E%3Cstop offset='.5' stop-color='%23ff8f54'/%3E%3Cstop offset='1' stop-color='%23ff4e7b'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='4' y='4' width='56' height='56' rx='17' fill='url(%23g)'/%3E%3Cpath d='M20 22c6-6 20-7 25 2 4 8-1 18-10 20-10 2-20-2-21-10-1-5 2-9 6-12z' fill='%23fff' fill-opacity='.38'/%3E%3Ccircle cx='26' cy='25' r='4' fill='%23fff' fill-opacity='.8'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="stage" aria-label="三维物理模拟舞台"></canvas>
+
+  <div id="ui">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark"><span></span></div>
+        <div class="brand-copy">
+          <div class="brand-title">JELLY <i>/</i> WAVE LAB</div>
+          <div class="brand-sub">软体 · 刚体 · 流体 双向耦合实验室</div>
+        </div>
+      </div>
+      <nav class="scene-tabs" aria-label="场景切换">
+        <button class="scene-tab active" data-scene="jelly">
+          <span class="tab-num">01</span>
+          <span class="tab-text"><b>果冻冲击台</b><small>IMPACT DECK</small></span>
+        </button>
+        <button class="scene-tab" data-scene="tank">
+          <span class="tab-num">02</span>
+          <span class="tab-text"><b>造浪水槽</b><small>WAVE TANK</small></span>
+        </button>
+      </nav>
+      <div class="top-right">
+        <span class="orbit-hint">拖动旋转 · 滚轮缩放 · 双击复位</span>
+        <button id="sound-btn" class="sound-btn" title="音效开关">
+          <span class="sound-icon" id="sound-icon">♪</span>
+          <span id="sound-label">音效 开</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- LEFT PANEL -->
+    <aside class="panel panel-left">
+      <section class="scene-ui" data-scene-ui="jelly" data-panel="left">
+        <div class="panel-head">
+          <div class="eyebrow">SCENE 01 · IMPACT STAGE</div>
+          <h2>重球冲击果冻</h2>
+          <p>触发一次冲击，观察体积软体的下陷、四周鼓出、回弹与开裂。</p>
+        </div>
+        <div class="section-label"><span>冲击模式</span><small>TRIGGER</small></div>
+        <div class="mode-grid">
+          <button class="mode-btn" data-impact="center">
+            <span class="mode-glyph">●</span><b>正中</b><small>浅坑回弹</small>
+          </button>
+          <button class="mode-btn" data-impact="offset">
+            <span class="mode-glyph offset">◐</span><b>偏心</b><small>倾斜滑移</small>
+          </button>
+          <button class="mode-btn" data-impact="continuous">
+            <span class="mode-glyph multi">●●●</span><b>连续</b><small>余振叠加</small>
+          </button>
+        </div>
+        <div class="slider-card">
+          <div class="slider-head"><label for="jelly-soft">果冻软硬</label><output id="jelly-soft-val">58</output></div>
+          <input type="range" id="jelly-soft" min="0" max="100" value="58" class="range">
+          <div class="range-ends"><span>绵软 · 深凹慢振</span><span>紧实 · 浅压快弹</span></div>
+        </div>
+        <div class="slider-card">
+          <div class="slider-head"><label for="jelly-tough">结实程度</label><output id="jelly-tough-val">90</output></div>
+          <input type="range" id="jelly-tough" min="0" max="100" value="90" class="range">
+          <div class="range-ends"><span>脆弱 · 易裂易碎</span><span>坚韧 · 只变形回弹</span></div>
+        </div>
+        <div class="slider-card">
+          <div class="slider-head"><label for="ball-mass">重球质量</label><output id="ball-mass-val">9.0 kg</output></div>
+          <input type="range" id="ball-mass" min="2" max="28" step="0.5" value="9" class="range">
+          <div class="range-ends"><span>2 kg</span><span>28 kg</span></div>
+        </div>
+        <div class="slider-card">
+          <div class="slider-head"><label for="ball-height">下落高度</label><output id="ball-height-val">1.55 m</output></div>
+          <input type="range" id="ball-height" min="0.6" max="3.4" step="0.05" value="1.55" class="range">
+          <div class="range-ends"><span>0.6 m</span><span>3.4 m</span></div>
+        </div>
+        <div class="target-line">
+          <span class="target-dot" id="jelly-target-dot"></span>
+          <span>当前作用对象：<b id="jelly-target-name">琥珀穹顶</b></span>
+        </div>
+      </section>
+
+      <section class="scene-ui hidden" data-scene-ui="tank" data-panel="left">
+        <div class="panel-head">
+          <div class="eyebrow">SCENE 02 · WAVE TANK</div>
+          <h2>多密度球与造浪水槽</h2>
+          <p>透明玻璃槽中，GPU 粒子流体与四组同径不同密度的小球相互扰动。</p>
+        </div>
+        <div class="wave-card">
+          <div class="wave-card-head">
+            <div>
+              <div class="mini-label">WAVE GENERATOR</div>
+              <b id="wave-state-text">造浪待机</b>
+            </div>
+            <button id="wave-toggle" class="primary-btn small"><span class="btn-dot"></span><span id="wave-toggle-text">开始造浪</span></button>
+          </div>
+          <div class="slider-card compact">
+            <div class="slider-head"><label for="wave-amp">造浪幅度</label><output id="wave-amp-val">58</output></div>
+            <input type="range" id="wave-amp" min="0" max="100" value="58" class="range">
+            <div class="range-ends"><span>平缓长波</span><span>陡浪 · 翻卷破碎</span></div>
+          </div>
+          <div class="slider-card compact">
+            <div class="slider-head"><label for="wave-freq">造浪频率</label><output id="wave-freq-val">0.65 Hz</output></div>
+            <input type="range" id="wave-freq" min="40" max="170" step="1" value="65" class="range">
+            <div class="range-ends"><span>0.4 Hz · 长浪距</span><span>1.7 Hz · 密浪距</span></div>
+          </div>
+        </div>
+        <button id="release-balls" class="wide-btn">
+          <span class="wide-btn-icon">↘</span>
+          <span><b>释放小球</b><small>再次释放会从水槽上方重新投入四组小球</small></span>
+        </button>
+        <div class="info-note">
+          <b>造浪装置</b>
+          <span>左侧橙色推板由顶部传动臂驱动，直接推动粒子水体；可从长波平滑调到破碎浪。</span>
+        </div>
+      </section>
+    </aside>
+
+    <!-- RIGHT PANEL -->
+    <aside class="panel panel-right">
+      <section class="scene-ui" data-scene-ui="jelly" data-panel="right">
+        <div class="panel-head small">
+          <div class="eyebrow">SPECIMENS</div>
+          <h2>果冻样本</h2>
+          <p>点击样本切换作用对象，三项样本软硬与结实程度各不相同。</p>
+        </div>
+        <div class="specimen-list" id="specimen-list">
+          <button class="specimen active" data-body="0" style="--swatch:#ff9a4d">
+            <span class="spec-swatch"></span>
+            <span class="spec-main">
+              <span class="spec-name">琥珀穹顶 <small>AMBER DOME</small></span>
+              <span class="spec-bars">
+                <span class="bar-row"><i>软</i><span class="bar"><b id="spec-soft-0"></b></span></span>
+                <span class="bar-row"><i>韧</i><span class="bar"><b id="spec-tough-0"></b></span></span>
+              </span>
+              <span class="spec-state" id="spec-state-0">完整 · 体积软体</span>
+            </span>
+          </button>
+          <button class="specimen" data-body="1" style="--swatch:#8eea5d">
+            <span class="spec-swatch"></span>
+            <span class="spec-main">
+              <span class="spec-name">青柠塔 <small>LIME TOWER</small></span>
+              <span class="spec-bars">
+                <span class="bar-row"><i>软</i><span class="bar"><b id="spec-soft-1"></b></span></span>
+                <span class="bar-row"><i>韧</i><span class="bar"><b id="spec-tough-1"></b></span></span>
+              </span>
+              <span class="spec-state" id="spec-state-1">完整 · 体积软体</span>
+            </span>
+          </button>
+          <button class="specimen" data-body="2" style="--swatch:#ff5c8e">
+            <span class="spec-swatch"></span>
+            <span class="spec-main">
+              <span class="spec-name">莓果方冻 <small>BERRY BLOCK</small></span>
+              <span class="spec-bars">
+                <span class="bar-row"><i>软</i><span class="bar"><b id="spec-soft-2"></b></span></span>
+                <span class="bar-row"><i>韧</i><span class="bar"><b id="spec-tough-2"></b></span></span>
+              </span>
+              <span class="spec-state" id="spec-state-2">完整 · 体积软体</span>
+            </span>
+          </button>
+        </div>
+        <div class="info-note">
+          <b>断裂判据</b>
+          <span>模拟逐四面体计算体积应变并叠加接触冲量；超过材料强度后，裂口从受击点向全身扩展。</span>
+        </div>
+      </section>
+
+      <section class="scene-ui hidden" data-scene-ui="tank" data-panel="right">
+        <div class="panel-head small">
+          <div class="eyebrow">DENSITY GROUPS</div>
+          <h2>密度分层</h2>
+          <p>拖动各组密度，浮沉方向与浸入深度会立即改变。</p>
+        </div>
+        <div class="density-list">
+          <div class="density-row" data-group="0" style="--swatch:#ffc24d">
+            <div class="density-top">
+              <span class="d-swatch"></span>
+              <span class="d-name">浮球 <small>BUOYANT</small></span>
+              <span class="d-status" id="density-status-0">上浮</span>
+            </div>
+            <div class="density-control">
+              <input type="range" id="density-0" min="18" max="320" value="34" class="range thin">
+              <output id="density-val-0">0.34×</output>
+            </div>
+          </div>
+          <div class="density-row" data-group="1" style="--swatch:#ff6f9a">
+            <div class="density-top">
+              <span class="d-swatch"></span>
+              <span class="d-name">半浮球 <small>SEMI-FLOAT</small></span>
+              <span class="d-status" id="density-status-1">上浮</span>
+            </div>
+            <div class="density-control">
+              <input type="range" id="density-1" min="18" max="320" value="78" class="range thin">
+              <output id="density-val-1">0.78×</output>
+            </div>
+          </div>
+          <div class="density-row" data-group="2" style="--swatch:#63e7ea">
+            <div class="density-top">
+              <span class="d-swatch"></span>
+              <span class="d-name">中性球 <small>NEUTRAL</small></span>
+              <span class="d-status neutral" id="density-status-2">悬浮</span>
+            </div>
+            <div class="density-control">
+              <input type="range" id="density-2" min="18" max="320" value="100" class="range thin">
+              <output id="density-val-2">1.00×</output>
+            </div>
+          </div>
+          <div class="density-row" data-group="3" style="--swatch:#697dff">
+            <div class="density-top">
+              <span class="d-swatch"></span>
+              <span class="d-name">沉球 <small>BALLAST</small></span>
+              <span class="d-status sink" id="density-status-3">下沉</span>
+            </div>
+            <div class="density-control">
+              <input type="range" id="density-3" min="18" max="320" value="265" class="range thin">
+              <output id="density-val-3">2.65×</output>
+            </div>
+          </div>
+        </div>
+        <div class="info-note">
+          <b>三层响应</b>
+          <span>浮球被浪峰托起、在破碎处被抛远；中性球随往复水流悬浮迁移；沉球沿槽底滚动，大浪时短暂离底。</span>
+        </div>
+      </section>
+    </aside>
+
+    <!-- BOTTOM DOCK -->
+    <footer class="dock">
+      <div class="transport">
+        <button id="pause-btn" class="transport-btn" title="空格键"><span class="t-ico" id="pause-ico">Ⅱ</span><span id="pause-label">暂停</span></button>
+        <button id="speed-btn" class="transport-btn" title="慢放倍率"><span class="t-ico">»</span><span id="speed-label">1×</span></button>
+        <button id="reset-btn" class="transport-btn" title="R 键"><span class="t-ico">↺</span><span>重置</span></button>
+      </div>
+      <div class="dock-sep"></div>
+      <div class="demo-strip">
+        <div class="demo-strip-head">演示镜头 <small>REELS</small></div>
+        <div class="demo-list">
+          <button class="demo-btn" data-run="jelly-center"><span class="demo-index">01</span><span class="demo-name">正中单击</span><span class="demo-dur">7s</span></button>
+          <button class="demo-btn" data-run="jelly-multi"><span class="demo-index">02</span><span class="demo-name">连击</span><span class="demo-dur">9s</span></button>
+          <button class="demo-btn" data-run="jelly-offset"><span class="demo-index">03</span><span class="demo-name">偏击</span><span class="demo-dur">7s</span></button>
+          <button class="demo-btn" data-run="tank-full"><span class="demo-index">04</span><span class="demo-name">风浪</span><span class="demo-dur">20s</span></button>
+        </div>
+      </div>
+    </footer>
+
+    <div id="toast"></div>
+  </div>
+
+  <div id="loading">
+    <div class="loading-box">
+      <div class="loading-logo"><span></span></div>
+      <div class="loading-title">JELLY / WAVE LAB</div>
+      <div class="loading-sub" id="loading-msg">正在初始化 WebGPU 物理引擎…</div>
+      <div class="loading-bar"><i></i></div>
+    </div>
+  </div>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+// 示例程序：收信
+// 收到消息后写进日志，并把收到的条数显示在自己的窗口里。
+sys.window('收信', 420, 300);
+var W = 0, H = 0, VIEW = 0, WINID = 0;
+var got = [];
+var last = '';
+function draw() {
+  var c = [];
+  c.push(['r', 0, 0, W, H, '#10141f']);
+  c.push(['t', 12, 24, '收信进程 pid ' + sys.self(), 'bold 14px "Microsoft YaHei UI",sans-serif', '#e8ecf8', 0]);
+  c.push(['t', 12, 46, '已收到 ' + got.length + ' 条', '13px "Microsoft YaHei UI",sans-serif', '#9aa7c7', 0]);
+  for (var i = 0; i < got.length && i < 12; i++) {
+    c.push(['t', 12, 70 + i * 18, got[i], '12px "Microsoft YaHei UI",sans-serif', '#c8d2ee', 0]);
+  }
+  if (last) c.push(['t', 12, H - 12, last, '12px "Microsoft YaHei UI",sans-serif', '#7ee2a8', 0]);
+  sys.draw2d(VIEW, c);
+}
+while (true) {
+  var m = sys.recvTimeout(0.2);
+  if (m) {
+    var msg = m.msg;
+    if (msg.type === 'win') { WINID = msg.id; W = msg.w; H = msg.h; VIEW = msg.viewId; draw(); }
+    else if (msg.type === 'resize') { W = msg.w; H = msg.h; draw(); }
+    else if (msg.type === 'hello') {
+      got.push('来自 pid ' + m.from + '：' + msg.text);
+      last = '最新：' + msg.text;
+      sys.log('收到 ' + msg.text + '（来自 pid ' + m.from + '）');
+      draw();
+    }
+  }
+}

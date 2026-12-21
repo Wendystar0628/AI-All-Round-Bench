@@ -1,0 +1,266 @@
+// ===========================================================================
+//  Player.nsl —— 三维场景播放器（播放控制、进度、镜头、排演、投送）
+//  与 Flight.nsl（飞行场景）、Fx.nsl（环境特效）协作：
+//    播放器只负责时间轴与界面，场景状态由这两个进程计算并提交
+// ===========================================================================
+var W = 760
+var H = 520
+var dirty = true
+var playing = false
+var loop = true
+var rate = 1
+var t = 0
+var duration = 15
+var scenePath = "/Demo/helicopter-24.scene"
+var sceneName = "helicopter-24.scene"
+var flightPid = 0
+var fxBid = 0
+var ctrlPid = 0
+var camMode = "follow"
+var mode = "record"
+var wind = 0
+var heading = 0
+var faultT = -1
+var sel = ""
+var msg = ""
+var lastTick = 0
+var viewX = 0
+var viewY = 0
+var viewW = 100
+var viewH = 100
+var projTarget = ""
+var projOn = false
+var scenes = []
+var lastTargetT = -1
+
+func R(L, x, y, w, h, c, r) { L.push({ op: "rect", x: x, y: y, w: w, h: h, color: c, r: r }) }
+func T(L, x, y, s, size, c) { L.push({ op: "text", x: x, y: y, s: s, size: size, color: c }) }
+func T2(L, x, y, s, size, c, align) { L.push({ op: "text", x: x, y: y, s: s, size: size, color: c, align: align }) }
+func TC(L, x, y, s, size, c) { L.push({ op: "text", x: x, y: y, s: s, size: size, color: c, align: "center" }) }
+func IC(L, name, x, y, s, c) { L.push({ op: "icon", name: name, x: x, y: y, size: s, color: c }) }
+func C(L, x, y, r, c) { L.push({ op: "circle", x: x, y: y, r: r, color: c }) }
+func btn(L, x, y, w, h, label, hot, primary) {
+  var c = primary ? "#f5b942" : (hot ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.07)")
+  R(L, x, y, w, h, c, 7)
+  TC(L, x + w / 2, y + h / 2 + 4, label, 11, primary ? "#211803" : "#dfe5f1")
+}
+func HS(L, id, x, y, w, h) { L.push({ op: "hotspot", id: id, x: x, y: y, w: w, h: h }) }
+func LB(L, id, x, y, w, h, s) { L.push({ op: "label", id: id, x: x, y: y, w: w, h: h, s: s }) }
+func fmtTime(v) {
+  var m = (v / 60).floor()
+  var s = v - m * 60
+  var r = s.toFixed(2)
+  if (s < 10) { r = "0" + r }
+  return m + ":" + r
+}
+func loadScenes() {
+  var items = sys.fs_list("/Demo")
+  scenes = []
+  for (var i = 0; i < items.length; i++) {
+    if (items[i].name.indexOf(".scene") > 0) { scenes.push(items[i]) }
+  }
+}
+func openScene(p) {
+  scenePath = p
+  var parts = p.split("/")
+  sceneName = parts[parts.length - 1]
+  var sc = sys.scene_load(p)
+  if (sc != null && sc.duration != null) { duration = sc.duration }
+  t = 0
+  sendFlight({ type: "open", path: p })
+  sendFlight({ type: "seek", t: 0 })
+  dirty = true
+}
+func sendFlight(m) { if (flightPid > 0) { sys.send(flightPid, m) } }
+func startHelpers() {
+  var r1 = sys.request({ op: "launch", path: "/System/Flight.nsl", name: "flight", title: null })
+  if (r1.ok && r1.pid != null) { flightPid = r1.pid }
+  var r2 = sys.request({ op: "launch", path: "/System/Fx.nsl", name: "fx", title: null })
+  if (r2.ok && r2.pid != null) { fxBid = r2.pid }
+  sendFlight({ type: "open", path: scenePath })
+}
+func sendTick() {
+  var now = sys.time()
+  var dt = now - lastTick
+  if (lastTick == 0) { dt = 0.033 }
+  if (dt > 0.1) { dt = 0.1 }
+  lastTick = now
+  t = t + dt * rate
+  if (t > duration) { if (loop) { t = 0 } else { t = duration; playing = false } }
+  sendFlight({ type: "tick", dt: dt, rate: rate, playing: true, loop: loop })
+  dirty = true
+}
+func build() {
+  var L = []
+  L.push({ op: "meta", kind: "player", playing: playing, position: t, duration: duration, rate: rate, scene: scenePath, mode: mode, loop: loop })
+  R(L, 0, 0, W, H, "#0a0c12", 0)
+  viewX = 0; viewY = 34; viewW = W; viewH = H - 34 - (W < 760 ? 122 : 96)
+  // 三维视图：场景层来自 Flight 进程，特效层来自 Fx 进程
+  var sceneBuf = "0:scene"
+  var fxBuf = "0:fx"
+  if (flightPid > 0) { sceneBuf = flightPid + ":scene" }
+  if (fxBid > 0) { fxBuf = fxBid + ":fx" }
+  L.push({ op: "scene3d", x: viewX, y: viewY, w: viewW, h: viewH, scene: sceneBuf, fx: fxBuf })
+  // 顶部工具栏：场景名 + 打开场景 / 投送 / 循环
+  R(L, 0, 0, W, 34, "rgba(12,14,20,0.94)", 0)
+  IC(L, "player", 8, 8, 18, "#c8d2e3")
+  T(L, 32, 22, sceneName, 11.5, "#dfe5f1")
+  T(L, 32, 34, "场景", 8, "#6b7488")
+  var x = W - 170
+  btn(L, x, 6, 54, 22, "打开场景", false, false); HS(L, "player-open", x, 6, 54, 22); x = x + 60
+  btn(L, x, 6, 54, 22, projOn ? "已投送" : "投送", false, projOn); HS(L, "window-project", x, 6, 54, 22); x = x + 60
+  btn(L, x, 6, 44, 22, loop ? "循环开" : "循环关", false, loop); HS(L, "player-loop", x, 6, 44, 22)
+  // 底部控制条（窄窗口时排演控制换到第二行）
+  var rows = 1
+  if (W < 760) { rows = 2 }
+  var barH = 96
+  if (rows == 2) { barH = 122 }
+  viewH = H - 34 - barH
+  var by = H - barH
+  R(L, 0, by, W, barH, "rgba(12,14,20,0.96)", 0)
+  // 进度条
+  var bx = 16
+  var bw = W - 32
+  R(L, bx, by + 12, bw, 5, "rgba(255,255,255,0.14)", 3)
+  var k = t / duration
+  if (k < 0) { k = 0 }
+  if (k > 1) { k = 1 }
+  R(L, bx, by + 12, bw * k, 5, "#f5b942", 3)
+  C(L, bx + bw * k, by + 14.5, 5.5, "#ffffff")
+  TC(L, W / 2, by + 36, fmtTime(t) + " / " + fmtTime(duration), 11, "#c8d2e3")
+  HS(L, "player-seek", bx, by + 6, bw, 16)
+  LB(L, "player-time", W / 2 - 70, by + 26, 140, 16, fmtTime(t) + " / " + fmtTime(duration))
+  // 播放控制
+  var y2 = by + 46
+  var x2 = 16
+  btn(L, x2, y2, 54, 24, playing ? "暂停" : "播放", false, true); HS(L, "player-play", x2, y2, 54, 24); HS(L, "player-pause", x2, y2, 54, 24); x2 = x2 + 60
+  btn(L, x2, y2, 54, 24, "停止", false, false); HS(L, "player-stop", x2, y2, 54, 24); x2 = x2 + 60
+  btn(L, x2, y2, 54, 24, "逐帧", false, false); HS(L, "player-step", x2, y2, 54, 24); x2 = x2 + 60
+  btn(L, x2, y2, 54, 24, "重播", false, false); HS(L, "player-replay", x2, y2, 54, 24); x2 = x2 + 60
+  btn(L, x2, y2, 64, 24, camMode == "follow" ? "跟随" : (camMode == "show" ? "演出" : "自由"), false, false); HS(L, "player-camera", x2, y2, 64, 24); x2 = x2 + 70
+  // 速率
+  btn(L, x2, y2, 30, 24, "−", false, false); HS(L, "player-rate-minus", x2, y2, 30, 24); x2 = x2 + 34
+  TC(L, x2 + 22, y2 + 16, rate.toFixed(2) + "×", 10.5, "#c8d2e3"); LB(L, "player-rate", x2, y2, 44, 24, rate.toFixed(2) + "x"); x2 = x2 + 48
+  btn(L, x2, y2, 30, 24, "+", false, false); HS(L, "player-rate-plus", x2, y2, 30, 24); x2 = x2 + 34
+  T(L, x2 + 6, y2 + 16, camMode == "follow" ? "镜头跟随直升机" : (camMode == "show" ? "演出镜头" : "拖动环绕 / 滚轮缩放"), 9.5, "#6b7488")
+  // 三维视图（点选部件 / 排演时点击地面设定目标航向）
+  HS(L, "player-view", viewX, viewY, viewW, viewH)
+  // 排演控制
+  var ry = y2
+  var rx = W - 330
+  if (rows == 2) { ry = y2 + 30; rx = 16 }
+  T(L, rx, ry + 16, "排演", 10.5, "#8f99ad")
+  btn(L, rx + 34, ry, 66, 24, mode == "rehearsal" ? "结束排演" : "开始排演", false, mode == "rehearsal"); HS(L, "rehearsal-start", rx + 34, ry, 66, 24)
+  btn(L, rx + 106, ry, 46, 24, "风 " + wind, false, false); HS(L, "rehearsal-wind", rx + 106, ry, 46, 24)
+  btn(L, rx + 156, ry, 52, 24, "航向", false, false); HS(L, "rehearsal-heading", rx + 156, ry, 52, 24)
+  btn(L, rx + 212, ry, 52, 24, "故障", false, false); HS(L, "rehearsal-fault", rx + 212, ry, 52, 24)
+  btn(L, rx + 268, ry, 52, 24, "飞控", false, false); HS(L, "rehearsal-controller", rx + 268, ry, 52, 24)
+  LB(L, "player-selection", 16, by + barH - 18, 420, 16, sel == "" ? "" : "已选中部件：" + sel)
+  // 点选结果
+  if (sel != "") { T(L, 16, by + 84, "已选中部件：" + sel, 10, "#f5b942") }
+  if (msg != "") { T2(L, W - 16, by + barH - 18, msg, 10, "#8f99ad", "right") }
+  return L
+}
+func onClick(x, y) {
+  if (y < 34) {
+    var x0 = W - 170
+    if (x > x0 && x < x0 + 54) {
+      var idx = 0
+      for (var i = 0; i < scenes.length; i++) { if (scenes[i].path == scenePath) { idx = i } }
+      idx = (idx + 1) % scenes.length
+      if (scenes.length > 0) { openScene(scenes[idx].path) }
+      return
+    }
+    if (x > x0 + 60 && x < x0 + 114) { doProject(); return }
+    if (x > x0 + 120 && x < x0 + 164) { loop = !loop; dirty = true; return }
+    return
+  }
+  var by = H - (W < 760 ? 122 : 96)
+  if (y > by + 8 && y < by + 24) {
+    var k = (x - 16) / (W - 32)
+    if (k < 0) { k = 0 }
+    if (k > 1) { k = 1 }
+    t = duration * k
+    playing = false
+    sendFlight({ type: "seek", t: t })
+    dirty = true
+    return
+  }
+  var ry = by + 46
+  var rx = W - 330
+  if (W < 760) { ry = by + 76; rx = 16 }
+  if (y > by + 46 && y < by + 70) {
+    if (x > 16 && x < 70) { playing = !playing; if (playing) { lastTick = 0 }; dirty = true; return }
+    if (x > 76 && x < 130) { playing = false; t = 0; sendFlight({ type: "seek", t: 0 }); dirty = true; return }
+    if (x > 136 && x < 190) { playing = false; t = t + 1 / 30; if (t > duration) { t = duration }; sendFlight({ type: "seek", t: t }); dirty = true; return }
+    if (x > 196 && x < 250) { t = 0; playing = true; lastTick = 0; sendFlight({ type: "seek", t: 0 }); dirty = true; return }
+    if (x > 256 && x < 320) {
+      if (camMode == "follow") { camMode = "show" } else if (camMode == "show") { camMode = "orbit" } else { camMode = "follow" }
+      sendFlight({ type: "camera", mode: camMode })
+      dirty = true; return
+    }
+    if (x > 326 && x < 356) { rate = rate / 2; if (rate < 0.25) { rate = 0.25 }; dirty = true; return }
+    if (x > 408 && x < 438) { rate = rate * 2; if (rate > 4) { rate = 4 }; dirty = true; return }
+    return
+  }
+  if (y > ry && y < ry + 24) {
+    if (x > rx + 34 && x < rx + 100) {
+      if (mode == "rehearsal") { mode = "record"; sendFlight({ type: "mode", mode: "record" }); sendFlight({ type: "seek", t: t }) } else { mode = "rehearsal"; t = 0; sendFlight({ type: "mode", mode: "rehearsal" }); if (ctrlPid == 0) { var r = sys.request({ op: "launch", path: "/System/FlightController.nsl", name: "controller", title: null }); if (r.ok && r.pid != null) { ctrlPid = r.pid } } }
+      dirty = true; return
+    }
+    if (x > rx + 106 && x < rx + 152) { wind = wind + 1; if (wind > 3) { wind = -3 }; sendFlight({ type: "wind", x: wind * 1.2, z: wind * 0.6 }); dirty = true; return }
+    if (x > rx + 158 && x < rx + 208) { heading = heading + 45; if (heading >= 360) { heading = 0 }; sendFlight({ type: "target", heading: heading }); dirty = true; return }
+    if (x > rx + 214 && x < rx + 264) { faultT = t; sendFlight({ type: "fault", t: t }); msg = "已触发故障"; dirty = true; return }
+    if (x > rx + 270 && x < rx + 322) { sys.request({ op: "launch", path: "/System/Editor.nsl", name: "editor", title: "飞控程序", arg: "/System/FlightController.nsl" }); return }
+    return
+  }
+  // 三维视图点选
+  if (x > viewX && x < viewX + viewW && y > viewY && y < viewY + viewH) {
+    sendFlight({ type: "pick", x: (x - viewX) / viewW, y: (y - viewY) / viewH })
+  }
+}
+func doProject() {
+  if (projOn) { msg = "已经投送到 " + projTarget; dirty = true; return }
+  var r = sys.request({ op: "host", service: "project", args: { source: "player", scene: scenePath } })
+  if (r.ok) { projOn = true; projTarget = r.target || "根桌面"; msg = "已投送到 " + projTarget } else { msg = "投送失败：" + r.error }
+  dirty = true
+}
+func main() {
+  loadScenes()
+  var first = sys.poll()
+  if (first != null && first.type == "open") { scenePath = first.path }
+  var sc = sys.scene_load(scenePath)
+  if (sc != null && sc.duration != null) { duration = sc.duration }
+  startHelpers()
+  sys.draw("main", build(), W, H)
+  while (true) {
+    var m = sys.poll()
+    var guard = 0
+    while (m != null && guard < 40) {
+      guard = guard + 1
+      if (m.type == "resize") { W = m.w; H = m.h; dirty = true }
+      else if (m.type == "mouse") { if (m.kind == "down") { onClick(m.x, m.y) } }
+      else if (m.type == "pick") { sel = m.name; msg = ""; dirty = true }
+      else if (m.type == "target") { msg = "目标航向 " + m.heading + "°"; dirty = true }
+      else if (m.type == "pick") { sel = m.name; dirty = true }
+      else if (m.type == "project") { doProject(); return }
+      else if (m.type == "play") { playing = true; lastTick = 0; dirty = true }
+      else if (m.type == "compiled") {
+        if (m.ok) {
+          if (m.name == "flight") { flightPid = m.pid; sendFlight({ type: "open", path: scenePath }); sendFlight({ type: "seek", t: t }) }
+          if (m.name == "fx") { fxBid = m.pid }
+          if (m.name == "controller") { ctrlPid = m.pid }
+        } else { msg = "启动失败：" + m.error; dirty = true }
+      }
+      else if (m.type == "close") { if (flightPid > 0) { sys.send(flightPid, { type: "close" }) }; if (fxBid > 0) { sys.send(fxBid, { type: "close" }) }; if (ctrlPid > 0) { sys.send(ctrlPid, { type: "close" }) }; sys.exit(0) }
+      m = sys.poll()
+    }
+    var tg = sys.read("target")
+    if (tg != null && tg.t != lastTargetT) { lastTargetT = tg.t; msg = "目标航向 " + tg.heading + "° → (" + tg.x.toFixed(1) + ", " + tg.z.toFixed(1) + ")"; dirty = true }
+    var pk = sys.read("pick")
+    if (pk != null && pk.name != sel) { sel = pk.name; msg = pk.damage != null && pk.damage > 0 ? "损坏 " + pk.damage : ""; dirty = true }
+    if (playing || mode == "rehearsal") { sendTick() }
+    if (dirty) { sys.draw("main", build(), W, H); dirty = false }
+    sys.sleep(0.033)
+  }
+}

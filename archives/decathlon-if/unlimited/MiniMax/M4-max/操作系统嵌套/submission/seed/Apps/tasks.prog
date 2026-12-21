@@ -1,0 +1,208 @@
+// =====================================================================
+// 进程管理器 /Apps/tasks.prog
+// ---------------------------------------------------------------------
+// 显示本系统的进程表、每步预算与内存/存储读数，可以暂停、继续、结束进程、
+// 调整进程额度，并显示内核日志。所有读数都来自系统调用（sys.procs / sys.sysStat / sys.logs）。
+// =====================================================================
+
+var ARGV = ARGS[0] || {};
+var W = 0, H = 0, VIEW = 0, WINID = 0;
+var BTN = [];
+var CTRL = [];
+var PROCS = [];
+var STAT = null;
+var LOGS = [];
+var SEL = 0;
+var MSG = '', MSGT = 0;
+var needDraw = true;
+var lastRefresh = -1;
+var SORT = 'pid';
+
+var FONT = '12px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTB = 'bold 12px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTH = 'bold 14px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+
+function say(t) { MSG = t; MSGT = sys.time(); needDraw = true; }
+
+function btn(c, id, label, x, y, w, h, on, act, enabled) {
+  c.push(['rr', x, y, w, h, 5, on ? '#4f8cff' : (enabled === false ? '#2a3048' : '#2f3a5c')]);
+  c.push(['t', x + w / 2, y + h / 2 + 4, label, FONT, enabled === false ? '#6c7896' : '#ffffff', 1]);
+  if (enabled !== false) BTN.push({ id: id, label: label, x: x, y: y, w: w, h: h, act: act });
+}
+
+function refresh() {
+  PROCS = sys.procs() || [];
+  STAT = sys.sysStat();
+  LOGS = sys.logs(12) || [];
+  if (SEL >= PROCS.length) SEL = PROCS.length ? PROCS.length - 1 : 0;
+  needDraw = true;
+}
+
+function sel() { return PROCS.length ? PROCS[SEL] : null; }
+
+function fmtK(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' K';
+  return (n / 1024 / 1024).toFixed(2) + ' M';
+}
+
+function stateText(p) {
+  if (p.state === 'waiting') return p.wait === 'msg' ? '等消息' : (p.wait === 'time' ? '等时间' : (p.wait === 'step' ? '等步进' : '等待'));
+  if (p.state === 'ready') return '就绪';
+  if (p.state === 'loading') return '载入中';
+  if (p.state === 'suspended') return '已挂起';
+  if (p.state === 'paused') return '已暂停';
+  if (p.state === 'ended') return '已结束';
+  if (p.state === 'error') return '出错';
+  return p.state;
+}
+
+function draw() {
+  BTN = [];
+  CTRL = [];
+  var c = [];
+  c.push(['r', 0, 0, W, H, '#10141f']);
+  c.push(['t', 14, 24, '进程管理器', FONTH, '#e8ecf8', 0]);
+  if (STAT) {
+    c.push(['t', 100, 24, STAT.name + ' · 第 ' + (STAT.depth + 1) + ' 层 · 时间 ' + STAT.time.toFixed(2) + ' 秒 · 速率 ' + STAT.rate + 'x' + (STAT.paused ? ' · 已暂停' : ''), FONT, '#9aa7c7', 0]);
+  }
+  var y = 38;
+  if (STAT) {
+    // 预算条
+    var k = STAT.budget > 0 ? Math.min(1, STAT.stepUsed / STAT.budget) : 0;
+    c.push(['t', 14, y + 14, '本步预算', FONT, '#9aa7c7', 0]);
+    c.push(['r', 76, y + 4, 160, 12, '#1c2540']);
+    c.push(['r', 76, y + 4, 160 * k, 12, k > 0.9 ? '#ff8a80' : '#4f8cff']);
+    c.push(['t', 244, y + 14, STAT.stepUsed + ' / ' + STAT.budget, FONT, '#e8ecf8', 0]);
+    var km = STAT.memLimit > 0 ? Math.min(1, STAT.memUsed / STAT.memLimit) : 0;
+    c.push(['t', 360, y + 14, '内存', FONT, '#9aa7c7', 0]);
+    c.push(['r', 392, y + 4, 120, 12, '#1c2540']);
+    c.push(['r', 392, y + 4, 120 * km, 12, km > 0.9 ? '#ff8a80' : '#7ee2a8']);
+    c.push(['t', 520, y + 14, fmtK(STAT.memUsed) + ' / ' + fmtK(STAT.memLimit), FONT, '#e8ecf8', 0]);
+    if (W > 700) {
+      c.push(['t', 660, y + 14, '存储 ' + fmtK(STAT.storageUsed) + ' / ' + fmtK(STAT.storageLimit), FONT, '#9aa7c7', 0]);
+    }
+  }
+  y = 64;
+  // 表头
+  c.push(['r', 10, y, W - 20, 22, '#18213a']);
+  var cols = [['pid', 20], ['名字', 60], ['状态', 190], ['已用', 280], ['额度', 350], ['内存', 420], ['队列', 480], ['类型', 530]];
+  for (var i = 0; i < cols.length; i++) c.push(['t', cols[i][1], y + 15, cols[i][0], FONTB, '#9aa7c7', 0]);
+  y += 24;
+  var maxRows = Math.max(3, Math.floor((H - y - 120) / 22));
+  for (var j = 0; j < PROCS.length && j < maxRows; j++) {
+    var p = PROCS[j];
+    var on = j === SEL;
+    c.push(['r', 10, y, W - 20, 21, on ? '#243055' : (j % 2 ? '#141b2e' : '#111728')]);
+    c.push(['t', 20, y + 15, String(p.pid), FONT, '#e8ecf8', 0]);
+    c.push(['t', 60, y + 15, p.name, FONT, '#e8ecf8', 0]);
+    var st = stateText(p);
+    c.push(['t', 190, y + 15, st, FONT, p.state === 'error' ? '#ff8a80' : (p.state === 'waiting' ? '#9aa7c7' : '#7ee2a8'), 0]);
+    c.push(['t', 280, y + 15, String(p.used), FONT, '#c8d2ee', 0]);
+    c.push(['t', 350, y + 15, String(p.quota), FONT, '#c8d2ee', 0]);
+    c.push(['t', 420, y + 15, fmtK(p.mem || 0), FONT, '#c8d2ee', 0]);
+    c.push(['t', 480, y + 15, String(p.queue), FONT, '#c8d2ee', 0]);
+    c.push(['t', 530, y + 15, p.kind === 'carrier' ? '子系统承载' : (p.kind === 'service' ? '服务' : '程序'), FONT, '#9aa7c7', 0]);
+    if (p.err) c.push(['t', W - 20, y + 15, String(p.err).substring(0, 30), FONT, '#ff8a80', 2]);
+    CTRL.push({ id: 'task-row', label: p.name, x: 10, y: y, w: W - 20, h: 21, win: WINID, pid: p.pid });
+    y += 22;
+  }
+
+  // 操作
+  y += 8;
+  var s = sel();
+  var x = 10;
+  var ops = [
+    ['task-suspend', s && s.state === 'suspended' ? '继续' : '挂起', function () {
+      var p = sel(); if (!p) return;
+      if (p.state === 'suspended') sys.resume(p.pid); else sys.suspend(p.pid);
+      say((p.state === 'suspended' ? '已继续 ' : '已挂起 ') + p.name);
+      refresh();
+    }, !!(s && s.state === 'suspended')],
+    ['task-kill', '结束进程', function () {
+      var p = sel(); if (!p) return;
+      if (p.kind === 'carrier') { say('子系统承载进程请在“系统管理”里关闭'); return; }
+      sys.kill(p.pid);
+      say('已结束 ' + p.name + '（pid ' + p.pid + '）');
+      refresh();
+    }, false],
+    ['task-quota', '额度', function () {
+      var p = sel(); if (!p) return;
+      var q = p.quota < 1000 ? 1000 : (p.quota < 3000 ? 3000 : (p.quota < 8000 ? 8000 : (p.quota < 20000 ? 20000 : 500)));
+      sys.setQuota(p.pid, q);
+      say('pid ' + p.pid + ' 的每步额度改为 ' + q);
+      refresh();
+    }, false],
+    ['task-budget', '系统预算', function () {
+      if (!STAT) return;
+      var b = STAT.budget < 8000 ? 8000 : (STAT.budget < 20000 ? 20000 : (STAT.budget < 40000 ? 40000 : 6000));
+      sys.setBudget(b);
+      say('本系统每步预算改为 ' + b);
+      refresh();
+    }, false],
+    ['task-refresh', '刷新', refresh, false]
+  ];
+  for (var o = 0; o < ops.length; o++) {
+    var it = ops[o];
+    var bw = Math.max(46, it[1].length * 13 + 18);
+    if (x + bw > W - 10) { x = 10; y += 30; }
+    btn(c, it[0], it[1], x, y, bw, 24, it[3], it[2], o < 3 ? !!s : true);
+    x += bw + 6;
+  }
+  y += 34;
+
+  // 日志
+  c.push(['t', 14, y + 12, '内核日志', FONTB, '#9aa7c7', 0]);
+  y += 18;
+  var room = Math.max(1, Math.floor((H - y - 22) / 16));
+  for (var l = 0; l < LOGS.length && l < room; l++) {
+    var lg = LOGS[l];
+    c.push(['t', 20, y + 12, lg.t.toFixed(2) + '  ' + lg.msg, FONT, '#c8d2ee', 0]);
+    y += 16;
+  }
+  if (MSG && sys.time() - MSGT < 6) c.push(['t', 14, H - 8, MSG, FONT, '#7ee2a8', 0]);
+
+  sys.draw2d(VIEW, c);
+  sys.report('controls', CTRL.concat(BTN));
+  needDraw = false;
+}
+
+function onDown(ev) {
+  for (var i = 0; i < BTN.length; i++) {
+    var b = BTN[i];
+    if (ev.x >= b.x && ev.x < b.x + b.w && ev.y >= b.y && ev.y < b.y + b.h) { b.act(); return; }
+  }
+  for (var j = 0; j < CTRL.length; j++) {
+    var cc = CTRL[j];
+    if (cc.id === 'task-row' && ev.x >= cc.x && ev.x < cc.x + cc.w && ev.y >= cc.y && ev.y < cc.y + cc.h) {
+      for (var k = 0; k < PROCS.length; k++) if (PROCS[k].pid === cc.pid) SEL = k;
+      needDraw = true;
+      return;
+    }
+  }
+}
+
+function onKey(ev) {
+  if (ev.type !== 'keydown') return;
+  if (ev.key === 'ArrowDown' && SEL < PROCS.length - 1) { SEL++; needDraw = true; }
+  else if (ev.key === 'ArrowUp' && SEL > 0) { SEL--; needDraw = true; }
+}
+
+sys.window('进程管理器', 740, 470);
+refresh();
+while (true) {
+  var m = sys.recvTimeout(0.2);
+  if (m) {
+    var msg = m.msg;
+    if (msg.type === 'win') { WINID = msg.id; W = msg.w; H = msg.h; VIEW = msg.viewId; needDraw = true; }
+    else if (msg.type === 'resize') { W = msg.w; H = msg.h; needDraw = true; }
+    else if (msg.type === 'input') {
+      var ev = msg.ev;
+      if (ev.type === 'mousedown') onDown(ev);
+      else if (ev.type === 'keydown' || ev.type === 'keyup') onKey(ev);
+    } else if (msg.type === 'winClosed') { sys.exit(0); return; }
+  }
+  var sec = Math.floor(sys.time() * 4);
+  if (sec !== lastRefresh) { lastRefresh = sec; refresh(); }
+  if (needDraw) draw();
+}

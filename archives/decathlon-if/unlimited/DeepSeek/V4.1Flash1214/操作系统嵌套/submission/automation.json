@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "launch": {
+    "command": "npm",
+    "args": [
+      "start",
+      "--",
+      "--data-dir",
+      "{dataDir}",
+      "--width",
+      "{width}",
+      "--height",
+      "{height}",
+      "--remote-debugging-port={port}"
+    ],
+    "cwd": ".",
+    "notes": "Electron 45.2.1 host. The page target with title 'Nested OS' exposes window.bench. The local UI HTTP server listens on 127.0.0.1:18605 (or the next free loopback port)."
+  },
+  "mainWindow": {
+    "title": "Nested OS",
+    "connection": "CDP HTTP endpoint http://127.0.0.1:{port}/json — select the page target whose URL ends with /index.html",
+    "bench": {
+      "version": 1,
+      "ready": "await window.bench.ready()",
+      "reset": "await window.bench.reset()",
+      "inspect": "await window.bench.inspect()"
+    }
+  },
+  "fixtures": {
+    "outer": {
+      "workbook": "/Demo/sample.sheet",
+      "chartRange": "A1:D4",
+      "chartLabelColumn": "A",
+      "chartSeries": "D",
+      "helicopter": "/Demo/helicopter-24.scene",
+      "minimalScene": "/Demo/minimal.scene",
+      "documents": "/Documents",
+      "manual": "/Documents/操作说明.md",
+      "compiler": "/System/compiler.nprog",
+      "flightControl": "/Programs/flight-control.nprog",
+      "displayDemo": "/Programs/display-demo.nprog",
+      "sceneDisplayDemo": "/Programs/scene-display.nprog",
+      "kernelTemplate": "/Kernels/template.kernel",
+      "snapshots": "/Snapshots"
+    },
+    "inner": {
+      "helicopter": "/Demo/helicopter-24.scene",
+      "minimalScene": "/Demo/minimal.scene",
+      "documents": "/Documents",
+      "manual": "/Documents/操作说明.md",
+      "compiler": "/System/compiler.nprog",
+      "flightControl": "/Programs/flight-control.nprog",
+      "windowManager": "/System/window-manager.nprog",
+      "fileManager": "/Programs/file-manager.nprog",
+      "chartWorkbench": "/Programs/chart-workbench.nprog",
+      "displayDemo": "/Programs/display-demo.nprog",
+      "sceneDisplayDemo": "/Programs/scene-display.nprog",
+      "kernelInParent": "/Kernels/{instanceId}.kernel",
+      "snapshots": "/Snapshots",
+      "rehearsals": "/Rehearsals"
+    }
+  },
+  "prepare": [
+    "await window.bench.ready()",
+    "await window.bench.reset()"
+  ],
+  "demoOutline": [
+    "Open sample.sheet from the root file manager or desktop; open a chart workbench in inner-1 and connect A1:D4 (label A, series D) to it.",
+    "Edit B2 in the root workbook and watch the chart update; switch chart type; project the chart to outer and maximize it.",
+    "Restore the root workbook, create nested inner desktops (up to four visible layers), open the helicopter scene player in a nested system, and project it to outer maximized.",
+    "Play the 15s default show; start flight rehearsal, change wind/heading/fault, save the rehearsal record, reopen it, seek, and continue rehearsal.",
+    "Open inner-1's kernel from the parent titlebar/tasks manager, change scheduler/message mode/prefix and add a syscall; restart; run busy-loop to observe quotas and keep virtual time advancing.",
+    "Create a snapshot in the root tasks manager, modify state, restore in place (observing projection/chart restoration), then fork a new subtree.",
+    "Open the root browser, load https://www.bilibili.com, search inside the site, scroll results, use tabs/new-tab, and verify minimize/restore."
+  ]
+}

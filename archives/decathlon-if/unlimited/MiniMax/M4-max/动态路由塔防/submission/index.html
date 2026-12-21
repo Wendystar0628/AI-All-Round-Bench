@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>网络安全攻防战 · 动态路由塔防</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <div id="view"></div>
+  <div id="labels"></div>
+
+  <!-- 战斗界面 -->
+  <div id="hud" class="hidden">
+    <div id="topbar" class="panel">
+      <div class="brand"><b>守护进程</b><span id="map-name">汐域防线</span></div>
+      <div class="res" id="res-c" title="算力：随游戏进程增长、消灭敌人回收；用于部署与升级塔、备份还原"><span class="ic ic-c"></span><b>0</b><small>算力</small></div>
+      <div class="res" id="res-i" title="情报：通过波次、消灭重点威胁、守住隔离节点获得；用于隔离节点、升级分支与情报道具"><span class="ic ic-i"></span><b>0</b><small>情报</small></div>
+      <div class="res wide" id="res-h" title="中枢完整度：敌人进入出口时下降，归零即失败"><small>中枢完整度</small><div class="bar"><i></i></div><b>100</b></div>
+      <div class="res" id="res-w" title="波次"><small>波次</small><b>1</b><span>/14</span></div>
+      <div class="spacer"></div>
+      <div class="ctrl">
+        <button id="btn-pause" class="ib" title="暂停 / 继续（空格）"></button>
+        <button class="spd on" data-s="1" title="正常速度">1×</button>
+        <button class="spd" data-s="2" title="2 倍速（F 切换）">2×</button>
+        <button class="spd" data-s="3" title="3 倍速">3×</button>
+      </div>
+      <button id="btn-view" class="tb" title="回到默认视角（R）">视角复位</button>
+      <button id="btn-codex" class="tb" title="设备手册与威胁档案">图鉴</button>
+      <button id="btn-mute" class="ib" title="静音"></button>
+      <button id="btn-menu" class="tb" title="菜单（Esc）">菜单</button>
+    </div>
+
+    <div id="left" class="panel">
+      <h3><span>流量预报</span><small id="fc-wave"></small></h3>
+      <div id="forecast"></div>
+      <button id="btn-wave" class="btn primary">开始第 1 波</button>
+      <h3><span>事件日志</span></h3>
+      <div id="log"></div>
+    </div>
+
+    <div id="right" class="panel"><div id="info"></div></div>
+
+    <div id="bottom" class="panel"><div id="cards"></div></div>
+
+    <div id="toasts"></div>
+    <div id="banner"></div>
+    <div id="caption"><span></span></div>
+    <button id="btn-exit-demo" class="btn">退出演示</button>
+    <div id="tooltip"></div>
+    <div id="hint"></div>
+  </div>
+
+  <!-- 菜单与说明页 -->
+  <div id="screens">
+    <div id="scr-menu" class="screen">
+      <div class="menu-col">
+        <div class="logo"><small>汐域 · 自治域守护进程 v2.6</small><h1>网络安全攻防战</h1><p>动态路由塔防 · 在网络空间里布防、隔离、改道，守卫中枢数据</p></div>
+        <button class="btn big primary" data-go="levels">开始作战</button>
+        <button class="btn big" data-go="demos">实战演示</button>
+        <button class="btn big" data-go="codex">图鉴</button>
+        <button class="btn big" data-go="help">操作说明</button>
+        <button class="btn big" data-go="settings">设置</button>
+        <div class="foot">提示：首次点击或按键后才会播放声音。镜头：中键拖动环绕 · Shift+中键平移 · 滚轮缩放。</div>
+      </div>
+    </div>
+    <div id="scr-levels" class="screen"><div class="sheet wide"><header><h2>关卡选择</h2><button class="btn" data-back>返回</button></header><div id="level-list" class="cards3"></div></div></div>
+    <div id="scr-demos" class="screen"><div class="sheet wide"><header><h2>实战演示</h2><button class="btn" data-back>返回</button></header><p class="lead">三段演示在游戏本身的逻辑上实时演出：编排好的局面 + 可见的鼠标操作 + 字幕与镜头。总时长不超过 60 秒。</p><div id="demo-list" class="cards3"></div></div></div>
+    <div id="scr-codex" class="screen"><div class="sheet wide"><header><h2>图鉴</h2><div id="codex-tabs" class="tabs"></div><button class="btn" data-back>返回</button></header><div id="codex-body"></div></div></div>
+    <div id="scr-help" class="screen"><div class="sheet"><header><h2>操作说明</h2><button class="btn" data-back>返回</button></header><div id="help-body"></div></div></div>
+    <div id="scr-settings" class="screen"><div class="sheet narrow"><header><h2>设置</h2><button class="btn" data-back>返回</button></header><div id="settings-body"></div></div></div>
+    <div id="scr-pause" class="screen dim"><div class="sheet narrow"><header><h2>战斗已暂停</h2></header><div class="col">
+      <button class="btn big primary" id="pz-resume">继续战斗</button>
+      <button class="btn big" id="pz-restart">重开本图</button>
+      <button class="btn big" id="pz-levels">返回关卡选择</button>
+      <button class="btn big" id="pz-codex">图鉴</button>
+      <button class="btn big" id="pz-help">操作说明</button>
+      <button class="btn big" id="pz-settings">设置</button>
+    </div></div></div>
+    <div id="scr-report" class="screen dim"><div class="sheet"><header><h2>事件报告</h2><small id="rep-time"></small></header><div id="report-body"></div><div class="row"><button class="btn primary" id="rp-restart">重开本图</button><button class="btn" id="rp-levels">返回关卡选择</button><button class="btn" id="rp-menu">主菜单</button></div></div></div>
+  </div>
+
+  <div id="cursor"><span class="ring"></span><span class="arrow"></span><span class="tag"></span></div>
+</div>
+
+<script src="vendor/three.bundle.js"></script>
+<script src="js/core/util.js"></script>
+<script src="js/core/defs.js"></script>
+<script src="js/core/maps.js"></script>
+<script src="js/core/path.js"></script>
+<script src="js/core/sim.js"></script>
+<script src="js/game/models.js"></script>
+<script src="js/game/fx.js"></script>
+<script src="js/game/world.js"></script>
+<script src="js/game/audio.js"></script>
+<script src="js/ui/icons.js"></script>
+<script src="js/ui/ui.js"></script>
+<script src="js/game/demo.js"></script>
+<script src="js/game/export.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

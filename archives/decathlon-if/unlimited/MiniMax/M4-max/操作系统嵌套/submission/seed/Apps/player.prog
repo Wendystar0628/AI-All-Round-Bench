@@ -1,0 +1,560 @@
+// =====================================================================
+// 三维场景播放器 /Apps/player.prog
+// ---------------------------------------------------------------------
+// 从本系统文件系统打开独立的场景资源（数据），启动时序、飞行场景与环境特效
+// 三个职责不同的进程；播放位置由时序进程按所属系统时间推进。
+// 画面提交：场景资源（res）、相机（cam）由本进程提交，机体（body）与特效（fx）
+// 由对应进程提交，显示设备按提交内容绘制。
+// =====================================================================
+
+var ARGV = ARGS[0] || {};
+var SCENE_PATH = ARGV.scene || '/Demo/helicopter-24.scene';
+var W = 0, H = 0, WINID = 0, VIEW = 0;
+var PROJ = null;
+var pos = 0, dur = 15, playing = false, rate = 1, loop = 0, mode = 'show', tickNow = 0;
+var camMode = 'show';
+var orbit = { yaw: 0.7, pitch: 0.32, dist: 26 };
+var sel = null;
+var RES = null, RESKEY = 'scene';
+var TL = 0, FS = 0, FX = 0, CTL = 0;
+var reh = { active: 0, wind: 0, heading: 0, fault: 0 };
+var BTN = [];
+var DRAG = null;
+var SENS = null;
+var PICKER = null;
+var MSG = '';
+var MSGT = 0;
+var needDraw = true;
+var projTarget = '';
+
+var FONT = '12px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTB = 'bold 12px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+
+function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+function say(t) { MSG = t; MSGT = sys.time(); needDraw = true; }
+
+function loadScene(path) {
+  var r = sys.read(path);
+  if (!r.ok) { say('无法打开 ' + path); return false; }
+  var res = null;
+  try { res = JSON.parse(r.data); } catch (e) { say('场景文件解析失败'); return false; }
+  if (!res || res.format !== 'scene-1' || !res.model) { say('不是合法的场景资源：' + path); return false; }
+  RES = res;
+  SCENE_PATH = path;
+  RESKEY = 'scene-' + path;
+  sys.loadScene(RESKEY, r.data);
+  sys.draw3d(VIEW, 'res', { key: RESKEY });
+  if (PROJ) sys.draw3d(PROJ.viewId, 'res', { key: RESKEY });
+  dur = res.show ? res.show.duration : (res.duration || 15);
+  // 交给时序进程
+  var rec = res.show || { duration: dur, keys: [], faults: [] };
+  sys.send(TL, { type: 'load', record: rec, mode: 'show' });
+  sys.send(FS, { type: 'reset', state: { x: res.pads[0].pos[0], z: res.pads[0].pos[2], wind: rec.wind || [0, 0, 0] }, faults: rec.faults || [] });
+  pos = 0; playing = false; mode = 'show'; reh.active = 0;
+  // 打开场景后自动播放默认演出（循环）；工具栏可以暂停、停止、单步、关闭循环
+  sys.send(TL, { type: 'loop', loop: 1 });
+  sys.send(TL, { type: 'play' });
+  playing = true; loop = 1;
+  say('已载入场景：' + (res.name || path));
+  return true;
+}
+
+function startProcs() {
+  FS = sys.spawn('/Apps/flightscene.prog', { view: VIEW });
+  FX = sys.spawn('/Apps/envfx.prog', { view: VIEW });
+  TL = sys.spawn('/Apps/timeline.prog', { player: sys.self(), scenePid: FS, fxPid: FX });
+}
+
+function startRehearsal() {
+  if (!RES) return;
+  mode = 'rehearsal';
+  reh.active = 1;
+  reh.wind = 0; reh.heading = 0; reh.fault = 0;
+  var pad = RES.pads[0];
+  sys.send(TL, { type: 'mode', mode: 'rehearsal' });
+  sys.send(FS, { type: 'reset', state: { x: pad.pos[0], z: pad.pos[2], wind: [0, 0, 0] }, faults: [] });
+  if (!CTL || !sys.procInfo(CTL) || sys.procInfo(CTL).state === 'ended') {
+    CTL = sys.spawn('/Apps/flightctl.prog', { alt: 12, x: pad.pos[0], z: pad.pos[2], yaw: 0 });
+  }
+  sys.send(TL, { type: 'play' });
+  playing = true;
+  say('排演开始：飞控进程 pid ' + CTL + ' 正在驾驶');
+}
+
+function stopRehearsal() {
+  reh.active = 0;
+  mode = 'show';
+  if (CTL) { sys.send(CTL, { type: 'quit' }); CTL = 0; }
+  loadScene(SCENE_PATH);
+}
+
+function setWind() {
+  var presets = [[0, 0, 0], [4, 0, 0], [-5, 0, 2], [0, 0, 6]];
+  reh.wind = (reh.wind + 1) % presets.length;
+  var w = presets[reh.wind];
+  sys.send(FS, { type: 'input', wind: w });
+  say('风速 ' + w[0] + ', ' + w[2] + ' 米/秒');
+}
+
+function setHeading(d) {
+  reh.heading = (reh.heading + d + 8) % 8;
+  var yaw = reh.heading * 0.785398;
+  if (CTL) sys.send(CTL, { type: 'target', yaw: yaw });
+  var pad = RES.pads[1];
+  if (CTL && pad) sys.send(CTL, { type: 'target', x: pad.pos[0], z: pad.pos[2] });
+  say('目标航向 ' + (reh.heading * 45) + '°');
+}
+
+function triggerFault() {
+  var t = sys.time();
+  var faults = [{ t: 0, kind: 'engine' }, { t: 0, kind: 'tail' }];
+  var which = reh.fault % 2;
+  reh.fault++;
+  sys.send(FS, { type: 'input', faults: [faults[which]] });
+  say(which === 0 ? '已触发发动机故障' : '已触发尾桨故障');
+}
+
+function cycleCamera() {
+  camMode = camMode === 'show' ? 'chase' : (camMode === 'chase' ? 'orbit' : 'show');
+  say('镜头：' + (camMode === 'show' ? '演出镜头' : (camMode === 'chase' ? '跟随镜头' : '自由环绕')));
+}
+
+function cycleRate() {
+  var rs = [0.25, 0.5, 1, 2, 4];
+  var i = 0;
+  for (var k = 0; k < rs.length; k++) if (rs[k] === rate) i = k;
+  rate = rs[(i + 1) % rs.length];
+  sys.send(TL, { type: 'rate', rate: rate });
+  say('播放速率 ' + rate + 'x');
+}
+
+function doProject() {
+  var an = sys.ancestors();
+  if (!an.length) { say('没有可投送的祖先桌面'); return; }
+  var idx = -1;
+  for (var i = 0; i < an.length; i++) if (an[i].id === projTarget) idx = i;
+  idx = (idx + 1) % an.length;
+  projTarget = an[idx].id;
+  if (PROJ) { sys.projClose(PROJ.id); PROJ = null; }
+  var r = sys.proj(projTarget, '播放器 · ' + sys.sysStat().name, 640, 400);
+  if (r && r.ok) {
+    PROJ = { id: r.id, viewId: r.viewId, target: projTarget };
+    sys.draw3d(PROJ.viewId, 'res', { key: RESKEY });
+    say('已投送到 ' + projTarget);
+  } else say('投送失败');
+  needDraw = true;
+}
+
+function saveRecord() {
+  if (!FS) { say('场景进程还没启动'); return; }
+  WANTREC = true;
+  sys.send(FS, { type: 'getRecord', pid: sys.self() });
+  say('正在收集排演记录 …');
+}
+
+function writeRecord(msg) {
+  WANTREC = false;
+  var name = '/Documents/排演-' + Math.floor(sys.time()) + '.rec';
+  var rec = {
+    format: 'flight-record-1', scene: msg.scene || SCENE_PATH,
+    duration: Math.max(1, (msg.ticks || 0) / 60), fps: 60,
+    initial: msg.initial || { x: 0, z: 0, wind: [0, 0, 0] },
+    events: msg.events || [], controls: msg.controls || []
+  };
+  var r = sys.write(name, JSON.stringify(rec));
+  say(r.ok ? ('已保存记录 ' + name + '（' + rec.controls.length + ' 帧）') : ('保存失败：' + r.msg));
+}
+
+// 回放：把记录里的控制量逐帧交给场景进程，时序进程照常推进
+function startReplay(rec) {
+  if (!FS || !TL) return;
+  mode = 'replay';
+  reh.active = 0;
+  if (CTL) { sys.send(CTL, { type: 'quit' }); CTL = 0; }
+  var dur2 = rec.duration || 15;
+  sys.send(TL, { type: 'load', record: { duration: dur2, keys: null, faults: [], wind: rec.initial.wind || [0, 0, 0] }, mode: 'replay' });
+  sys.send(FS, { type: 'reset', state: rec.initial || { x: 0, z: 0, wind: [0, 0, 0] }, faults: [] });
+  sys.send(FS, { type: 'replay', controls: rec.controls || [], events: rec.events || [] });
+  sys.send(TL, { type: 'play' });
+  playing = true;
+  dur = dur2; pos = 0;
+  say('回放记录：' + (rec.controls || []).length + ' 帧控制量 · ' + dur2.toFixed(1) + ' 秒');
+  needDraw = true;
+}
+
+function pickRecord() {
+  var r = sys.list('/Documents');
+  var found = [];
+  if (r && r.ok) {
+    for (var i = 0; i < r.items.length; i++) {
+      var nm = r.items[i].name;
+      if (r.items[i].type === 'file' && nm.length > 4 && nm.substring(nm.length - 4) === '.rec') found.push({ dir: '/Documents', name: nm });
+    }
+  }
+  if (!found.length) { say('还没有排演记录：先“开始排演”，再“保存记录”'); return; }
+  PICKER = { kind: 'record', items: found.map(function (f) { return f.name; }), list: found, dir: '/Documents' };
+  needDraw = true;
+}
+
+var RECCTL = [];
+var WANTREC = false;
+
+// ---------------------------------------------------------------------
+// 绘制
+// ---------------------------------------------------------------------
+function btn(c, id, label, x, y, w, h, on, act) {
+  c.push(['rr', x, y, w, h, 5, on ? '#4f8cff' : '#2a3350']);
+  c.push(['t', x + w / 2, y + h / 2 + 4, label, FONT, '#ffffff', 1]);
+  BTN.push({ id: id, label: label, x: x, y: y, w: w, h: h, act: act });
+}
+
+function layout() {
+  var x = 6, y = 5, h = 24;
+  var items = [
+    ['player-open', '打开', 52, loadPicker],
+    ['player-play', '播放', 52, function () { sys.send(TL, { type: 'play' }); playing = true; }],
+    ['player-pause', '暂停', 52, function () { sys.send(TL, { type: 'pause' }); playing = false; }],
+    ['player-stop', '停止', 52, function () { sys.send(TL, { type: 'stop' }); playing = false; pos = 0; }],
+    ['player-step', '逐帧', 52, function () { sys.send(TL, { type: 'step' }); }],
+    ['player-loop', loop ? '循环:开' : '循环:关', 62, function () { loop = loop ? 0 : 1; sys.send(TL, { type: 'loop', loop: loop }); }],
+    ['player-rate', '速率 ' + rate + 'x', 68, cycleRate],
+    ['player-camera', '镜头:' + (camMode === 'show' ? '演出' : (camMode === 'chase' ? '跟随' : '环绕')), 86, cycleCamera],
+    ['window-project', PROJ ? '投送:' + projTarget : '投送', 90, doProject]
+  ];
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    if (x + it[2] > W - 4) { x = 6; y += 29; }
+    btn(BTNC, it[0], it[1], x, y, it[2], h, false, it[3]);
+    x += it[2] + 5;
+  }
+  var y2 = y + 29;
+  var items2 = [
+    ['rehearsal-start', reh.active ? '结束排演' : '开始排演', 76, function () { if (reh.active) stopRehearsal(); else startRehearsal(); }],
+    ['rehearsal-wind', '风 ' + reh.wind, 52, setWind],
+    ['rehearsal-heading', '航向 ' + (reh.heading * 45) + '°', 78, function () { setHeading(1); }],
+    ['rehearsal-fault', '故障', 52, triggerFault],
+    ['rehearsal-controller', '飞控程序', 72, function () { say('飞控程序：/Apps/flightctl.prog（可在编辑器中修改）'); }],
+    ['player-record', '保存记录', 72, saveRecord],
+    ['player-replay', '回放记录', 72, pickRecord]
+  ];
+  x = 6;
+  for (var j = 0; j < items2.length; j++) {
+    var it2 = items2[j];
+    if (x + it2[2] > W - 4) { x = 6; y2 += 29; }
+    btn(BTNC, it2[0], it2[1], x, y2, it2[2], h, it2[0] === 'rehearsal-start' && reh.active, it2[3]);
+    x += it2[2] + 5;
+  }
+  TOP = y2 + 29;
+}
+
+var BTNC = [];
+var TOP = 64;
+
+function viewRect() { return { x: 0, y: TOP, w: W, h: H - TOP - 44 }; }
+
+function drawView(c, vx, vy, vw, vh, vid) {
+  c.push(['v3', vid, vx, vy, vw, vh]);
+}
+
+function drawMain(c, vw, vh) {
+  c.push(['r', 0, 0, vw, vh, '#10141f']);
+  var r = viewRect();
+  drawView(c, r.x, r.y, r.w, r.h, VIEW);
+  c.push(['r', 0, 0, vw, TOP, '#161c2e']);
+  // 进度条
+  var by = vh - 44;
+  c.push(['r', 0, by, vw, 20, '#161c2e']);
+  c.push(['r', 8, by + 7, vw - 16, 6, '#2a3350']);
+  var k = dur > 0 ? clamp(pos / dur, 0, 1) : 0;
+  c.push(['r', 8, by + 7, (vw - 16) * k, 6, '#4f8cff']);
+  c.push(['c', 8 + (vw - 16) * k, by + 10, 6, '#ffffff']);
+  // 窄窗口下只保留必要信息，避免两段文字重叠
+  var stateTxt = (playing ? '播放中' : '已暂停') + ' · ' + (mode === 'rehearsal' ? '排演' : (mode === 'replay' ? '回放' : '默认演出'));
+  if (vw >= 460) {
+    c.push(['t', 8, by + 34, '时间 ' + pos.toFixed(2) + ' / ' + dur.toFixed(2) + ' 秒 · 第 ' + tickNow + ' 帧 · 帧率 60', FONT, '#aab4d0', 0]);
+    c.push(['t', vw - 8, by + 34, stateTxt, FONT, playing ? '#7ee2a8' : '#f0c674', 2]);
+  } else if (vw >= 260) {
+    c.push(['t', 8, by + 34, pos.toFixed(1) + ' / ' + dur.toFixed(0) + ' 秒', FONT, '#aab4d0', 0]);
+    c.push(['t', vw - 8, by + 34, playing ? '播放中' : '已暂停', FONT, playing ? '#7ee2a8' : '#f0c674', 2]);
+  } else {
+    c.push(['t', 8, by + 34, pos.toFixed(1) + ' / ' + dur.toFixed(0) + ' 秒', FONT, '#aab4d0', 0]);
+  }
+  if (sel) {
+    c.push(['rr', 10, TOP + 8, 250, 26, 6, '#00000099']);
+    c.push(['t', 20, TOP + 26, '点选：' + sel.name + (sel.kind === 'part' ? (' · 损坏 ' + Math.round((sel.dmg || 0) * 100) + '%') : ' · 地面'), FONT, '#ffffff', 0]);
+  }
+  if (MSG && sys.time() - MSGT < 4) {
+    var mw = Math.max(120, Math.min(400, vw - 20));
+    c.push(['rr', vw / 2 - mw / 2, TOP + 8, mw, 26, 6, '#00000099']);
+    c.push(['t', vw / 2, TOP + 26, MSG, FONT, '#ffffff', 1]);
+  }
+  if (PICKER) {
+    var ph = 30 + PICKER.items.length * 26;
+    c.push(['rr', 40, TOP + 40, Math.min(520, vw - 80), ph, 8, '#1b2238']);
+    c.push(['s', 40, TOP + 40, Math.min(520, vw - 80), ph, '#ffffff40', 1]);
+    c.push(['t', 54, TOP + 62, (PICKER.kind === 'record' ? '选择排演记录（' : '选择场景资源（') + PICKER.dir + '）', FONTB, '#ffffff', 0]);
+    for (var i = 0; i < PICKER.items.length; i++) {
+      var iy = TOP + 72 + i * 26;
+      c.push(['rr', 48, iy, Math.min(504, vw - 96), 22, 4, '#ffffff10']);
+      c.push(['t', 58, iy + 16, PICKER.items[i], FONT, '#dfe6ff', 0]);
+    }
+  }
+}
+
+function draw() {
+  BTN = [];
+  BTNC = [];
+  var c = [];
+  layout();
+  drawMain(c, W, H);
+  for (var i = 0; i < BTNC.length; i++) c.push(BTNC[i]);
+  sys.draw2d(VIEW, c);
+  if (PROJ) {
+    var pc = [];
+    var vw = PROJ.w, vh = PROJ.h;
+    pc.push(['r', 0, 0, vw, vh, '#10141f']);
+    pc.push(['v3', PROJ.viewId, 0, 0, vw, vh - 24]);
+    pc.push(['r', 0, vh - 24, vw, 24, '#161c2e']);
+    pc.push(['t', 8, vh - 8, pos.toFixed(2) + ' / ' + dur.toFixed(2) + ' 秒', FONT, '#aab4d0', 0]);
+    sys.draw2d(PROJ.viewId, pc);
+  }
+  reportControls();
+  needDraw = false;
+}
+
+function reportControls() {
+  var list = [];
+  for (var i = 0; i < BTN.length; i++) {
+    var b = BTN[i];
+    list.push({ id: b.id, label: b.label, x: b.x, y: b.y, w: b.w, h: b.h, win: WINID });
+  }
+  var r = viewRect();
+  list.push({ id: 'player-view', label: '三维视图', x: r.x, y: r.y, w: r.w, h: r.h, win: WINID });
+  list.push({ id: 'player-seek', label: '进度条', x: 8, y: H - 44 + 4, w: W - 16, h: 12, win: WINID });
+  list.push({ id: 'player-time', label: '时间', x: 8, y: H - 16, w: 300, h: 16, win: WINID });
+  list.push({ id: 'player-selection', label: '点选结果', x: 10, y: TOP + 8, w: 250, h: 26, win: WINID });
+  if (PICKER) {
+    for (var pi = 0; pi < PICKER.items.length; pi++) {
+      list.push({
+        id: 'player-picker-item', label: PICKER.items[pi], x: 48, y: TOP + 72 + pi * 26,
+        w: Math.min(504, W - 96), h: 22, win: WINID, path: (PICKER.list[pi].dir === '/' ? '' : PICKER.list[pi].dir) + '/' + PICKER.items[pi]
+      });
+    }
+  }
+  sys.report('controls', list);
+}
+
+function loadPicker() {
+  var dirs = ['/Demo', '/Documents', '/'];
+  var found = [];
+  for (var i = 0; i < dirs.length; i++) {
+    var r = sys.list(dirs[i]);
+    if (!r.ok) continue;
+    for (var j = 0; j < r.items.length; j++) {
+      var it = r.items[j];
+      if (it.type === 'file' && it.name.length > 6 && it.name.substring(it.name.length - 6) === '.scene') {
+        found.push({ dir: dirs[i], name: it.name });
+      }
+    }
+  }
+  PICKER = { items: found.map(function (f) { return f.name; }), list: found, dir: '/Demo' };
+  needDraw = true;
+}
+
+function hitBtn(x, y) {
+  for (var i = 0; i < BTN.length; i++) {
+    var b = BTN[i];
+    if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) return b;
+  }
+  return null;
+}
+
+function onDown(ev) {
+  var x = ev.x, y = ev.y;
+  if (PICKER) {
+    for (var i = 0; i < PICKER.items.length; i++) {
+      var iy = TOP + 72 + i * 26;
+      if (x >= 48 && x < 552 && y >= iy && y < iy + 22) {
+        var f = PICKER.list[i];
+        var kind = PICKER.kind;
+        PICKER = null;
+        var full = (f.dir === '/' ? '' : f.dir) + '/' + f.name;
+        if (kind === 'record') {
+          var rr = sys.read(full);
+          var rec = null;
+          try { rec = rr && rr.ok ? JSON.parse(rr.data) : null; } catch (e) { rec = null; }
+          if (rec && rec.format === 'flight-record-1') startReplay(rec);
+          else say('不是合法的排演记录：' + full);
+        } else loadScene(full);
+        return;
+      }
+    }
+    PICKER = null; needDraw = true; return;
+  }
+  var b = hitBtn(x, y);
+  if (b) { b.act(); needDraw = true; return; }
+  // 进度条
+  var by = H - 44;
+  if (y >= by && y < by + 20 && x >= 8 && x < W - 8) {
+    var t = clamp((x - 8) / (W - 16), 0, 1) * dur;
+    sys.send(TL, { type: 'seek', t: t });
+    pos = t;
+    needDraw = true;
+    return;
+  }
+  var r = viewRect();
+  if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) {
+    var p = sys.pick(VIEW, x - r.x, y - r.y);
+    if (p) {
+      sel = p;
+      if (p.kind === 'ground' && reh.active && CTL) {
+        var dx = p.point[0] - SENS.x, dz = p.point[2] - SENS.z;
+        var yaw = Math.atan2(dx, dz);
+        sys.send(CTL, { type: 'target', x: p.point[0], z: p.point[2], yaw: yaw });
+        say('目标航向已设为地面点');
+      }
+    }
+    DRAG = { x: x, y: y, moved: 0 };
+    needDraw = true;
+  }
+}
+
+function onMove(ev) {
+  if (!DRAG) return;
+  var dx = ev.x - DRAG.x, dy = ev.y - DRAG.y;
+  DRAG.moved += Math.abs(dx) + Math.abs(dy);
+  if (DRAG.moved < 4) return;
+  if (camMode !== 'orbit') { camMode = 'orbit'; say('镜头：自由环绕'); }
+  orbit.yaw -= dx * 0.01;
+  orbit.pitch = clamp(orbit.pitch + dy * 0.006, 0.05, 1.3);
+  DRAG.x = ev.x; DRAG.y = ev.y;
+  needDraw = true;
+}
+
+function onUp() { DRAG = null; }
+
+function onWheel(ev) {
+  if (camMode !== 'orbit') { camMode = 'orbit'; }
+  orbit.dist = clamp(orbit.dist + ev.dy * 0.02, 8, 90);
+  needDraw = true;
+}
+
+function cameraFor(vw, vh) {
+  var s = SENS || { x: 0, y: 2, z: 0, yaw: 0 };
+  if (camMode === 'show' && RES && RES.cameras && RES.cameras.show) {
+    var k = RES.cameras.show;
+    var i = 0;
+    while (i < k.length - 2 && pos > k[i + 1].t) i++;
+    var a = k[i], b = k[i + 1] || k[i];
+    var span = b.t - a.t;
+    var u = span > 0 ? clamp((pos - a.t) / span, 0, 1) : 0;
+    return {
+      pos: [a.pos[0] + (b.pos[0] - a.pos[0]) * u, a.pos[1] + (b.pos[1] - a.pos[1]) * u, a.pos[2] + (b.pos[2] - a.pos[2]) * u],
+      target: [a.target[0] + (b.target[0] - a.target[0]) * u, a.target[1] + (b.target[1] - a.target[1]) * u, a.target[2] + (b.target[2] - a.target[2]) * u],
+      fov: a.fov + (b.fov - a.fov) * u
+    };
+  }
+  if (camMode === 'chase') {
+    var d = RES && RES.cameras && RES.cameras.chase ? RES.cameras.chase : { dist: 17, height: 5.5, fov: 52 };
+    var cy = Math.cos(s.yaw), sy = Math.sin(s.yaw);
+    return {
+      pos: [s.x - sy * d.dist, s.y + d.height, s.z - cy * d.dist],
+      target: [s.x + sy * 6, s.y + 1, s.z + cy * 6],
+      fov: d.fov
+    };
+  }
+  var o = RES && RES.cameras && RES.cameras.orbit ? RES.cameras.orbit : { dist: 24, height: 9, fov: 48 };
+  var dist = orbit.dist || o.dist;
+  var cp = Math.cos(orbit.pitch), sp = Math.sin(orbit.pitch);
+  return {
+    pos: [s.x + Math.sin(orbit.yaw) * cp * dist, s.y + sp * dist + 1, s.z + Math.cos(orbit.yaw) * cp * dist],
+    target: [s.x, s.y + 1, s.z],
+    fov: o.fov
+  };
+}
+
+function submitCamera() {
+  var r = viewRect();
+  var cam = cameraFor(r.w, r.h);
+  sys.draw3d(VIEW, 'cam', cam);
+  if (PROJ) {
+    var cam2 = cameraFor(PROJ.w, PROJ.h);
+    sys.draw3d(PROJ.viewId, 'cam', cam2);
+  }
+}
+
+function reportState() {
+  var st = {
+    windowId: WINID, state: playing ? 'playing' : 'paused', position: pos, duration: dur,
+    rate: rate, scene: SCENE_PATH, frameTime: pos, mode: mode, camera: camMode
+  };
+  sys.report('players', [st]);
+}
+
+function main() {
+  sys.window('场景播放器', 900, 560);
+  while (true) {
+    var m = sys.recvTimeout(0.03);
+    if (m) {
+      var msg = m.msg;
+      if (msg.type === 'win') {
+        WINID = msg.id; W = msg.w; H = msg.h; VIEW = msg.viewId;
+        if (!FS) { startProcs(); loadScene(SCENE_PATH); }
+        needDraw = true;
+      } else if (msg.type === 'resize') {
+        W = msg.w; H = msg.h; needDraw = true;
+      } else if (msg.type === 'projResize') {
+        if (PROJ) { PROJ.w = msg.w; PROJ.h = msg.h; needDraw = true; }
+      } else if (msg.type === 'pos') {
+        pos = msg.pos; dur = msg.dur; playing = msg.playing; tickNow = msg.tick; mode = msg.mode;
+        if (msg.loop !== undefined) loop = msg.loop;
+        if (msg.rate !== undefined) rate = msg.rate;
+        needDraw = true;
+      } else if (msg.type === 'input') {
+        var ev = msg.ev;
+        if (ev.type === 'mousedown') onDown(ev);
+        else if (ev.type === 'mousemove') onMove(ev);
+        else if (ev.type === 'mouseup') onUp();
+        else if (ev.type === 'wheel') onWheel(ev);
+      } else if (msg.type === 'winClosed') {
+        if (PROJ) sys.projClose(PROJ.id);
+        sys.exit(0);
+        return;
+      } else if (msg.type === 'projClosed') {
+        if (PROJ && msg.projId === PROJ.id) { sys.projClose(PROJ.id); PROJ = null; say('投送窗口已关闭'); needDraw = true; }
+      } else if (msg.type === 'projInput') {
+        // 投送窗口的输入经目标桌面转发而来
+        var e2 = msg.ev;
+        if (e2.type === 'resize') { if (PROJ) { PROJ.w = e2.w; PROJ.h = e2.h; needDraw = true; } }
+        else if (e2.type === 'mousedown') onDown(e2);
+        else if (e2.type === 'mousemove') onMove(e2);
+        else if (e2.type === 'mouseup') onUp();
+        else if (e2.type === 'wheel') onWheel(e2);
+      } else if (msg.type === 'procEnded') {
+        // 子进程（时间线、场景、特效、飞控）退出：不再往它发消息
+        if (msg.pid === TL) TL = 0;
+        else if (msg.pid === FS) FS = 0;
+        else if (msg.pid === FX) FX = 0;
+        else if (msg.pid === CTL) CTL = 0;
+      } else if (msg.type === 'record') {
+        if (WANTREC) writeRecord(msg);
+      } else if (msg.type === 'conn') {
+        say('数据连接状态：' + msg.state);
+      }
+    }
+    var s = sys.sensor();
+    if (s) {
+      SENS = s;
+      if (reh.active && CTL) {
+        var ct = sys.control();
+        if (ct && RECCTL.length < 4000) RECCTL.push([ct.c, ct.p, ct.r, ct.y]);
+      }
+    }
+    submitCamera();
+    if (needDraw) draw();
+    reportState();
+  }
+}
+
+main();

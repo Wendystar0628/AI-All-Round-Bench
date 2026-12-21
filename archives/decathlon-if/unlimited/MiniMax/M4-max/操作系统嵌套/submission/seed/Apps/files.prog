@@ -1,0 +1,334 @@
+// =====================================================================
+// 文件管理器 /Apps/files.prog
+// ---------------------------------------------------------------------
+// 浏览本系统的目录树：打开、运行程序、用播放器打开场景、用编辑器打开文本、
+// 新建、重命名、删除到回收站、还原、彻底删除。
+// 跨层传文件：把文件拖出本系统窗口（交给窗口管理程序转给宿主），
+// 或接收别的系统拖进来的文件（经 sys.fetchFile 向源系统索取副本）。
+// =====================================================================
+
+var ARGV = ARGS[0] || {};
+var W = 0, H = 0, VIEW = 0, WINID = 0;
+var BTN = [];
+var CTRL = [];
+var ITEMS = [];
+var PATH = ARGV.path || '/';
+var SEL = -1;
+var MSG = '', MSGT = 0;
+var needDraw = true;
+var DIALOG = null;         // { title, label, value, act }
+var PENDING = {};          // reqId -> name
+var DRAG = null;           // { idx, x, y, moved }
+var SYSID = '';
+var lastList = -1;
+var NAV = [
+  ['根目录', '/'], ['文档', '/Documents'], ['下载', '/Downloads'], ['演示素材', '/Demo'],
+  ['程序', '/Programs'], ['应用', '/Apps'], ['系统', '/System'], ['回收站', '/.recycle']
+];
+
+var FONT = '12px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTB = 'bold 12px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTH = 'bold 14px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTS = '11px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+
+function say(t) { MSG = t; MSGT = sys.time(); needDraw = true; }
+
+function btn(c, id, label, x, y, w, h, on, act, enabled) {
+  c.push(['rr', x, y, w, h, 5, on ? '#4f8cff' : (enabled === false ? '#2a3048' : '#2f3a5c')]);
+  c.push(['t', x + w / 2, y + h / 2 + 4, label, FONT, enabled === false ? '#6c7896' : '#ffffff', 1]);
+  if (enabled !== false) BTN.push({ id: id, label: label, x: x, y: y, w: w, h: h, act: act });
+}
+
+function iconOf(name, type) {
+  if (type === 'dir') return '📁';
+  var i = name.lastIndexOf('.');
+  var ext = i >= 0 ? name.substring(i + 1).toLowerCase() : '';
+  if (ext === 'prog' || ext === 'x') return '📜';
+  if (ext === 'scene') return '🚁';
+  if (ext === 'sheet') return '📊';
+  if (ext === 'rec') return '🎬';
+  if (ext === 'snap') return '💾';
+  return '📄';
+}
+
+function fmtSize(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' K';
+  return (n / 1024 / 1024).toFixed(2) + ' M';
+}
+
+function parentPath(p) {
+  if (p === '/' || p === '') return '/';
+  var i = p.lastIndexOf('/');
+  return i <= 0 ? '/' : p.substring(0, i);
+}
+
+function join(dir, name) { return (dir === '/' ? '' : dir) + '/' + name; }
+
+function go(p) {
+  PATH = p;
+  SEL = -1;
+  list();
+}
+
+function list() {
+  var r = sys.list(PATH);
+  ITEMS = [];
+  if (r && r.ok) {
+    ITEMS = r.items.slice();
+    ITEMS.sort(function (a, b) {
+      if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
+      return a.name < b.name ? -1 : 1;
+    });
+  } else {
+    say('无法打开 ' + PATH);
+  }
+  needDraw = true;
+  lastList = Math.floor(sys.time() * 2);
+}
+
+function selItem() { return (SEL >= 0 && SEL < ITEMS.length) ? ITEMS[SEL] : null; }
+
+function open(it) {
+  var full = join(PATH, it.name);
+  if (it.type === 'dir') { go(full); return; }
+  var i = it.name.lastIndexOf('.');
+  var ext = i >= 0 ? it.name.substring(i + 1).toLowerCase() : '';
+  if (ext === 'prog') {
+    var pid = sys.spawn(full, {});
+    say(pid > 0 ? ('已运行 ' + it.name + '（pid ' + pid + '）') : ('无法运行 ' + it.name));
+  } else if (ext === 'scene') {
+    var p2 = sys.spawn('/Apps/player.prog', { scene: full });
+    say(p2 > 0 ? ('已用播放器打开 ' + it.name) : '无法启动播放器');
+  } else if (ext === 'x') {
+    say('这是可执行形式；请运行对应的 .prog 源文件');
+  } else {
+    var p3 = sys.spawn('/Apps/editor.prog', { path: full });
+    say(p3 > 0 ? ('已用编辑器打开 ' + it.name) : '无法启动编辑器');
+  }
+}
+
+function ask(title, label, value, act) { DIALOG = { title: title, label: label, value: value, act: act }; needDraw = true; }
+
+function doDelete() {
+  var it = selItem();
+  if (!it) { say('先选中一个文件'); return; }
+  var r = sys.del(join(PATH, it.name));
+  say(r && r.ok ? ('已删除 ' + it.name + '（在回收站里）') : ('删除失败：' + (r ? r.msg : '')));
+  SEL = -1;
+  list();
+}
+function doRestore() {
+  var it = selItem();
+  if (!it) { say('先选中一个文件'); return; }
+  var r = sys.restore(join(PATH, it.name));
+  say(r && r.ok ? ('已还原 ' + it.name) : ('还原失败：' + (r ? r.msg : '')));
+  SEL = -1;
+  list();
+}
+function doPurge() {
+  var it = selItem();
+  if (!it) { say('先选中一个文件'); return; }
+  var r = sys.purge(join(PATH, it.name));
+  say(r && r.ok ? ('已彻底删除 ' + it.name) : ('删除失败：' + (r ? r.msg : '')));
+  SEL = -1;
+  list();
+}
+
+function importFile(f) {
+  var dest = join(PATH, f.name);
+  if (PATH === '/.recycle') dest = '/Downloads/' + f.name;
+  var reqId = 'f-' + Math.floor(sys.time() * 1000) + '-' + Math.floor(Math.random() * 1000);
+  PENDING[reqId] = f.name;
+  sys.fetchFile(f.sys || f.sysId || '', f.path, dest, reqId);
+  say('正在从别的系统取回 ' + f.name + ' …');
+}
+
+function draw() {
+  BTN = [];
+  CTRL = [];
+  var c = [];
+  c.push(['r', 0, 0, W, H, '#10141f']);
+  var sideW = W > 520 ? 96 : 0;
+  if (sideW) {
+    c.push(['r', 0, 0, sideW, H, '#161c2e']);
+    for (var n = 0; n < NAV.length; n++) {
+      var on = PATH === NAV[n][1];
+      c.push(['rr', 6, 8 + n * 26, sideW - 12, 22, 5, on ? '#2f3a5c' : '#161c2e']);
+      c.push(['t', 14, 23 + n * 26, NAV[n][0], FONT, on ? '#ffffff' : '#c8d2ee', 0]);
+      CTRL.push({ id: 'files-nav', label: NAV[n][0], x: 6, y: 8 + n * 26, w: sideW - 12, h: 22, win: WINID, path: NAV[n][1] });
+    }
+  }
+  var x0 = sideW + 8;
+  c.push(['t', x0, 22, '文件管理器', FONTH, '#e8ecf8', 0]);
+  c.push(['t', x0 + 86, 22, PATH, FONT, '#9aa7c7', 0]);
+
+  // 工具栏
+  var y = 34;
+  var x = x0;
+  var inBin = PATH === '/.recycle';
+  var ops = [
+    ['files-up', '上级', function () { go(parentPath(PATH)); }, PATH !== '/'],
+    ['files-open', '打开', function () { var it = selItem(); if (it) open(it); }, !!selItem()],
+    ['files-new-file', '新建文件', function () { ask('新建文件', '文件名', '新建.txt', function (v) { var r = sys.write(join(PATH, v), ''); say(r && r.ok ? ('已创建 ' + v) : ('创建失败：' + (r ? r.msg : ''))); list(); }); }, !inBin],
+    ['files-new-folder', '新建文件夹', function () { ask('新建文件夹', '目录名', '新建文件夹', function (v) { var r = sys.mkdir(join(PATH, v)); say(r && r.ok ? ('已创建 ' + v) : ('创建失败：' + (r ? r.msg : ''))); list(); }); }, !inBin],
+    ['files-rename', '重命名', function () { var it = selItem(); if (!it) return; ask('重命名', '新名字', it.name, function (v) { var r = sys.rename(join(PATH, it.name), join(PATH, v)); say(r && r.ok ? ('已改名为 ' + v) : ('改名失败：' + (r ? r.msg : ''))); list(); }); }, !!selItem()],
+    ['files-delete', inBin ? '彻底删除' : '删除', inBin ? doPurge : doDelete, !!selItem()],
+    ['files-restore', '还原', doRestore, inBin && !!selItem()],
+    ['files-refresh', '刷新', list, true]
+  ];
+  for (var o = 0; o < ops.length; o++) {
+    var it2 = ops[o];
+    var bw = Math.max(40, it2[1].length * 12 + 16);
+    if (x + bw > W - 8) { x = x0; y += 28; }
+    btn(c, it2[0], it2[1], x, y, bw, 22, false, it2[2], it2[3]);
+    x += bw + 5;
+  }
+  y += 30;
+
+  // 列表
+  var rowH = 22;
+  var top = y;
+  var maxRows = Math.max(3, Math.floor((H - top - 40) / rowH));
+  var start = 0;
+  if (SEL >= maxRows) start = SEL - maxRows + 1;
+  if (PATH !== '/') {
+    c.push(['r', x0, y, W - x0 - 8, rowH, '#111728']);
+    c.push(['t', x0 + 8, y + 15, '↩ 返回上级', FONT, '#9aa7c7', 0]);
+    CTRL.push({ id: 'files-item', label: '返回上级', x: x0, y: y, w: W - x0 - 8, h: rowH, win: WINID, path: '..' });
+    y += rowH;
+    maxRows--;
+  }
+  for (var i = start; i < ITEMS.length && i < start + maxRows; i++) {
+    var it = ITEMS[i];
+    var on2 = i === SEL;
+    c.push(['r', x0, y, W - x0 - 8, rowH, on2 ? '#243055' : (i % 2 ? '#141b2e' : '#111728')]);
+    c.push(['t', x0 + 8, y + 15, iconOf(it.name, it.type), FONT, '#ffffff', 0]);
+    c.push(['t', x0 + 30, y + 15, it.name, FONT, '#e8ecf8', 0]);
+    c.push(['t', W - 16, y + 15, it.type === 'dir' ? '' : fmtSize(it.size), FONTS, '#9aa7c7', 2]);
+    CTRL.push({
+      id: 'files-item', label: it.name, x: x0, y: y, w: W - x0 - 8, h: rowH, win: WINID,
+      path: join(PATH, it.name), type: it.type, index: i
+    });
+    y += rowH;
+  }
+  if (!ITEMS.length) c.push(['t', x0 + 8, y + 16, '（空目录）', FONT, '#6c7896', 0]);
+
+  // 状态
+  c.push(['r', 0, H - 20, W, 20, '#161c2e']);
+  c.push(['t', 10, H - 6, ITEMS.length + ' 项', FONTS, '#9aa7c7', 0]);
+  if (MSG && sys.time() - MSGT < 6) c.push(['t', 70, H - 6, MSG, FONTS, '#7ee2a8', 0]);
+
+  // 输入框
+  if (DIALOG) {
+    c.push(['r', 0, 0, W, H, '#00000088']);
+    var dw = Math.min(360, W - 40), dh = 110;
+    var dx = (W - dw) / 2, dy = (H - dh) / 2;
+    c.push(['rr', dx, dy, dw, dh, 8, '#1b2238']);
+    c.push(['s', dx, dy, dw, dh, '#ffffff40', 1]);
+    c.push(['t', dx + 16, dy + 26, DIALOG.title, FONTB, '#ffffff', 0]);
+    c.push(['t', dx + 16, dy + 46, DIALOG.label, FONTS, '#9aa7c7', 0]);
+    c.push(['r', dx + 16, dy + 54, dw - 32, 26, '#0b0f1a']);
+    c.push(['s', dx + 16, dy + 54, dw - 32, 26, '#4f8cff', 1]);
+    c.push(['t', dx + 24, dy + 72, DIALOG.value + '▏', FONT, '#e8ecf8', 0]);
+    btn(c, 'files-dialog-ok', '确定', dx + dw - 150, dy + dh - 30, 60, 24, true, function () { var d = DIALOG; DIALOG = null; if (d.value) d.act(d.value); needDraw = true; });
+    btn(c, 'files-dialog-cancel', '取消', dx + dw - 84, dy + dh - 30, 60, 24, false, function () { DIALOG = null; needDraw = true; });
+  }
+
+  sys.draw2d(VIEW, c);
+  sys.report('controls', CTRL.concat(BTN));
+  needDraw = false;
+}
+
+function hitCtrl(ev, id) {
+  for (var i = 0; i < CTRL.length; i++) {
+    var cc = CTRL[i];
+    if (cc.id === id && ev.x >= cc.x && ev.x < cc.x + cc.w && ev.y >= cc.y && ev.y < cc.y + cc.h) return cc;
+  }
+  return null;
+}
+
+function onDown(ev) {
+  if (DIALOG) {
+    for (var i = 0; i < BTN.length; i++) {
+      var b = BTN[i];
+      if (ev.x >= b.x && ev.x < b.x + b.w && ev.y >= b.y && ev.y < b.y + b.h) { b.act(); return; }
+    }
+    return;
+  }
+  for (var j = 0; j < BTN.length; j++) {
+    var b2 = BTN[j];
+    if (ev.x >= b2.x && ev.x < b2.x + b2.w && ev.y >= b2.y && ev.y < b2.y + b2.h) { b2.act(); return; }
+  }
+  var nav = hitCtrl(ev, 'files-nav');
+  if (nav) { go(nav.path); return; }
+  var it = hitCtrl(ev, 'files-item');
+  if (it) {
+    if (it.path === '..') { go(parentPath(PATH)); return; }
+    SEL = it.index;
+    DRAG = { idx: it.index, x: ev.x, y: ev.y, moved: false };
+    needDraw = true;
+  }
+}
+
+function onMove(ev) {
+  if (!DRAG || DRAG.moved) return;
+  if (Math.abs(ev.x - DRAG.x) + Math.abs(ev.y - DRAG.y) > 8) {
+    var it = ITEMS[DRAG.idx];
+    if (!it || it.type === 'dir') return;
+    DRAG.moved = true;
+    var wm = sys.serviceOf('wm');
+    if (wm) {
+      sys.send(wm, { type: 'dragFile', file: { name: it.name, path: join(PATH, it.name), sys: SYSID, type: it.type } });
+      say('正在拖出 ' + it.name + '：拖到别的系统窗口或根桌面的文件管理器上松手');
+    }
+  }
+}
+
+function onUp() { DRAG = null; }
+
+function onKey(ev) {
+  if (ev.type !== 'keydown') return;
+  if (DIALOG) {
+    if (ev.key === 'Enter') { var d = DIALOG; DIALOG = null; if (d.value) d.act(d.value); needDraw = true; }
+    else if (ev.key === 'Escape') { DIALOG = null; needDraw = true; }
+    else if (ev.key === 'Backspace') { DIALOG.value = DIALOG.value.substring(0, DIALOG.value.length - 1); needDraw = true; }
+    else if (ev.key && ev.key.length === 1) { DIALOG.value += ev.key; needDraw = true; }
+    return;
+  }
+  if (ev.key === 'ArrowDown' && SEL < ITEMS.length - 1) { SEL++; needDraw = true; }
+  else if (ev.key === 'ArrowUp' && SEL > 0) { SEL--; needDraw = true; }
+  else if (ev.key === 'Enter') { var it = selItem(); if (it) open(it); }
+  else if (ev.key === 'Delete') doDelete();
+  else if (ev.key === 'Backspace') go(parentPath(PATH));
+}
+
+SYSID = sys.sysStat().sysId;
+sys.window('文件管理器', 700, 440);
+list();
+while (true) {
+  var m = sys.recvTimeout(0.3);
+  if (m) {
+    var msg = m.msg;
+    if (msg.type === 'win') { WINID = msg.id; W = msg.w; H = msg.h; VIEW = msg.viewId; needDraw = true; }
+    else if (msg.type === 'resize') { W = msg.w; H = msg.h; needDraw = true; }
+    else if (msg.type === 'input') {
+      var ev = msg.ev;
+      if (ev.type === 'mousedown') onDown(ev);
+      else if (ev.type === 'mousemove') onMove(ev);
+      else if (ev.type === 'mouseup') onUp();
+      else if (ev.type === 'keydown' || ev.type === 'keyup') onKey(ev);
+      else if (ev.type === 'drop') {
+        var files = ev.files || [];
+        for (var f = 0; f < files.length; f++) importFile(files[f]);
+      }
+    } else if (msg.type === 'fileResult') {
+      delete PENDING[msg.reqId];
+      say(msg.ok ? ('已接收 ' + msg.name + ' → ' + msg.path) : ('接收失败：' + (msg.err || '')));
+      list();
+    } else if (msg.type === 'winClosed') { sys.exit(0); return; }
+  }
+  var sec = Math.floor(sys.time() * 2);
+  if (sec !== lastList && !DIALOG) list();
+  if (needDraw) draw();
+}

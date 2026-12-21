@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "launch": {
+    "command": "npm",
+    "args": ["start", "--", "--data-dir", "{dataDir}", "--width", "{width}", "--height", "{height}", "--remote-debugging-port={port}"],
+    "cwd": "."
+  },
+  "mainWindow": { "title": "Nested OS" },
+  "bench": {
+    "context": "主桌面渲染上下文 window.bench（版本 1）",
+    "methods": ["version", "ready()", "reset()", "inspect()"],
+    "access": "通过 Electron --remote-debugging-port 提供的 CDP，在主页面执行 window.bench.*；也可用主进程内置静态服务器的 /api/eval、/api/screenshot 检查",
+    "internalServer": "http://127.0.0.1:18106 （由启动入口自动开启，无需另外手动启动服务）",
+    "reset": "关闭应用与全部子系统实例、恢复当前数据目录的预置文件与默认设置、重置实例编号"
+  },
+  "conventions": {
+    "systemIds": "根系统为 outer；所有非根实例按全局创建顺序命名 inner-1、inner-2 ...；层级通过 parentId 表达",
+    "kernelFile": "每个子系统的内核源文件是父系统文件系统中的普通程序文件，路径 /Kernels/<实例名>.npl；创建实例时由模板复制生成。在父系统编辑器「内核源」打开修改，重启该实例后生效。",
+    "browser": "根系统浏览器为应用窗口内的 <webview>，标签项 data-tab-id；外站内容不添加自制标识。网页按真实时间/网络运行，不纳入虚拟时间与快照。",
+    "dataDir": "快照与本机的保存/导入文件写入 --data-dir 指定的目录，不写回源码目录。",
+    "timeStep": "单步 = 1/30 秒固定逻辑时间步（BASE_DT）；界面与操作说明均写明。",
+    "controlIds": "自制控件使用题面附录的 data-testid 与 data-system-id / data-window-id / data-app-id；同一系统、窗口内同名操作唯一。",
+    "projections": "投送窗口容器 data-app-id=projection，带 data-source-system-id / data-source-window-id / data-source-app-id；其播放器/图表控件仍用 player-* / chart-* 标识，输入按 2.15 转发给源系统。",
+    "webgl": "多个三维视图共用一个 WebGLRenderer 上下文（每视图一块 2D 画布），规避每线程上下文上限；上下文丢失后从系统状态恢复。",
+    "occlusion": "主循环用 setInterval 驱动（配合 backgroundThrottling=false 与 Chromium 启动参数），窗口被完全盖住时仍持续推进与绘制；网页视图用主进程 capturePage 镜像，避免空白画面。",
+    "audio": "全程静音：Chromium 使用 --mute-audio，不用播放器或扬声器放出声音。"
+  },
+  "fixtures": {
+    "outer": {
+      "workbook": "/Demo/sample.sheet",
+      "chartRange": "A1:D4",
+      "helicopter": "/Demo/helicopter-24.scene",
+      "sceneSource": "/Demo/helicopter-24.scene",
+      "minimalScene": "/Demo/minimal.scene",
+      "documents": "/Documents",
+      "downloads": "/Downloads",
+      "programs": "/Programs",
+      "compiler": "/System/compiler.npl",
+      "kernelTemplate": "/Kernels/kernel.npl",
+      "wallpapers": "/Wallpapers",
+      "snapshots": "/Snapshots"
+    },
+    "inner": {
+      "helicopter": "/Demo/helicopter-24.scene",
+      "minimalScene": "/Demo/minimal.scene",
+      "documents": "/Documents",
+      "programs": "/Programs",
+      "compiler": "/System/compiler.npl",
+      "kernelTemplate": "/Kernels/kernel.npl",
+      "controller": "/Programs/controller.npl",
+      "physics": "/Programs/physics.npl",
+      "recordReader": "/Programs/recordReader.npl",
+      "windowManager": "/Programs/wm.npl",
+      "fileManagerProgram": "/Programs/filemgr.npl",
+      "scene": "/Demo/helicopter-24.scene",
+      "rehearsalRecords": "/Flight",
+      "snapshots": "/Snapshots"
+    },
+    "kernelSourcePath": "父系统文件系统 /Kernels/<实例名>.npl（如根系统里的 /Kernels/inner-1.npl）",
+    "programFiles": [
+      "/Programs/accumulator.npl",
+      "/Programs/sender.npl",
+      "/Programs/receiver.npl",
+      "/Programs/busy.npl",
+      "/Programs/timeline.npl",
+      "/Programs/flight.npl",
+      "/Programs/effects.npl",
+      "/Programs/controller.npl",
+      "/Programs/physics.npl",
+      "/Programs/recordReader.npl",
+      "/Programs/chartReceiver.npl",
+      "/Programs/chartCompute.npl",
+      "/Programs/wm.npl",
+      "/Programs/filemgr.npl",
+      "/System/compiler.npl",
+      "/Kernels/kernel.npl"
+    ],
+    "workbookFormat": "npl-sheet-1；cells 为 {\"A1\":\"项目\",\"D2\":\"=B2*C2\"}，公式支持四则运算/括号/单元格与区域引用/SUM",
+    "sceneFormat": "npl-scene-1；colors/environment/terrain/helipads/obstacles/trees/heli/camera/keyframes 均为纯数据，最小场景见 /Demo/minimal.scene 与操作说明",
+    "rehearsalFormat": "npl-rehearsal-1；/Flight/<名字>.json 含场景、初态、逐帧状态、实际输入历史与控制时序，可跳转回放并从同一位置续演另存"
+  }
+}

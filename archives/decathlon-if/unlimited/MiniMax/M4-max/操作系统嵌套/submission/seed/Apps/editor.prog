@@ -1,0 +1,267 @@
+// =====================================================================
+// 编辑器 /Apps/editor.prog
+// ---------------------------------------------------------------------
+// 编辑本系统文件系统里的文本与程序：打开、保存、另存为、运行。
+// 保存 .prog 源文件后，文件系统会作废对应的可执行形式，下次启动时由本系统的
+// 编译器程序重新编译——改程序就改行为。
+// =====================================================================
+
+var ARGV = ARGS[0] || {};
+var W = 0, H = 0, VIEW = 0, WINID = 0;
+var BTN = [];
+var CTRL = [];
+var PATH = ARGV.path || '';
+var LINES = [''];
+var CUR = { l: 0, c: 0 };
+var TOP = 0;
+var DIRTY = false;
+var MSG = '', MSGT = 0;
+var needDraw = true;
+var DIALOG = null;
+var GUT = 44;
+var LH = 18;
+
+var MONO = '13px Consolas,"Courier New",monospace';
+var FONT = '12px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTB = 'bold 12px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTH = 'bold 14px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTS = '11px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+
+function say(t) { MSG = t; MSGT = sys.time(); needDraw = true; }
+
+function btn(c, id, label, x, y, w, h, on, act, enabled) {
+  c.push(['rr', x, y, w, h, 5, on ? '#4f8cff' : (enabled === false ? '#2a3048' : '#2f3a5c')]);
+  c.push(['t', x + w / 2, y + h / 2 + 4, label, FONT, enabled === false ? '#6c7896' : '#ffffff', 1]);
+  if (enabled !== false) BTN.push({ id: id, label: label, x: x, y: y, w: w, h: h, act: act });
+}
+
+function ask(title, label, value, act) { DIALOG = { title: title, label: label, value: value, act: act }; needDraw = true; }
+
+function isWide(ch) { return ch.charCodeAt(0) > 255; }
+function colX(line, col) {
+  var x = 0;
+  for (var i = 0; i < col && i < line.length; i++) x += isWide(line.charAt(i)) ? 13 : 7.2;
+  return x;
+}
+
+function load(p) {
+  var r = sys.read(p);
+  if (!r || !r.ok) { say('无法打开 ' + p + '：' + (r ? r.msg : '')); return false; }
+  var text = r.data;
+  LINES = text.split('\n');
+  if (LINES.length && LINES[LINES.length - 1] === '') LINES.pop();
+  if (!LINES.length) LINES = [''];
+  PATH = p;
+  CUR = { l: 0, c: 0 };
+  TOP = 0;
+  DIRTY = false;
+  say('已打开 ' + p + '（' + LINES.length + ' 行）');
+  needDraw = true;
+  return true;
+}
+
+function save(p) {
+  var r = sys.write(p, LINES.join('\n'));
+  if (r && r.ok) { PATH = p; DIRTY = false; say('已保存 ' + p); }
+  else say('保存失败：' + (r ? r.msg : ''));
+  needDraw = true;
+  return !!(r && r.ok);
+}
+
+function run() {
+  if (!PATH) { say('先打开或保存一个程序文件'); return; }
+  var i = PATH.lastIndexOf('.');
+  var ext = i >= 0 ? PATH.substring(i + 1).toLowerCase() : '';
+  if (ext !== 'prog') { say('只有 .prog 程序可以运行'); return; }
+  if (DIRTY) { save(PATH); }
+  var pid = sys.spawn(PATH, {});
+  say(pid > 0 ? ('已运行 ' + PATH + '（pid ' + pid + '）') : '无法运行');
+}
+
+function rows() { return Math.max(3, Math.floor((H - 86 - 22) / LH)); }
+
+function clampCursor() {
+  if (CUR.l < 0) CUR.l = 0;
+  if (CUR.l >= LINES.length) CUR.l = LINES.length - 1;
+  var len = LINES[CUR.l].length;
+  if (CUR.c < 0) CUR.c = 0;
+  if (CUR.c > len) CUR.c = len;
+  var r = rows();
+  if (CUR.l < TOP) TOP = CUR.l;
+  if (CUR.l >= TOP + r) TOP = CUR.l - r + 1;
+  if (TOP < 0) TOP = 0;
+}
+
+function insert(s) {
+  var line = LINES[CUR.l];
+  LINES[CUR.l] = line.substring(0, CUR.c) + s + line.substring(CUR.c);
+  CUR.c += s.length;
+  DIRTY = true;
+}
+
+function draw() {
+  BTN = [];
+  CTRL = [];
+  var c = [];
+  c.push(['r', 0, 0, W, H, '#10141f']);
+  c.push(['t', 14, 22, '编辑器', FONTH, '#e8ecf8', 0]);
+  c.push(['t', 76, 22, (PATH || '未打开文件') + (DIRTY ? ' ●' : ''), FONT, '#9aa7c7', 0]);
+
+  var y = 32;
+  var x = 10;
+  var ops = [
+    ['editor-open', '打开', function () { ask('打开文件', '路径', PATH || '/Programs/accumulate.prog', function (v) { load(v); }); }, true],
+    ['editor-save', '保存', function () { if (PATH) save(PATH); else ask('另存为', '路径', '/Documents/新建.txt', function (v) { save(v); }); }, true],
+    ['editor-save-as', '另存为', function () { ask('另存为', '路径', PATH || '/Documents/新建.txt', function (v) { save(v); }); }, true],
+    ['editor-run', '运行', run, !!PATH],
+    ['editor-new', '新建', function () { LINES = ['']; PATH = ''; CUR = { l: 0, c: 0 }; TOP = 0; DIRTY = false; needDraw = true; }, true]
+  ];
+  for (var o = 0; o < ops.length; o++) {
+    var it = ops[o];
+    var bw = Math.max(44, it[1].length * 13 + 18);
+    if (x + bw > W - 8) { x = 10; y += 28; }
+    btn(c, it[0], it[1], x, y, bw, 24, false, it[2], it[3]);
+    x += bw + 6;
+  }
+  var top = y + 30;
+
+  // 文本区
+  c.push(['r', 0, top, W, H - top - 22, '#0b0f1a']);
+  c.push(['r', 0, top, GUT, H - top - 22, '#141b2e']);
+  var r = rows();
+  for (var i = 0; i < r; i++) {
+    var ln = TOP + i;
+    if (ln >= LINES.length) break;
+    var ly = top + 4 + i * LH;
+    c.push(['t', GUT - 8, ly + 13, String(ln + 1), FONTS, ln === CUR.l ? '#e8ecf8' : '#55617f', 2]);
+    c.push(['t', GUT + 8, ly + 13, LINES[ln], MONO, '#dbe4ff', 0]);
+    if (ln === CUR.l) {
+      c.push(['r', GUT + 8 + colX(LINES[ln], CUR.c), ly + 2, 2, LH - 4, '#4f8cff']);
+    }
+  }
+  CTRL.push({ id: 'editor-text', label: '文本区', x: 0, y: top, w: W, h: H - top - 22, win: WINID });
+
+  // 状态栏
+  c.push(['r', 0, H - 22, W, 22, '#161c2e']);
+  c.push(['t', 10, H - 7, '第 ' + (CUR.l + 1) + ' 行，第 ' + (CUR.c + 1) + ' 列 · 共 ' + LINES.length + ' 行', FONTS, '#9aa7c7', 0]);
+  if (MSG && sys.time() - MSGT < 6) c.push(['t', 220, H - 7, MSG, FONTS, '#7ee2a8', 0]);
+
+  if (DIALOG) {
+    c.push(['r', 0, 0, W, H, '#00000088']);
+    var dw = Math.min(380, W - 40), dh = 110;
+    var dx = (W - dw) / 2, dy = (H - dh) / 2;
+    c.push(['rr', dx, dy, dw, dh, 8, '#1b2238']);
+    c.push(['s', dx, dy, dw, dh, '#ffffff40', 1]);
+    c.push(['t', dx + 16, dy + 26, DIALOG.title, FONTB, '#ffffff', 0]);
+    c.push(['t', dx + 16, dy + 46, DIALOG.label, FONTS, '#9aa7c7', 0]);
+    c.push(['r', dx + 16, dy + 54, dw - 32, 26, '#0b0f1a']);
+    c.push(['s', dx + 16, dy + 54, dw - 32, 26, '#4f8cff', 1]);
+    c.push(['t', dx + 24, dy + 72, DIALOG.value + '▏', FONT, '#e8ecf8', 0]);
+    btn(c, 'editor-dialog-ok', '确定', dx + dw - 150, dy + dh - 30, 60, 24, true, function () { var d = DIALOG; DIALOG = null; if (d.value) d.act(d.value); needDraw = true; });
+    btn(c, 'editor-dialog-cancel', '取消', dx + dw - 84, dy + dh - 30, 60, 24, false, function () { DIALOG = null; needDraw = true; });
+  }
+
+  sys.draw2d(VIEW, c);
+  sys.report('controls', CTRL.concat(BTN));
+  needDraw = false;
+}
+
+function onDown(ev) {
+  for (var i = 0; i < BTN.length; i++) {
+    var b = BTN[i];
+    if (ev.x >= b.x && ev.x < b.x + b.w && ev.y >= b.y && ev.y < b.y + b.h) { b.act(); return; }
+  }
+  if (DIALOG) return;
+  var top = 86;
+  if (ev.y >= top && ev.y < H - 22) {
+    var line = TOP + Math.floor((ev.y - top - 4) / LH);
+    if (line >= 0 && line < LINES.length) {
+      CUR.l = line;
+      var x = ev.x - GUT - 8;
+      var s = LINES[line], col = 0, acc = 0;
+      for (var k = 0; k < s.length; k++) {
+        var w = isWide(s.charAt(k)) ? 13 : 7.2;
+        if (acc + w / 2 > x) break;
+        acc += w; col = k + 1;
+      }
+      CUR.c = col;
+      clampCursor();
+      needDraw = true;
+    }
+  }
+}
+
+function onKey(ev) {
+  if (ev.type !== 'keydown') return;
+  var k = ev.key;
+  if (DIALOG) {
+    if (k === 'Enter') { var d = DIALOG; DIALOG = null; if (d.value) d.act(d.value); }
+    else if (k === 'Escape') DIALOG = null;
+    else if (k === 'Backspace') DIALOG.value = DIALOG.value.substring(0, DIALOG.value.length - 1);
+    else if (k && k.length === 1) DIALOG.value += k;
+    needDraw = true;
+    return;
+  }
+  if (ev.ctrl) {
+    if (k === 's' || k === 'S') { if (PATH) save(PATH); else ask('另存为', '路径', '/Documents/新建.txt', function (v) { save(v); }); }
+    else if (k === 'o' || k === 'O') ask('打开文件', '路径', PATH || '/Programs/accumulate.prog', function (v) { load(v); });
+    else if (k === 'r' || k === 'R') run();
+    else if (k === 'n' || k === 'N') { LINES = ['']; PATH = ''; CUR = { l: 0, c: 0 }; DIRTY = false; }
+    needDraw = true;
+    return;
+  }
+  var line = LINES[CUR.l];
+  if (k === 'ArrowLeft') { if (CUR.c > 0) CUR.c--; else if (CUR.l > 0) { CUR.l--; CUR.c = LINES[CUR.l].length; } }
+  else if (k === 'ArrowRight') { if (CUR.c < line.length) CUR.c++; else if (CUR.l < LINES.length - 1) { CUR.l++; CUR.c = 0; } }
+  else if (k === 'ArrowUp') CUR.l--;
+  else if (k === 'ArrowDown') CUR.l++;
+  else if (k === 'Home') CUR.c = 0;
+  else if (k === 'End') CUR.c = line.length;
+  else if (k === 'PageUp') CUR.l -= rows();
+  else if (k === 'PageDown') CUR.l += rows();
+  else if (k === 'Enter') {
+    var rest = line.substring(CUR.c);
+    LINES[CUR.l] = line.substring(0, CUR.c);
+    LINES.splice(CUR.l + 1, 0, rest);
+    CUR.l++; CUR.c = 0;
+    DIRTY = true;
+  }
+  else if (k === 'Backspace') {
+    if (CUR.c > 0) { LINES[CUR.l] = line.substring(0, CUR.c - 1) + line.substring(CUR.c); CUR.c--; DIRTY = true; }
+    else if (CUR.l > 0) {
+      var prev = LINES[CUR.l - 1];
+      CUR.c = prev.length;
+      LINES[CUR.l - 1] = prev + line;
+      LINES.splice(CUR.l, 1);
+      CUR.l--;
+      DIRTY = true;
+    }
+  }
+  else if (k === 'Delete') {
+    if (CUR.c < line.length) { LINES[CUR.l] = line.substring(0, CUR.c) + line.substring(CUR.c + 1); DIRTY = true; }
+    else if (CUR.l < LINES.length - 1) { LINES[CUR.l] = line + LINES[CUR.l + 1]; LINES.splice(CUR.l + 1, 1); DIRTY = true; }
+  }
+  else if (k === 'Tab') { insert('  '); }
+  else if (k && k.length === 1) { insert(k); }
+  else return;
+  clampCursor();
+  needDraw = true;
+}
+
+sys.window('编辑器', 780, 500);
+if (PATH) load(PATH);
+else say('打开一个文件，或直接输入内容后另存为');
+while (true) {
+  var m = sys.recvTimeout(0.3);
+  if (m) {
+    var msg = m.msg;
+    if (msg.type === 'win') { WINID = msg.id; W = msg.w; H = msg.h; VIEW = msg.viewId; needDraw = true; }
+    else if (msg.type === 'resize') { W = msg.w; H = msg.h; needDraw = true; }
+    else if (msg.type === 'input') {
+      var ev = msg.ev;
+      if (ev.type === 'mousedown') onDown(ev);
+      else if (ev.type === 'keydown' || ev.type === 'keyup') onKey(ev);
+    } else if (msg.type === 'winClosed') { sys.exit(0); return; }
+  }
+  if (needDraw) draw();
+}

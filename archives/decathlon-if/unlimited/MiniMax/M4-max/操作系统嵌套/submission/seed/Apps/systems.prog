@@ -1,0 +1,243 @@
+// =====================================================================
+// 系统管理 /Apps/systems.prog
+// ---------------------------------------------------------------------
+// 列出本系统创建的全部子系统，提供创建、暂停、继续、单步、调速、重启、关闭、
+// 快照、恢复与分叉。每个子系统都是本系统文件系统里的一份内核程序（/Systems/<名字>/kernel.prog），
+// 由本系统的内核作为承载进程运行；这里的每个按钮都对应一次系统调用。
+// =====================================================================
+
+var ARGV = ARGS[0] || {};
+var W = 0, H = 0, VIEW = 0, WINID = 0;
+var BTN = [];
+var CTRL = [];
+var LIST = [];
+var SEL = 0;
+var NEWNAME = '';
+var FOCUS_INPUT = false;
+var MSG = '', MSGT = 0;
+var needDraw = true;
+var SNAPDIR = '/Documents/snapshots';
+var SNAPSHOTS = [];
+var ANC = [];
+var SELF = null;
+var lastRefresh = -1;
+
+var FONT = '12px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTB = 'bold 12px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTH = 'bold 14px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+
+function say(t) { MSG = t; MSGT = sys.time(); needDraw = true; }
+
+function btn(c, id, label, x, y, w, h, on, act, enabled) {
+  c.push(['rr', x, y, w, h, 5, on ? '#4f8cff' : (enabled === false ? '#2a3048' : '#2f3a5c')]);
+  c.push(['t', x + w / 2, y + h / 2 + 4, label, FONT, enabled === false ? '#6c7896' : '#ffffff', 1]);
+  if (enabled !== false) BTN.push({ id: id, label: label, x: x, y: y, w: w, h: h, act: act });
+}
+
+function refresh() {
+  LIST = sys.systems() || [];
+  ANC = sys.ancestors() || [];
+  SELF = sys.sysStat();
+  var r = sys.list(SNAPDIR);
+  SNAPSHOTS = [];
+  if (r && r.ok) {
+    for (var i = 0; i < r.items.length; i++) {
+      if (r.items[i].type === 'file') SNAPSHOTS.push(r.items[i].name);
+    }
+  }
+  if (SEL >= LIST.length) SEL = LIST.length ? LIST.length - 1 : 0;
+  needDraw = true;
+}
+
+function selSys() { return LIST.length ? LIST[SEL] : null; }
+
+function newSystem() {
+  // 名字留空时由系统按全局创建顺序分配（inner-1、inner-2 …）
+  var name = NEWNAME;
+  var r = sys.systemCreate(name, { budget: 45000, grant: 45000 });
+  if (r && r.ok) { say('已创建子系统 ' + r.name + '（承载进程 pid ' + r.pid + '）'); NEWNAME = ''; }
+  else say('创建失败：' + (r ? (r.err || r.msg || '') : '未知错误'));
+  refresh();
+}
+
+function ctl(cmd, arg) {
+  var s = selSys();
+  if (!s) { say('没有选中的子系统'); return; }
+  var r = sys.systemCtl(s.id, cmd, arg);
+  if (r && r.ok === 0) say(cmd + ' 失败：' + (r.err || r.msg || ''));
+  else if (cmd === 'snapshot') say('快照已保存：' + r.path + '（' + r.size + ' 字节）');
+  else if (cmd === 'fork') say('已从快照分叉出 ' + (r.id || '新系统'));
+  else if (cmd === 'restore') say('已恢复到快照');
+  else if (cmd === 'close') say('已关闭 ' + s.name);
+  else if (cmd === 'restart') say('已重启 ' + s.name);
+  refresh();
+}
+
+function snapshotName() {
+  var s = selSys();
+  var base = s ? s.name : 'system';
+  return SNAPDIR + '/' + base + '-' + Math.floor(sys.time()) + '.snap';
+}
+
+function draw() {
+  BTN = [];
+  CTRL = [];
+  var c = [];
+  c.push(['r', 0, 0, W, H, '#10141f']);
+  c.push(['t', 14, 24, '系统管理', FONTH, '#e8ecf8', 0]);
+  c.push(['t', 90, 24, SELF ? (SELF.name + ' · 第 ' + (SELF.depth + 1) + ' 层 · 时间 ' + SELF.time.toFixed(2) + ' 秒') : '', FONT, '#9aa7c7', 0]);
+
+  // 新建
+  var y = 40;
+  c.push(['t', 14, y + 18, '新子系统名字', FONT, '#9aa7c7', 0]);
+  c.push(['rr', 96, y + 2, 180, 24, 5, '#0b0f1a']);
+  c.push(['s', 96, y + 2, 180, 24, FOCUS_INPUT ? '#4f8cff' : '#3a4668', 1]);
+  c.push(['t', 104, y + 18, NEWNAME + (FOCUS_INPUT ? '▏' : ''), FONT, '#e8ecf8', 0]);
+  if (!NEWNAME) c.push(['t', 104, y + 18, '留空则自动命名', FONT, '#55617f', 0]);
+  CTRL.push({ id: 'system-name-input', label: '新子系统名字', x: 96, y: y + 2, w: 180, h: 24, win: WINID });
+  btn(c, 'system-new', '新建子系统', 286, y + 2, 96, 24, false, newSystem);
+  btn(c, 'system-refresh', '刷新', 390, y + 2, 52, 24, false, refresh);
+
+  // 列表
+  y = 76;
+  c.push(['r', 10, y, W - 20, 24, '#18213a']);
+  c.push(['t', 20, y + 16, '名字', FONTB, '#9aa7c7', 0]);
+  c.push(['t', 130, y + 16, '层', FONTB, '#9aa7c7', 0]);
+  c.push(['t', 170, y + 16, '状态', FONTB, '#9aa7c7', 0]);
+  c.push(['t', 250, y + 16, '时间', FONTB, '#9aa7c7', 0]);
+  c.push(['t', 330, y + 16, '速率', FONTB, '#9aa7c7', 0]);
+  c.push(['t', 380, y + 16, '额度 / 本步', FONTB, '#9aa7c7', 0]);
+  c.push(['t', 520, y + 16, '承载进程', FONTB, '#9aa7c7', 0]);
+  y += 26;
+  if (!LIST.length) {
+    c.push(['t', 20, y + 20, '还没有子系统。点“新建子系统”创建一层。', FONT, '#6c7896', 0]);
+    y += 30;
+  }
+  for (var i = 0; i < LIST.length; i++) {
+    var s = LIST[i];
+    var on = i === SEL;
+    c.push(['r', 10, y, W - 20, 26, on ? '#243055' : (i % 2 ? '#141b2e' : '#111728')]);
+    c.push(['t', 20, y + 17, s.id, FONT, '#e8ecf8', 0]);
+    c.push(['t', 130, y + 17, String((s.depth || 0) + 1), FONT, '#c8d2ee', 0]);
+    var st = s.paused ? '已暂停' : (s.state === 'running' ? '运行中' : (s.state || '加载中'));
+    c.push(['t', 170, y + 17, st, FONT, s.paused ? '#f0c674' : '#7ee2a8', 0]);
+    c.push(['t', 250, y + 17, (s.time || 0).toFixed(1) + ' 秒', FONT, '#c8d2ee', 0]);
+    c.push(['t', 330, y + 17, (s.rate || 1) + 'x', FONT, '#c8d2ee', 0]);
+    c.push(['t', 380, y + 17, (s.quota || 0) + ' / ' + (s.used || 0), FONT, '#c8d2ee', 0]);
+    c.push(['t', 520, y + 17, 'pid ' + (s.pid || 0) + (s.err ? (' · ' + s.err) : ''), FONT, s.err ? '#ff8a80' : '#9aa7c7', 0]);
+    CTRL.push({ id: 'system-row', label: s.id, x: 10, y: y, w: W - 20, h: 26, win: WINID, sysId: s.id });
+    y += 28;
+  }
+
+  // 操作
+  y += 8;
+  var s2 = selSys();
+  var x = 10;
+  var row1 = [
+    ['system-pause', s2 && s2.paused ? '继续' : '暂停', function () { ctl(s2 && s2.paused ? 'resume' : 'pause', 0); }, !!(s2 && s2.paused)],
+    ['system-step', '单步', function () { ctl('step', 0); }, false],
+    ['system-rate', '速率', function () { ctl('rate', s2 && s2.rate === 2 ? 0.5 : ((s2 && s2.rate === 0.5) ? 1 : 2)); }, false],
+    ['system-restart', '重启', function () { ctl('restart', 0); }, false],
+    ['system-close', '关闭', function () { ctl('close', 0); }, false],
+    ['system-snapshot', '快照', function () { ctl('snapshot', snapshotName()); }, false],
+    ['system-fork', '分叉', function () {
+      var s3 = selSys();
+      if (!s3) return;
+      var name = snapshotName();
+      var r = sys.systemCtl(s3.id, 'snapshot', name);
+      if (r && r.ok) { var f = sys.systemCtl(s3.id, 'fork', { path: name, name: s3.name + '-fork' }); if (f && f.ok) say('已分叉：' + f.id); else say('分叉失败：' + (f ? f.err : '')); }
+      else say('快照失败：' + (r ? r.err : ''));
+      refresh();
+    }, false]
+  ];
+  for (var j = 0; j < row1.length; j++) {
+    var it = row1[j];
+    var bw = Math.max(46, it[1].length * 13 + 18);
+    if (x + bw > W - 10) { x = 10; y += 30; }
+    btn(c, it[0], it[1], x, y, bw, 24, it[3], it[2], !!s2);
+    x += bw + 6;
+  }
+  y += 34;
+
+  // 快照文件
+  c.push(['t', 14, y + 14, '快照文件（' + SNAPDIR + '）', FONTB, '#9aa7c7', 0]);
+  y += 22;
+  if (!SNAPSHOTS.length) { c.push(['t', 20, y + 14, '还没有快照。选中一个子系统后点“快照”。', FONT, '#6c7896', 0]); y += 24; }
+  for (var k = 0; k < SNAPSHOTS.length && k < 6; k++) {
+    var sn = SNAPSHOTS[k];
+    c.push(['rr', 10, y, W - 20, 22, 4, '#141b2e']);
+    c.push(['t', 20, y + 15, sn, FONT, '#c8d2ee', 0]);
+    btn(c, 'system-restore', '恢复到此快照', W - 120, y + 1, 104, 20, false, function () {
+      var s4 = selSys();
+      if (!s4) { say('先选中要恢复的子系统'); return; }
+      var r2 = sys.systemCtl(s4.id, 'restore', SNAPDIR + '/' + sn);
+      say(r2 && r2.ok ? ('已把 ' + s4.name + ' 恢复到 ' + sn) : ('恢复失败：' + (r2 ? r2.err : '')));
+      refresh();
+    }, !!s2);
+    y += 24;
+  }
+
+  // 祖先
+  y += 6;
+  var anc = [];
+  for (var a = 0; a < ANC.length; a++) anc.push(ANC[a].name + '（第 ' + (ANC[a].depth + 1) + ' 层）');
+  c.push(['t', 14, y + 14, '上级系统：' + (anc.length ? anc.join(' → ') : '无（本系统是根系统）'), FONT, '#9aa7c7', 0]);
+  if (MSG && sys.time() - MSGT < 6) c.push(['t', 14, H - 10, MSG, FONT, '#7ee2a8', 0]);
+
+  sys.draw2d(VIEW, c);
+  sys.report('controls', CTRL.concat(BTN));
+  needDraw = false;
+}
+
+function onDown(ev) {
+  for (var i = 0; i < BTN.length; i++) {
+    var b = BTN[i];
+    if (ev.x >= b.x && ev.x < b.x + b.w && ev.y >= b.y && ev.y < b.y + b.h) { b.act(); return; }
+  }
+  for (var j = 0; j < CTRL.length; j++) {
+    var cc = CTRL[j];
+    if (cc.id === 'system-row' && ev.x >= cc.x && ev.x < cc.x + cc.w && ev.y >= cc.y && ev.y < cc.y + cc.h) {
+      for (var k = 0; k < LIST.length; k++) if (LIST[k].id === cc.sysId) SEL = k;
+      needDraw = true;
+      return;
+    }
+  }
+  FOCUS_INPUT = ev.x >= 96 && ev.x < 276 && ev.y >= 42 && ev.y < 66;
+  needDraw = true;
+}
+
+function onKey(ev) {
+  if (ev.type !== 'keydown') return;
+  if (ev.key === 'Escape') { FOCUS_INPUT = false; needDraw = true; return; }
+  if (!FOCUS_INPUT) {
+    if (ev.key === 'ArrowDown' && SEL < LIST.length - 1) { SEL++; needDraw = true; }
+    else if (ev.key === 'ArrowUp' && SEL > 0) { SEL--; needDraw = true; }
+    return;
+  }
+  if (ev.key === 'Enter') { newSystem(); return; }
+  if (ev.key === 'Backspace') { NEWNAME = NEWNAME.substring(0, NEWNAME.length - 1); needDraw = true; return; }
+  if (ev.key && ev.key.length === 1 && NEWNAME.length < 24) {
+    var ch = ev.key;
+    var okc = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch === '-' || ch === '_';
+    if (okc) { NEWNAME += ch; needDraw = true; }
+  }
+}
+
+sys.window('系统管理', 760, 470);
+refresh();
+while (true) {
+  var m = sys.recvTimeout(0.25);
+  if (m) {
+    var msg = m.msg;
+    if (msg.type === 'win') { WINID = msg.id; W = msg.w; H = msg.h; VIEW = msg.viewId; needDraw = true; }
+    else if (msg.type === 'resize') { W = msg.w; H = msg.h; needDraw = true; }
+    else if (msg.type === 'input') {
+      var ev = msg.ev;
+      if (ev.type === 'mousedown') onDown(ev);
+      else if (ev.type === 'keydown' || ev.type === 'keyup') onKey(ev);
+    } else if (msg.type === 'winClosed') { sys.exit(0); return; }
+  }
+  var sec = Math.floor(sys.time() * 2);
+  if (sec !== lastRefresh) { lastRefresh = sec; refresh(); }
+  if (needDraw) draw();
+}

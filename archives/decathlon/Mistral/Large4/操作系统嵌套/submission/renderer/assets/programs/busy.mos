@@ -1,0 +1,9 @@
+// busy.mos —— 预置持续计算程序：循环中不主动等待/让出，用于检验调度器抢占。
+// 修改下面的循环次数后重跑，行为随之改变。
+var x = 0;
+var i = 0;
+while (i < 200000) {
+  x = (x * 31 + 7) % 1000003;
+  i = i + 1;
+}
+K.send(arg.out, { type: "term", text: "busy 完成 x=" + str(x) + " i=" + str(i) + " t=" + str(K.time()) });

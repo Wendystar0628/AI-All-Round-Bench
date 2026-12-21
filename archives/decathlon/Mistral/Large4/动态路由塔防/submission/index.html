@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>网络安全攻防战 · 动态路由塔防</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="gl"></canvas>
+  <div id="ui"></div>
+
+  <!-- ============ 主菜单 ============ -->
+  <div id="screen-menu" class="screen">
+    <div class="menu-bg"></div>
+    <div class="menu-inner">
+      <div class="menu-logo">
+        <div class="logo-glyph"></div>
+        <h1>网络安全攻防战</h1>
+        <div class="logo-sub">NETWORK SECURITY TD · 汐域保卫战</div>
+      </div>
+      <div class="menu-buttons">
+        <button class="mbtn primary" id="btn-levels">开始作战</button>
+        <button class="mbtn" id="btn-demos">实战演示</button>
+        <button class="mbtn" id="btn-help">作战手册</button>
+        <button class="mbtn" id="btn-ency">图鉴</button>
+        <button class="mbtn" id="btn-settings">系统设置</button>
+      </div>
+      <div class="menu-foot">自治域「汐域」 · 守护进程在线 · v1.0</div>
+    </div>
+  </div>
+
+  <!-- ============ 关卡选择 ============ -->
+  <div id="screen-levels" class="screen hidden">
+    <div class="panel-page">
+      <h2 class="page-title">选择作战区域 <span class="page-title-en">SELECT THEATER</span></h2>
+      <div id="level-cards" class="level-cards"></div>
+      <div class="page-back"><button class="mbtn small" data-back>返回主菜单</button></div>
+    </div>
+  </div>
+
+  <!-- ============ 实战演示列表 ============ -->
+  <div id="screen-demos" class="screen hidden">
+    <div class="panel-page">
+      <h2 class="page-title">实战演示 <span class="page-title-en">LIVE DEMONSTRATIONS</span></h2>
+      <div id="demo-cards" class="level-cards"></div>
+      <div class="page-back"><button class="mbtn small" data-back>返回主菜单</button></div>
+    </div>
+  </div>
+
+  <!-- ============ 作战手册 / 图鉴 / 设置 共用页 ============ -->
+  <div id="screen-doc" class="screen hidden">
+    <div class="panel-page doc-page">
+      <h2 class="page-title" id="doc-title">作战手册</h2>
+      <div class="doc-tabs" id="doc-tabs"></div>
+      <div class="doc-body" id="doc-body"></div>
+      <div class="page-back"><button class="mbtn small" data-back>返回</button></div>
+    </div>
+  </div>
+
+  <!-- ============ 设置 ============ -->
+  <div id="screen-settings" class="screen hidden">
+    <div class="panel-page settings-page">
+      <h2 class="page-title">系统设置 <span class="page-title-en">SETTINGS</span></h2>
+      <div class="setting-row">
+        <label>音乐音量</label>
+        <input type="range" id="set-music" min="0" max="100" value="60">
+      </div>
+      <div class="setting-row">
+        <label>音效音量</label>
+        <input type="range" id="set-sfx" min="0" max="100" value="80">
+      </div>
+      <div class="setting-row">
+        <label>静音</label>
+        <button class="mbtn small" id="set-mute">开启静音</button>
+      </div>
+      <div class="page-back"><button class="mbtn small" data-back>返回</button></div>
+    </div>
+  </div>
+
+  <!-- ============ 游戏 HUD ============ -->
+  <div id="screen-game" class="hidden">
+    <div id="hud-top">
+      <div class="hud-group">
+        <div class="hud-item" id="hud-power" title="算力：随时间增长并回收消灭的敌人获得，用于部署塔与备份还原"><span class="hud-ico ico-power"></span><span id="hud-power-val">0</span></div>
+        <div class="hud-item" id="hud-intel" title="情报：通过波次、消灭重点威胁、守住隔离节点获得，用于隔离节点、分支与情报道具"><span class="hud-ico ico-intel"></span><span id="hud-intel-val">0</span></div>
+        <div class="hud-item" id="hud-core" title="中枢完整度：敌人进入出口时下降，归零则防线失守"><span class="hud-ico ico-core"></span><span id="hud-core-val">100</span><div class="core-bar"><div id="core-bar-fill"></div></div></div>
+        <div class="hud-item" id="hud-wave" title="当前波次"><span class="hud-ico ico-wave"></span><span id="hud-wave-val">0/14</span></div>
+      </div>
+      <div class="hud-group hud-right">
+        <button class="hbtn" id="btn-speed" title="切换游戏速度 (空格)">1×</button>
+        <button class="hbtn" id="btn-pause" title="暂停 / 继续 (P)">⏸</button>
+        <button class="hbtn" id="btn-view" title="回到默认视角 (Home)">🎥</button>
+        <button class="hbtn" id="btn-menu" title="返回菜单 (Esc)">☰</button>
+      </div>
+    </div>
+
+    <div id="hud-forecast" class="hud-side">
+      <div class="side-title">流量预报 <span>THREAT FEED</span></div>
+      <div id="forecast-list"></div>
+    </div>
+
+    <div id="hud-items"></div>
+
+    <div id="hud-deploy">
+      <div class="deploy-groups" id="deploy-groups"></div>
+    </div>
+
+    <div id="hud-select" class="hidden"></div>
+    <div id="hud-toast"></div>
+    <div id="hud-subtitle" class="hidden"></div>
+    <div id="demo-bar" class="hidden">
+      <span id="demo-bar-title"></span>
+      <button class="mbtn small" id="btn-demo-exit">退出演示</button>
+    </div>
+  </div>
+
+  <!-- ============ 结算 ============ -->
+  <div id="screen-settle" class="screen hidden">
+    <div class="panel-page settle-page">
+      <h2 class="page-title" id="settle-title">事件报告</h2>
+      <div id="settle-body" class="settle-body"></div>
+      <div class="settle-actions">
+        <button class="mbtn primary" id="btn-retry">重开本图</button>
+        <button class="mbtn" id="btn-to-levels">返回关卡选择</button>
+        <button class="mbtn" id="btn-to-menu">返回主菜单</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 战斗菜单 -->
+  <div id="modal-menu" class="modal hidden">
+    <div class="modal-box">
+      <h3>任务菜单</h3>
+      <button class="mbtn" id="btn-resume">继续作战</button>
+      <button class="mbtn" id="btn-restart">重开本图</button>
+      <button class="mbtn" id="btn-quit">返回关卡选择</button>
+    </div>
+  </div>
+
+  <!-- 确认框 -->
+  <div id="modal-confirm" class="modal hidden">
+    <div class="modal-box">
+      <h3 id="confirm-title">确认操作</h3>
+      <div id="confirm-text"></div>
+      <div class="modal-actions">
+        <button class="mbtn primary" id="confirm-yes">确认</button>
+        <button class="mbtn" id="confirm-no">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 演示用虚拟鼠标 -->
+  <div id="demo-cursor" class="hidden"><div class="dc-arrow"></div><div class="dc-ring"></div></div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

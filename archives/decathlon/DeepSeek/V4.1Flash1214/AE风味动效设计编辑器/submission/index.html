@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>炽字 · AE风味动效设计编辑器</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2314100d'/%3E%3Ctext x='32' y='45' font-size='36' text-anchor='middle' fill='%23ff8a45' font-family='serif'%3E火%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark"><span>炽</span></div>
+        <div class="brand-text">
+          <div class="brand-title">炽字 <span class="brand-en">FORGE MOTION</span></div>
+          <div class="brand-sub">AE 风味动效设计编辑器 · WebGL2</div>
+        </div>
+      </div>
+      <div class="top-project">
+        <span class="project-dot"></span>
+        <span id="topProjectName">锻字 · 十五秒示例</span>
+        <span class="project-tag" id="topProjectTag">示例工程</span>
+      </div>
+      <div class="top-actions">
+        <button class="tb-btn icon-only" id="btnUndo" title="撤销 (Ctrl+Z)">↶</button>
+        <button class="tb-btn icon-only" id="btnRedo" title="重做 (Ctrl+Y / Ctrl+Shift+Z)">↷</button>
+        <span class="tb-divider"></span>
+        <button class="tb-btn" id="btnSave" title="保存工程 (Ctrl+S)">保存</button>
+        <button class="tb-btn" id="btnOpen" title="打开工程 (Ctrl+O)">打开</button>
+        <button class="tb-btn ghost" id="btnDemo" title="重新载入示例">示例</button>
+        <button class="tb-btn ghost" id="btnHelp" title="快捷键与说明">?</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="left-panel" id="leftPanel"></aside>
+
+      <section class="center-col" id="centerCol">
+        <section class="viewer-panel" id="viewerPanel">
+          <div class="viewer-head">
+            <div class="viewer-breadcrumb">
+              <span class="comp-icon" id="viewerCompIcon"></span>
+              <span id="viewerCompName">主合成·锻字</span>
+              <span class="vc-meta" id="viewerCompMeta">1280×720 · 30fps · 15s</span>
+              <span class="vc-phase" id="viewerPhase">壹 · 写成</span>
+            </div>
+            <div class="transport" id="transport">
+              <button class="tp-btn" id="btnFirst" title="回到开头 (Home)">⏮</button>
+              <button class="tp-btn" id="btnPrevFrame" title="上一帧 (←)">◀</button>
+              <button class="tp-btn play" id="btnPlay" title="播放 / 暂停 (空格)">▶</button>
+              <button class="tp-btn" id="btnNextFrame" title="下一帧 (→)">▶</button>
+              <button class="tp-btn" id="btnPrevKey" title="上一个关键帧 (J)">◂◆</button>
+              <button class="tp-btn" id="btnNextKey" title="下一个关键帧 (K)">◆▸</button>
+              <button class="tp-btn" id="btnLoop" title="循环工作区">↻</button>
+              <span class="timecode" id="timecode">00:00:00:00</span>
+              <span class="time-sec" id="timeSec">0.00s</span>
+            </div>
+            <div class="viewer-toggles">
+              <button class="vt-btn active" id="btnToggleGizmo" title="辅助线 / 手柄">辅助线</button>
+              <button class="vt-btn" id="btnToggleGrid" title="构图网格">网格</button>
+              <span class="vc-zoom" id="canvasInfo">WebGL2</span>
+            </div>
+          </div>
+          <div class="stage-wrap" id="stageWrap">
+            <div class="stage" id="stage">
+              <canvas id="glCanvas"></canvas>
+              <svg id="overlay" xmlns="http://www.w3.org/2000/svg"></svg>
+              <div class="stage-hud hud-tl">
+                <span class="hud-rec"></span>
+                <span id="hudComp">主合成·锻字</span>
+                <span class="hud-sep">/</span>
+                <span id="hudTime">00:00:00:00</span>
+              </div>
+              <div class="stage-hud hud-tr" id="hudPhaseBox">
+                <span class="phase-index" id="hudPhaseIdx">01</span>
+                <span id="hudPhaseName">写成</span>
+              </div>
+              <div class="stage-hud hud-bl" id="hudHint">空格 播放 · F9 缓入缓出 · Ctrl+Shift+C 预合成</div>
+              <div class="stage-hud hud-br" id="hudInfo">WebGL2 · 5 次运动取样</div>
+              <div class="empty-state" id="emptyState">
+                <div class="empty-badge">空合成</div>
+                <div class="empty-title">从一张白纸开始</div>
+                <div class="empty-desc">使用左侧工具添加形状、文字或三维图层；也可以回到「锻字」示例查看完整工作流。</div>
+                <div class="empty-actions">
+                  <button class="primary-btn" data-add="rect">＋ 矩形</button>
+                  <button class="ghost-btn" data-add="text">＋ 文字</button>
+                  <button class="ghost-btn" data-demo-load>载入示例</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="dock" id="dock">
+          <div class="dock-head">
+            <div class="dock-tabs" id="dockTabs">
+              <button class="dock-tab active" data-tab="timeline">时间轴</button>
+              <button class="dock-tab" data-tab="curve">曲线</button>
+              <button class="dock-tab" data-tab="nodes">节点</button>
+              <div class="dock-tab-underline" id="dockUnderline"></div>
+            </div>
+            <div class="dock-controls" id="dockControls"></div>
+          </div>
+          <div class="dock-body" id="dockBody">
+            <div class="dock-view timeline-view" id="timelineView"></div>
+            <div class="dock-view curve-view" id="curveView" style="display:none"></div>
+            <div class="dock-view nodes-view" id="nodesView" style="display:none"></div>
+          </div>
+        </section>
+      </section>
+
+      <aside class="right-panel" id="rightPanel">
+        <div class="inspector" id="inspector"></div>
+      </aside>
+    </main>
+
+    <footer class="statusbar">
+      <div class="status-left">
+        <span class="status-pill" id="statusRenderMode">WebGL2</span>
+        <span id="statusMessage">就绪</span>
+      </div>
+      <div class="status-right" id="statusRight">空格 播放 · F9 缓入缓出 · Ctrl+Shift+C 预合成 · Ctrl+Z 撤销</div>
+    </footer>
+  </div>
+  <div id="toastHost"></div>
+  <div id="modalRoot"></div>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

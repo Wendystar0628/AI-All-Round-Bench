@@ -1,0 +1,452 @@
+// =====================================================================
+// 图表工作台 /Apps/charts.prog
+// ---------------------------------------------------------------------
+// 从上级系统（默认根系统）的电子表格显式建立实时数据连接：
+//   1. 选数据源系统 → 询问它打开了哪些工作簿；
+//   2. 选工作簿、矩形区域、标签列与数值列；
+//   3. 连接 → 源系统的表格程序把选区数据以副本发过来，之后每次修改都会推送更新。
+// 数据经系统服务跨层传递（sys.xsend / 数据连接服务），本程序不持有源工作簿对象。
+// 断开后保留最后的图表与数据；源工作簿关闭时会收到通知；连接可以重新建立。
+// 图表窗口可以投送到上级桌面（sys.proj）。
+// =====================================================================
+
+var ARGV = ARGS[0] || {};
+var W = 0, H = 0, VIEW = 0, WINID = 0;
+var BTN = [];
+var CTRL = [];
+var ANC = [];
+var SRC = '';
+var DOCS = [];
+var DOC = '';
+var RANGE = ARGV.range || 'A1:D4';
+var LABEL = ARGV.label || 'A';
+var VALUES = ARGV.values || 'D';
+var CONN = 'none';          // none | connecting | live | closed | restored
+var SUBID = '';
+var VERSION = 0;
+var LABELS = [];
+var SERIES = [];            // [{ name, values: [] }]
+var TYPE = 'bar';
+var HOVER = -1;
+var PROJ = null;
+var projTarget = '';
+var MSG = '', MSGT = 0;
+var needDraw = true;
+var FOCUS = '';             // 当前输入框：range / label / values
+var CACHE = '/Documents/chart-cache.json';
+var SRCNAME = '';
+var LASTDOC = '';
+
+var FONT = '12px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTB = 'bold 12px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTH = 'bold 14px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var FONTS = '11px "Microsoft YaHei UI","Microsoft YaHei",sans-serif';
+var COLORS = ['#4f8cff', '#7ee2a8', '#f0c674', '#ff8a80', '#b39ddb', '#4dd0e1'];
+
+function say(t) { MSG = t; MSGT = sys.time(); needDraw = true; }
+
+function btn(c, id, label, x, y, w, h, on, act, enabled) {
+  c.push(['rr', x, y, w, h, 5, on ? '#4f8cff' : (enabled === false ? '#2a3048' : '#2f3a5c')]);
+  c.push(['t', x + w / 2, y + h / 2 + 4, label, FONT, enabled === false ? '#6c7896' : '#ffffff', 1]);
+  if (enabled !== false) BTN.push({ id: id, label: label, x: x, y: y, w: w, h: h, act: act });
+}
+
+function isDigit(ch) { return ch >= '0' && ch <= '9'; }
+function colOf(a) {
+  var s = '';
+  for (var i = 0; i < a.length; i++) if (!isDigit(a.charAt(i))) s += a.charAt(i);
+  return s.toUpperCase();
+}
+function rowOf(a) {
+  var s = '';
+  for (var i = 0; i < a.length; i++) if (isDigit(a.charAt(i))) s += a.charAt(i);
+  return parseInt(s, 10);
+}
+function parseRange(r) {
+  var p = String(r).toUpperCase().split(':');
+  var a = p[0], b = p.length > 1 ? p[1] : p[0];
+  var c0 = colOf(a), r0 = rowOf(a), c1 = colOf(b), r1 = rowOf(b);
+  if (c0 > c1) { var t = c0; c0 = c1; c1 = t; }
+  if (r0 > r1) { var t2 = r0; r0 = r1; r1 = t2; }
+  return { c0: c0, c1: c1, r0: r0, r1: r1 };
+}
+function colIndex(s) {
+  var n = 0;
+  for (var i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64);
+  return n;
+}
+function colName(n) {
+  var s = '';
+  while (n > 0) { var m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
+  return s;
+}
+
+function valueCols() {
+  var out = [];
+  var parts = VALUES.split(',');
+  for (var i = 0; i < parts.length; i++) {
+    var p = '';
+    for (var k = 0; k < parts[i].length; k++) if (parts[i].charAt(k) !== ' ') p += parts[i].charAt(k);
+    p = p.toUpperCase();
+    if (p) out.push(p);
+  }
+  return out;
+}
+
+function rebuild(cells, docTitle) {
+  var R = parseRange(RANGE);
+  var cols = valueCols();
+  var head = R.r0;
+  // 第一行如果是文字表头，用作系列名
+  var firstIsText = false;
+  var probe = cells[LABEL.toUpperCase() + head];
+  if (typeof probe === 'string' && probe !== '') firstIsText = true;
+  var start = firstIsText ? R.r0 + 1 : R.r0;
+  LABELS = [];
+  SERIES = [];
+  for (var k = 0; k < cols.length; k++) {
+    SERIES.push({ name: firstIsText ? String(cells[cols[k] + head] || cols[k]) : cols[k], values: [] });
+  }
+  for (var r = start; r <= R.r1; r++) {
+    var lab = cells[LABEL.toUpperCase() + r];
+    LABELS.push(lab === undefined || lab === null ? ('第 ' + r + ' 行') : String(lab));
+    for (var j = 0; j < cols.length; j++) {
+      var v = cells[cols[j] + r];
+      SERIES[j].values.push(typeof v === 'number' ? v : (v === null || v === undefined ? 0 : Number(v) || 0));
+    }
+  }
+  if (docTitle) LASTDOC = docTitle;
+  needDraw = true;
+}
+
+function saveCache() {
+  var o = {
+    format: 'chart-cache-1', src: SRC, docId: DOC, range: RANGE, label: LABEL, values: VALUES,
+    labels: LABELS, series: SERIES, version: VERSION, type: TYPE, docTitle: LASTDOC
+  };
+  try { sys.write(CACHE, JSON.stringify(o)); } catch (e) { }
+}
+
+function loadCache() {
+  var r = sys.read(CACHE);
+  if (!r || !r.ok) return false;
+  try {
+    var o = JSON.parse(r.data);
+    if (!o || o.format !== 'chart-cache-1') return false;
+    DOC = o.docId || '';
+    RANGE = o.range || RANGE;
+    LABEL = o.label || LABEL;
+    VALUES = o.values || VALUES;
+    LABELS = o.labels || [];
+    SERIES = o.series || [];
+    VERSION = o.version || 0;
+    TYPE = o.type || 'bar';
+    LASTDOC = o.docTitle || '';
+    CONN = 'restored';
+    say('已从缓存恢复图表（版本 ' + VERSION + '），连接处于“已恢复，待重新连接”');
+    return true;
+  } catch (e) { return false; }
+}
+
+function askSources() {
+  if (!SRC) { say('没有可用的数据源系统'); return; }
+  sys.xsend(SRC, 0, { type: 'dataSources', pid: sys.self() });
+  say('正在向 ' + SRCNAME + ' 询问已打开的工作簿 …');
+}
+
+function connect() {
+  if (!SRC || !DOC) { say('先选数据源与工作簿'); return; }
+  CONN = 'connecting';
+  var cols = valueCols();
+  sys.xsend(SRC, 0, {
+    type: 'dataSub', pid: sys.self(), docId: DOC, range: RANGE,
+    label: LABEL.toUpperCase(), series: cols, docTitle: LASTDOC
+  });
+  say('已请求连接 ' + DOC + ' ' + RANGE + '（标签列 ' + LABEL.toUpperCase() + '，数值列 ' + cols.join('、') + '）');
+  needDraw = true;
+}
+
+function disconnect() {
+  if (SRC && SUBID) sys.xsend(SRC, 0, { type: 'dataUnsub', subId: SUBID, docId: DOC });
+  SUBID = '';
+  if (CONN === 'live' || CONN === 'connecting') CONN = 'closed';
+  say('已断开连接，保留最后的图表与数据');
+  needDraw = true;
+}
+
+function doProject() {
+  var idx = -1;
+  for (var i = 0; i < ANC.length; i++) if (ANC[i].id === projTarget) idx = i;
+  idx = (idx + 1) % ANC.length;
+  projTarget = ANC[idx].id;
+  if (PROJ) { sys.projClose(PROJ.id); PROJ = null; }
+  var r = sys.proj(projTarget, '图表 · ' + (LASTDOC || DOC), 620, 400);
+  if (r && r.ok) { PROJ = { id: r.id, viewId: r.viewId, target: projTarget }; say('已投送到 ' + projTarget); }
+  else say('投送失败');
+  needDraw = true;
+}
+
+function drawChart(c, x0, y0, w, h) {
+  c.push(['r', x0, y0, w, h, '#0b0f1a']);
+  var ml = 48, mr = 16, mt = 34, mb = 40;
+  var pw = Math.max(40, w - ml - mr), ph = Math.max(40, h - mt - mb);
+  var px = x0 + ml, py = y0 + mt;
+  var title = (LASTDOC || DOC || '未连接') + ' · ' + RANGE + ' · ' + (TYPE === 'bar' ? '分组柱状图' : '折线图');
+  c.push(['t', x0 + 12, y0 + 20, title, FONTB, '#e8ecf8', 0]);
+  var stateTxt = CONN === 'live' ? ('实时连接 · 版本 ' + VERSION) : (CONN === 'connecting' ? '连接中…' : (CONN === 'closed' ? '已断开（保留数据）' : (CONN === 'restored' ? '已恢复，待重新连接' : '未连接')));
+  c.push(['t', x0 + w - 12, y0 + 20, stateTxt, FONTS, CONN === 'live' ? '#7ee2a8' : '#f0c674', 2]);
+
+  if (!LABELS.length) {
+    c.push(['t', x0 + w / 2, y0 + h / 2, '还没有数据。选好数据源、工作簿与区域后点“连接”。', FONT, '#6c7896', 1]);
+    return;
+  }
+  var maxV = 0;
+  for (var s = 0; s < SERIES.length; s++) for (var i = 0; i < SERIES[s].values.length; i++) if (SERIES[s].values[i] > maxV) maxV = SERIES[s].values[i];
+  if (maxV <= 0) maxV = 1;
+  var nice = 1;
+  while (nice * 10 <= maxV) nice *= 10;
+  var top = Math.ceil(maxV / nice) * nice;
+  if (top <= 0) top = 1;
+  // 坐标轴与刻度
+  c.push(['l', px, py, px, py + ph, '#3a4668', 1]);
+  c.push(['l', px, py + ph, px + pw, py + ph, '#3a4668', 1]);
+  for (var g = 0; g <= 4; g++) {
+    var gy = py + ph - ph * g / 4;
+    c.push(['l', px, gy, px + pw, gy, '#1c2540', 1]);
+    c.push(['t', px - 6, gy + 4, String(Math.round(top * g / 4)), FONTS, '#9aa7c7', 2]);
+  }
+  var n = LABELS.length;
+  var gw = pw / n;
+  for (var k = 0; k < n; k++) {
+    var cx = px + gw * (k + 0.5);
+    c.push(['t', cx, py + ph + 16, LABELS[k], FONTS, HOVER === k ? '#ffffff' : '#c8d2ee', 1]);
+    if (HOVER === k) c.push(['r', px + gw * k, py, gw, ph, '#ffffff10']);
+  }
+  if (TYPE === 'bar') {
+    var bw = Math.max(4, Math.min(40, (gw - 12) / SERIES.length));
+    for (var s2 = 0; s2 < SERIES.length; s2++) {
+      for (var k2 = 0; k2 < n; k2++) {
+        var v = SERIES[s2].values[k2] || 0;
+        var bh = ph * v / top;
+        var bx = px + gw * k2 + (gw - bw * SERIES.length) / 2 + s2 * bw;
+        c.push(['r', bx, py + ph - bh, bw - 1, bh, COLORS[s2 % COLORS.length]]);
+        if (bh > 14) c.push(['t', bx + (bw - 1) / 2, py + ph - bh - 4, String(v), FONTS, '#e8ecf8', 1]);
+      }
+    }
+  } else {
+    for (var s3 = 0; s3 < SERIES.length; s3++) {
+      var pts = [];
+      for (var k3 = 0; k3 < n; k3++) {
+        var v2 = SERIES[s3].values[k3] || 0;
+        pts.push(px + gw * (k3 + 0.5));
+        pts.push(py + ph - ph * v2 / top);
+      }
+      c.push(['pl', pts, COLORS[s3 % COLORS.length], 2]);
+      for (var k4 = 0; k4 < n; k4++) {
+        var v3 = SERIES[s3].values[k4] || 0;
+        var cy = py + ph - ph * v3 / top;
+        c.push(['c', px + gw * (k4 + 0.5), cy, 3.5, COLORS[s3 % COLORS.length]]);
+        if (k4 === HOVER) c.push(['t', px + gw * (k4 + 0.5), cy - 8, String(v3), FONTS, '#ffffff', 1]);
+      }
+    }
+  }
+  // 图例
+  var lx = px + 6;
+  for (var s4 = 0; s4 < SERIES.length; s4++) {
+    c.push(['r', lx, y0 + 28, 10, 10, COLORS[s4 % COLORS.length]]);
+    c.push(['t', lx + 14, y0 + 37, SERIES[s4].name, FONTS, '#c8d2ee', 0]);
+    lx += 24 + SERIES[s4].name.length * 12;
+  }
+  if (HOVER >= 0 && HOVER < n) {
+    var hx = px + gw * HOVER + gw / 2;
+    var tip = LABELS[HOVER];
+    for (var s5 = 0; s5 < SERIES.length; s5++) tip += '  ' + SERIES[s5].name + ' ' + (SERIES[s5].values[HOVER] || 0);
+    var tw = Math.min(w - 20, tip.length * 11 + 16);
+    c.push(['rr', Math.max(x0 + 6, Math.min(hx - tw / 2, x0 + w - tw - 6)), py + 4, tw, 22, 5, '#000000cc']);
+    c.push(['t', Math.max(x0 + 14, Math.min(hx, x0 + w - tw)), py + 19, tip, FONTS, '#ffffff', 0]);
+  }
+}
+
+function draw() {
+  BTN = [];
+  CTRL = [];
+  var c = [];
+  c.push(['r', 0, 0, W, H, '#10141f']);
+  c.push(['t', 14, 22, '图表工作台', FONTH, '#e8ecf8', 0]);
+  c.push(['t', 92, 22, '数据源：' + (SRCNAME || '（无上级系统）') + (DOC ? (' · ' + DOC) : ''), FONT, '#9aa7c7', 0]);
+
+  // 第一行：数据源与工作簿
+  var y = 32, x = 10;
+  btn(c, 'chart-source', '数据源：' + (SRCNAME || '无'), x, y, 130, 24, false, function () {
+    var i = -1;
+    for (var k = 0; k < ANC.length; k++) if (ANC[k].id === SRC) i = k;
+    i = (i + 1) % Math.max(1, ANC.length);
+    if (!ANC.length) { say('本系统没有上级系统'); return; }
+    SRC = ANC[i].id; SRCNAME = ANC[i].name + '（第 ' + (ANC[i].depth + 1) + ' 层）';
+    DOCS = []; DOC = '';
+    askSources();
+    needDraw = true;
+  }, ANC.length > 0);
+  x += 136;
+  btn(c, 'chart-workbook', '工作簿：' + (DOC ? DOC.slice(DOC.lastIndexOf('/') + 1) : '（未选）'), x, y, 180, 24, false, function () {
+    if (!DOCS.length) { askSources(); return; }
+    var i = -1;
+    for (var k = 0; k < DOCS.length; k++) if (DOCS[k].docId === DOC) i = k;
+    i = (i + 1) % DOCS.length;
+    DOC = DOCS[i].docId;
+    LASTDOC = DOCS[i].title;
+    if (DOCS[i].usedRange) RANGE = DOCS[i].usedRange;
+    say('已选工作簿 ' + DOC + '，区域 ' + RANGE);
+    needDraw = true;
+  }, DOCS.length > 0);
+  x += 186;
+  btn(c, 'chart-ask', '刷新工作簿列表', x, y, 120, 24, false, askSources, !!SRC);
+
+  // 第二行：区域、标签列、数值列
+  y += 30;
+  x = 10;
+  var fields = [['chart-range-input', '区域', RANGE, 'range'], ['chart-label-input', '标签列', LABEL, 'label'], ['chart-value-input', '数值列', VALUES, 'values']];
+  for (var f = 0; f < fields.length; f++) {
+    var fd = fields[f];
+    var fw = f === 0 ? 110 : (f === 1 ? 74 : 120);
+    c.push(['t', x, y + 16, fd[1], FONT, '#9aa7c7', 0]);
+    x += fd[1].length * 12 + 6;
+    c.push(['r', x, y + 2, fw, 22, '#0b0f1a']);
+    c.push(['s', x, y + 2, fw, 22, FOCUS === fd[3] ? '#4f8cff' : '#3a4668', 1]);
+    c.push(['t', x + 6, y + 17, fd[2] + (FOCUS === fd[3] ? '▏' : ''), FONT, '#e8ecf8', 0]);
+    CTRL.push({ id: fd[0], label: fd[1], x: x, y: y + 2, w: fw, h: 22, win: WINID, field: fd[3] });
+    x += fw + 10;
+  }
+  btn(c, 'chart-connect', '连接', x, y + 2, 56, 22, CONN === 'live', connect, !!DOC);
+  x += 62;
+  btn(c, 'chart-disconnect', '断开', x, y + 2, 56, 22, false, disconnect, CONN === 'live' || CONN === 'connecting');
+  x += 62;
+  btn(c, 'chart-reconnect', '重新连接', x, y + 2, 76, 22, false, function () { SUBID = ''; connect(); }, !!DOC && CONN !== 'live');
+
+  // 第三行：图表类型与投送
+  y += 30;
+  x = 10;
+  btn(c, 'chart-type-bar', '柱状图', x, y, 70, 22, TYPE === 'bar', function () { TYPE = 'bar'; saveCache(); needDraw = true; });
+  x += 76;
+  btn(c, 'chart-type-line', '折线图', x, y, 70, 22, TYPE === 'line', function () { TYPE = 'line'; saveCache(); needDraw = true; });
+  x += 76;
+  btn(c, 'window-project', PROJ ? ('投送：' + projTarget) : '投送到上级桌面', x, y, 150, 22, !!PROJ, doProject, ANC.length > 0);
+
+  // 图表
+  var cy = y + 30;
+  drawChart(c, 10, cy, W - 20, H - cy - 26);
+  CTRL.push({ id: 'chart-canvas', label: '图表', x: 10, y: cy, w: W - 20, h: H - cy - 26, win: WINID });
+
+  c.push(['r', 0, H - 20, W, 20, '#161c2e']);
+  if (MSG && sys.time() - MSGT < 8) c.push(['t', 10, H - 6, MSG, FONTS, '#7ee2a8', 0]);
+  else c.push(['t', 10, H - 6, '数据经系统服务以副本跨层传递；版本只前进不后退。', FONTS, '#9aa7c7', 0]);
+
+  sys.draw2d(VIEW, c);
+  if (PROJ) {
+    var pc = [];
+    drawChart(pc, 0, 0, PROJ.w, PROJ.h - 24);
+    pc.push(['r', 0, PROJ.h - 24, PROJ.w, 24, '#161c2e']);
+    pc.push(['t', 8, PROJ.h - 8, '版本 ' + VERSION + ' · ' + (CONN === 'live' ? '实时' : '离线'), FONTS, '#9aa7c7', 0]);
+    sys.draw2d(PROJ.viewId, pc);
+  }
+  sys.report('controls', CTRL.concat(BTN));
+  sys.report('charts', [{
+    windowId: WINID, docId: DOC, range: RANGE, label: LABEL, series: valueCols(),
+    type: TYPE, state: CONN, version: VERSION, points: LABELS.length, source: SRC
+  }]);
+  needDraw = false;
+}
+
+function onDown(ev) {
+  for (var i = 0; i < BTN.length; i++) {
+    var b = BTN[i];
+    if (ev.x >= b.x && ev.x < b.x + b.w && ev.y >= b.y && ev.y < b.y + b.h) { b.act(); return; }
+  }
+  FOCUS = '';
+  for (var j = 0; j < CTRL.length; j++) {
+    var cc = CTRL[j];
+    if (cc.field && ev.x >= cc.x && ev.x < cc.x + cc.w && ev.y >= cc.y && ev.y < cc.y + cc.h) { FOCUS = cc.field; needDraw = true; return; }
+  }
+  // 悬停/选中反馈
+  var cv = null;
+  for (var k = 0; k < CTRL.length; k++) if (CTRL[k].id === 'chart-canvas') cv = CTRL[k];
+  if (cv && ev.x >= cv.x && ev.x < cv.x + cv.w && ev.y >= cv.y && ev.y < cv.y + cv.h && LABELS.length) {
+    var ml = 48, pw = cv.w - ml - 16;
+    var idx = Math.floor((ev.x - cv.x - ml) / (pw / LABELS.length));
+    HOVER = (idx >= 0 && idx < LABELS.length) ? idx : -1;
+    needDraw = true;
+  } else if (HOVER >= 0) { HOVER = -1; needDraw = true; }
+}
+
+function onKey(ev) {
+  if (ev.type !== 'keydown') return;
+  if (ev.key === 'Escape') { FOCUS = ''; needDraw = true; return; }
+  if (!FOCUS) return;
+  var cur = FOCUS === 'range' ? RANGE : (FOCUS === 'label' ? LABEL : VALUES);
+  if (ev.key === 'Backspace') cur = cur.substring(0, cur.length - 1);
+  else if (ev.key === 'Enter') { FOCUS = ''; }
+  else if (ev.key && ev.key.length === 1) cur += ev.key;
+  if (FOCUS === 'range') RANGE = cur.toUpperCase();
+  else if (FOCUS === 'label') LABEL = cur.toUpperCase();
+  else VALUES = cur.toUpperCase();
+  needDraw = true;
+}
+
+ANC = sys.ancestors() || [];
+if (ANC.length) {
+  // 默认选最上层（根系统）作为数据源
+  SRC = ANC[ANC.length - 1].id;
+  SRCNAME = ANC[ANC.length - 1].name + '（第 ' + (ANC[ANC.length - 1].depth + 1) + ' 层）';
+}
+if (ARGV.doc) DOC = ARGV.doc;
+sys.window('图表工作台', 820, 520);
+if (!loadCache() && SRC) askSources();
+while (true) {
+  var m = sys.recvTimeout(0.2);
+  if (m) {
+    var msg = m.msg;
+    if (msg.type === 'win') { WINID = msg.id; W = msg.w; H = msg.h; VIEW = msg.viewId; needDraw = true; }
+    else if (msg.type === 'resize') { W = msg.w; H = msg.h; needDraw = true; }
+    else if (msg.type === 'projResize') { if (PROJ) { PROJ.w = msg.w; PROJ.h = msg.h; needDraw = true; } }
+    else if (msg.type === 'input') {
+      var ev = msg.ev;
+      if (ev.type === 'mousedown') onDown(ev);
+      else if (ev.type === 'mousemove') onDown(ev);
+      else if (ev.type === 'keydown' || ev.type === 'keyup') onKey(ev);
+    } else if (msg.type === 'projInput') {
+      var e2 = msg.ev;
+      if (e2.type === 'resize') { if (PROJ) { PROJ.w = e2.w; PROJ.h = e2.h; needDraw = true; } }
+      else if (e2.type === 'mousedown' || e2.type === 'mousemove') onDown(e2);
+    } else if (msg.type === 'projClosed') {
+      if (PROJ && msg.projId === PROJ.id) { sys.projClose(PROJ.id); PROJ = null; say('投送窗口已关闭'); needDraw = true; }
+    } else if (msg.type === 'dataSourcesReply') {
+      DOCS = msg.docs || [];
+      if (DOCS.length && !DOC) { DOC = DOCS[0].docId; LASTDOC = DOCS[0].title; if (DOCS[0].usedRange) RANGE = DOCS[0].usedRange; }
+      say('数据源 ' + SRCNAME + ' 有 ' + DOCS.length + ' 个已打开的工作簿');
+      needDraw = true;
+    } else if (msg.type === 'dataUpdate') {
+      if (msg.docId && DOC && msg.docId !== DOC) continue;
+      if (msg.version <= VERSION) continue;          // 版本只前进不后退
+      VERSION = msg.version;
+      SUBID = msg.subId || SUBID;
+      CONN = 'live';
+      if (msg.docTitle) LASTDOC = msg.docTitle;
+      rebuild(msg.cells || {}, msg.docTitle);
+      saveCache();
+      say('收到更新：版本 ' + VERSION);
+    } else if (msg.type === 'sourceClosed') {
+      CONN = 'closed';
+      SUBID = '';
+      say('数据源已关闭：' + (msg.title || msg.docId) + '。保留已接收的数据，可重新连接。');
+      needDraw = true;
+    } else if (msg.type === 'conn') {
+      say('数据连接状态：' + msg.state);
+    } else if (msg.type === 'winClosed') {
+      if (PROJ) sys.projClose(PROJ.id);
+      saveCache();
+      sys.exit(0);
+      return;
+    }
+  }
+  if (needDraw) draw();
+}

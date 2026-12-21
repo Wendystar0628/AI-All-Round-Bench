@@ -1,0 +1,68 @@
+// =====================================================================
+// 飞控进程 /Apps/flightctl.prog
+// ---------------------------------------------------------------------
+// 排演中的直升机是不稳定的被控对象：没有控制输入就会失去姿态。
+// 本程序经系统接口读取带时间戳的传感器值（sys.sensor），写入总距与舵面（sys.actuate）。
+// 控制量保持到下一次写入，错过周期的控制不补发。
+// 它和其他进程一样竞争执行预算：预算不足时控制周期变长，机体抖动、发散直至坠毁。
+// 可以在编辑器里修改本文件后重新开始排演。
+// =====================================================================
+
+var ARGV = ARGS[0] || {};
+var PERIOD = 1 / 60;
+var targetAlt = ARGV.alt === undefined ? 14 : ARGV.alt;
+var targetYaw = ARGV.yaw || 0;
+var targetX = ARGV.x || 0;
+var targetZ = ARGV.z || 0;
+var integ = 0;
+
+function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+function control(s) {
+  // 高度控制：总距
+  var eAlt = targetAlt - s.alt;
+  integ = clamp(integ + eAlt * PERIOD * 0.03, -0.25, 0.25);
+  var c = 0.6 + eAlt * 0.05 - s.vy * 0.07 + integ;
+
+  // 水平位置：换算到机体系（机头方向与机体 +X 方向）
+  var cy = Math.cos(s.yaw), sy = Math.sin(s.yaw);
+  var dx = targetX - s.x, dz = targetZ - s.z;
+  var fwd = dx * sy + dz * cy;
+  var side = dx * cy - dz * sy;
+  var vf = s.vx * sy + s.vz * cy;
+  var vs = s.vx * cy - s.vz * sy;
+
+  // 期望的机头下俯量与侧倾量
+  var wantDown = clamp(fwd * 0.05, -0.3, 0.3) - clamp(vf * 0.04, -0.2, 0.2);
+  var wantSide = clamp(side * 0.05, -0.3, 0.3) - clamp(vs * 0.04, -0.2, 0.2);
+  var p = (wantDown - (-s.pitch)) * 1.8;
+  var r = (wantSide - s.roll) * 1.8;
+
+  // 航向
+  var ey = targetYaw - s.yaw;
+  while (ey > 3.14159) ey -= 6.28318;
+  while (ey < -3.14159) ey += 6.28318;
+  var y = clamp(-ey * 1.2, -0.6, 0.6);
+
+  sys.actuate(clamp(c, 0, 1), clamp(p, -0.7, 0.7), clamp(r, -0.7, 0.7), y);
+}
+
+function main() {
+  while (true) {
+    var m = sys.recvTimeout(0.02);
+    if (m) {
+      var msg = m.msg;
+      if (msg.type === 'target') {
+        if (msg.alt !== undefined) targetAlt = msg.alt;
+        if (msg.yaw !== undefined) targetYaw = msg.yaw;
+        if (msg.x !== undefined) targetX = msg.x;
+        if (msg.z !== undefined) targetZ = msg.z;
+      } else if (msg.type === 'quit') { sys.exit(0); return; }
+    }
+    var s = sys.sensor();
+    if (s) control(s);
+    sys.sleep(PERIOD);
+  }
+}
+
+main();
