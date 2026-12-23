@@ -1,0 +1,491 @@
+// ============================================================
+//  文件管理器（子系统程序）。排列规则见 sortKey，改写后关闭重开即可生效。
+// ============================================================
+import "/System/lib/app.ns";
+
+var PATH = "/Documents";
+var ITEMS = [];
+var SEL = {};            // 路径 → true
+var ANCHOR = "";
+var BACK = [];
+var SCROLL = 0;
+var SORT = "name";       // name | type | size | time
+var DESC = false;
+var CLIP = [];           // 已复制的路径
+var CUT = false;
+var STATUS = "";
+var PRESS = null;        // 按下位置，用于开始拖动
+var DROP_DIR = "";
+var PENDING = null;      // 等待确认的操作
+var ROW = 24;
+var SIDE = 112;
+var LIST_TOP = 90;
+
+var PLACES = [["/Desktop", "桌面", "systems"], ["/Documents", "文档", "text"], ["/Downloads", "下载", "import"],
+  ["/Demo", "演示场景", "helicopter"], ["/Programs", "程序", "code"], ["/Snapshots", "快照", "snapshot"],
+  ["/System", "系统", "kernel"], ["/Trash", "回收站", "trash"], ["/", "根目录", "disk"]];
+
+// ———— 排列规则 ————
+// 返回用于排序的字符串键。默认文件夹在前，再按所选列排列。
+function sortKey(e) {
+  var group = e.dir ? "0" : "1";
+  if (SORT === "size") { return group + str(e.size).padStart(12, "0") + e.name.toLowerCase(); }
+  if (SORT === "time") { return group + str(e.mtime === null ? 0 : int(e.mtime)).padStart(16, "0") + e.name.toLowerCase(); }
+  if (SORT === "type") { return group + extName(e.path) + " " + e.name.toLowerCase(); }
+  return group + e.name.toLowerCase();
+}
+
+function sortEntries(list) {
+  var keys2 = [];
+  var map = {};
+  for (var i = 0; i < list.length; i++) {
+    var k = sortKey(list[i]) + "\n" + str(i).padStart(6, "0");
+    keys2.push(k);
+    map[k] = list[i];
+  }
+  keys2.sort();
+  if (DESC) { keys2.reverse(); }
+  var out = [];
+  for (var key of keys2) { out.push(map[key]); }
+  return out;
+}
+
+function main(args) {
+  if (args !== null && args.path !== null) { PATH = args.path; }
+  openWin("文件管理器", "files", "files", 620, 400);
+  sys("fs.watch");
+  load();
+  runLoop(onMessage, draw, 1000, null);
+}
+
+function load() {
+  var list = sys("fs.list", PATH);
+  if (list === null) { PATH = "/"; list = sys("fs.list", PATH); }
+  ITEMS = sortEntries(list);
+  var keep = {};
+  for (var e of ITEMS) { if (has(SEL, e.path)) { keep[e.path] = true; } }
+  SEL = keep;
+  setTitle(WIN, "文件管理器 · " + (PATH === "/" ? "根目录" : baseName(PATH)));
+  DIRTY = true;
+}
+
+function go(p) {
+  if (sys("fs.list", p) === null) { toast("无法打开", p + " 不是文件夹", "error"); return; }
+  if (p !== PATH) { BACK.push(PATH); }
+  PATH = p;
+  SEL = {};
+  SCROLL = 0;
+  load();
+}
+
+function inTrash() { return PATH === "/Trash" || PATH.indexOf("/Trash/") === 0; }
+function selected() { return keys(SEL); }
+
+function typeName(e) {
+  if (e.dir) { return "文件夹"; }
+  var x = extName(e.path);
+  if (x === "ns") { return "程序"; }
+  if (x === "scene") { return "场景"; }
+  if (x === "snap") { return "快照"; }
+  if (x === "sheet") { return "工作簿"; }
+  if (x === "record") { return "飞行记录"; }
+  if (x === "txt" || x === "md" || x === "json") { return "文本"; }
+  return "文件";
+}
+
+// ———————————————— 绘制 ————————————————
+function draw() {
+  var d = dNew();
+  dRect(d, 0, 0, W, H, "#ffffff", 0);
+  // 导航条
+  dRect(d, 0, 0, W, 34, "#fbfbfe", 0);
+  dButton(d, "back", 6, 4, 28, 26, "", {icon: "back", disabled: BACK.length === 0, hover: HOVER, testid: "files-back"});
+  dButton(d, "up", 38, 4, 28, 26, "", {icon: "up", disabled: PATH === "/", hover: HOVER, testid: "files-up"});
+  var pw = Math.max(80, W - 72 - 196);
+  dRect(d, 72, 4, pw, 26, "#ffffff", 6);
+  dStroke(d, 72, 4, pw, 26, THEME.line, 6, 1);
+  dText(d, 80, 17, PATH, THEME.text, 13, 400, "left", pw - 14, true);
+  d.c.push(["h", "files-path", 72, 4, pw, 26, PATH, {"data-value": PATH}]);
+  var bx = 76 + pw;
+  dButton(d, "newfile", bx, 4, 92, 26, "新建文件", {icon: "plus", hover: HOVER, testid: "files-new-file"});
+  dButton(d, "newfolder", bx + 96, 4, 92, 26, "新建夹", {icon: "folder", hover: HOVER, testid: "files-new-folder"});
+  // 操作条
+  dRect(d, 0, 34, W, 32, "#fbfbfe", 0);
+  dLine(d, 0, 65, W, 65, THEME.line, 1);
+  var n = selected().length;
+  var tools = [["open", "打开", "open", n === 0, "files-open"], ["copy", "复制", "file", n === 0, "files-copy"],
+    ["cut", "剪切", "editor", n === 0, "files-cut"], ["paste", "粘贴", "clipboard", CLIP.length === 0 || inTrash(), "files-paste"],
+    ["rename", "改名", "text", n !== 1 || inTrash(), "files-rename"], ["delete", inTrash() ? "彻底删除" : "删除", "trash", n === 0, "files-delete"]];
+  if (inTrash()) {
+    tools.push(["restore", "还原", "restore", n === 0, "files-restore"]);
+    tools.push(["empty", "清空", "trash", ITEMS.length === 0, "files-empty"]);
+  }
+  var tx = 6;
+  var tw = Math.min(78, Math.floor((W - 12) / tools.length) - 3);
+  for (var t of tools) {
+    dButton(d, t[0], tx, 37, tw, 25, tw > 56 ? t[1] : "", {icon: t[2], disabled: t[3], hover: HOVER, testid: t[4], label: t[1]});
+    tx += tw + 3;
+  }
+  drawSide(d);
+  drawList(d);
+  // 状态栏
+  dRect(d, 0, H - 22, W, 22, "#fbfbfe", 0);
+  dLine(d, 0, H - 22, W, H - 22, THEME.line, 1);
+  var use = sys("fs.usage");
+  var s = str(ITEMS.length) + " 个项目" + (n > 0 ? "，已选 " + n + " 个" : "") + "　·　" + SYSNAME + " 存储 " + fmtBytes(use.used) + " / " + fmtBytes(use.quota);
+  if (STATUS !== "") { s = STATUS; }
+  dText(d, 10, H - 11, s, THEME.dim, 11, 400, "left", W - 20);
+  return d;
+}
+
+function drawSide(d) {
+  dRect(d, 0, 66, SIDE, H - 88, "#eef0f7", 0);
+  var y = 70;
+  for (var p of PLACES) {
+    if (y + 24 > H - 22) { break; }
+    var on = PATH === p[0];
+    var hid = "place:" + p[0];
+    if (on) { dRect(d, 4, y, SIDE - 8, 24, alpha(ACCENT, 0.18), 6); }
+    else if (HOVER === hid || DROP_DIR === p[0]) { dRect(d, 4, y, SIDE - 8, 24, "#e0e3f0", 6); }
+    dIcon(d, p[2], 11, y + 5, 14, ACCENT);
+    dText(d, 31, y + 12, p[1], THEME.text, 12, on ? 700 : 400, "left", SIDE - 36);
+    dHit(d, hid, 4, y, SIDE - 8, 24, "files-nav", p[1], {"data-file-path": p[0]});
+    y += 25;
+  }
+}
+
+function columns() {
+  var cw = W - SIDE;
+  var cols = [["name", "名称", SIDE + 8]];
+  if (cw > 250) { cols.push(["type", "类型", W - (cw > 420 ? 232 : 72)]); }
+  if (cw > 420) { cols.push(["size", "大小", W - 162]); cols.push(["time", "修改时间", W - 90]); }
+  return cols;
+}
+
+function drawList(d) {
+  var cols = columns();
+  dRect(d, SIDE, 66, W - SIDE, 24, "#ffffff", 0);
+  dLine(d, SIDE, 89, W, 89, THEME.line, 1);
+  for (var i = 0; i < cols.length; i++) {
+    var c = cols[i];
+    var right = i + 1 < cols.length ? cols[i + 1][2] : W;
+    var label = c[1] + (SORT === c[0] ? (DESC ? " ▼" : " ▲") : "");
+    dText(d, c[2], 78, label, THEME.dim, 11, 600);
+    dHit(d, "sort:" + c[0], c[2] - 4, 68, right - c[2], 20, "files-sort", c[1], {"data-value": c[0]});
+  }
+  var viewH = H - LIST_TOP - 22;
+  var total = ITEMS.length * ROW;
+  SCROLL = clamp(SCROLL, 0, Math.max(0, total - viewH));
+  dClip(d, SIDE, LIST_TOP, W - SIDE, viewH);
+  d.c.push(["h", "files-list", SIDE, LIST_TOP, W - SIDE, viewH, "文件列表", {"data-passive": "true"}]);
+  var first = Math.floor(SCROLL / ROW);
+  for (var k = first; k < ITEMS.length; k++) {
+    var y = LIST_TOP + k * ROW - SCROLL;
+    if (y > LIST_TOP + viewH) { break; }
+    var e = ITEMS[k];
+    var on = has(SEL, e.path);
+    var hid = "item:" + e.path;
+    if (on) { dRect(d, SIDE + 2, y, W - SIDE - 4, ROW, alpha(ACCENT, 0.2), 4); }
+    else if (HOVER === hid || DROP_DIR === e.path) { dRect(d, SIDE + 2, y, W - SIDE - 4, ROW, "#f0f2f9", 4); }
+    dIcon(d, iconForPath(e.path, e.dir), SIDE + 8, y + 4, 16, ACCENT);
+    var nameRight = cols.length > 1 ? cols[1][2] : W;
+    dText(d, SIDE + 30, y + 12, e.name, THEME.text, 12, 400, "left", nameRight - SIDE - 38);
+    for (var j = 1; j < cols.length; j++) {
+      var v = cols[j][0] === "type" ? typeName(e) : (cols[j][0] === "size" ? (e.dir ? "" : fmtBytes(e.size)) : (e.mtime === null ? "" : clockText(e.mtime)));
+      dText(d, cols[j][2], y + 12, v, THEME.dim, 11, 400, "left", 72);
+    }
+    dHit(d, hid, SIDE, y, W - SIDE, ROW, "files-item", e.name, {"data-file-path": e.path, "aria-selected": on ? "true" : "false"});
+  }
+  if (ITEMS.length === 0) { dText(d, SIDE + (W - SIDE) / 2, LIST_TOP + 40, "这个文件夹是空的", THEME.faint, 13, 400, "center"); }
+  dUnclip(d);
+  dScrollbar(d, W - 9, LIST_TOP, viewH, total, viewH, SCROLL);
+}
+
+// ———————————————— 操作 ————————————————
+function uniqueName(dir, name) {
+  if (sys("fs.stat", joinPath(dir, name)) === null) { return name; }
+  var i = name.lastIndexOf(".");
+  var stem = i > 0 ? name.slice(0, i) : name;
+  var ext = i > 0 ? name.slice(i) : "";
+  var n = 2;
+  while (sys("fs.stat", joinPath(dir, stem + " (" + n + ")" + ext)) !== null) { n += 1; }
+  return stem + " (" + n + ")" + ext;
+}
+
+function report(r, what) {
+  if (r !== true && r !== null && r.err !== null) { toast(what + "失败", r.err, "error"); return false; }
+  return true;
+}
+
+function openPath(p) {
+  var st = sys("fs.stat", p);
+  if (st === null) { return; }
+  if (st.dir) { go(p); return; }
+  var x = extName(p);
+  if (x === "scene" || x === "record") { sys("spawn", "/System/apps/player.ns", {open: p}); return; }
+  if (x === "snap") {
+    PENDING = {path: p};
+    showDialog(WIN, "fork", "系统快照", "从 " + baseName(p) + " 分叉出一个新的子系统？", null, okCancel("分叉", false));
+    return;
+  }
+  sys("spawn", "/System/apps/editor.ns", {open: p});
+}
+
+function doOpen() {
+  for (var p of selected()) {
+    var st = sys("fs.stat", p);
+    if (st !== null && st.dir) { go(p); return; }
+    openPath(p);
+  }
+}
+
+function paste() {
+  for (var p of CLIP) {
+    if (sys("fs.stat", p) === null) { toast("粘贴失败", baseName(p) + " 已不存在", "error"); continue; }
+    var target = joinPath(PATH, uniqueName(PATH, baseName(p)));
+    var r = CUT ? sys("fs.rename", p, target) : sys("fs.copy", p, target);
+    report(r, "粘贴");
+  }
+  if (CUT) { CLIP = []; }
+  load();
+}
+
+function removeSelected() {
+  var list = selected();
+  if (list.length === 0) { return; }
+  if (inTrash()) {
+    PENDING = {paths: list};
+    showDialog(WIN, "purge", "永久删除", "将永久删除 " + list.length + " 个项目，无法撤销。", null, okCancel("删除", true));
+    return;
+  }
+  for (var p of list) { report(sys("fs.remove", p), "删除"); }
+  SEL = {};
+  load();
+}
+
+function restoreSelected() {
+  for (var p of selected()) {
+    var name = baseName(p);
+    var target = joinPath("/Documents", uniqueName("/Documents", name));
+    report(sys("fs.rename", p, target), "还原");
+    toast("已还原", target, "ok");
+  }
+  SEL = {};
+  load();
+}
+
+function act(id) {
+  STATUS = "";
+  var list = selected();
+  if (id === "back") { if (BACK.length > 0) { PATH = BACK.pop(); SEL = {}; SCROLL = 0; load(); } }
+  else if (id === "up") { go(parentPath(PATH)); }
+  else if (id === "newfile") { showDialog(WIN, "newfile", "新建文本文件", "位置：" + PATH, uniqueName(PATH, "新建文件.txt"), okCancel("创建", false)); }
+  else if (id === "newfolder") { showDialog(WIN, "newfolder", "新建文件夹", "位置：" + PATH, uniqueName(PATH, "新建文件夹"), okCancel("创建", false)); }
+  else if (id === "open") { doOpen(); }
+  else if (id === "copy") { CLIP = list; CUT = false; STATUS = "已复制 " + list.length + " 个项目"; DIRTY = true; }
+  else if (id === "cut") { CLIP = list; CUT = true; STATUS = "已剪切 " + list.length + " 个项目"; DIRTY = true; }
+  else if (id === "paste") { paste(); }
+  else if (id === "rename") { if (list.length === 1) { PENDING = {path: list[0]}; showDialog(WIN, "rename", "重命名", "新名称", baseName(list[0]), okCancel("确定", false)); } }
+  else if (id === "delete") { removeSelected(); }
+  else if (id === "restore") { restoreSelected(); }
+  else if (id === "empty") { PENDING = null; showDialog(WIN, "empty", "清空回收站", "永久删除回收站中的全部内容？", null, okCancel("清空", true)); }
+}
+
+function onDialog(d) {
+  if (d.button !== "ok") { PENDING = null; return; }
+  if (d.id === "newfile" || d.id === "newfolder") {
+    var name = d.value.trim();
+    if (name === "" || name.indexOf("/") >= 0) { toast("无法创建", "名称不能为空，也不能包含 /", "error"); return; }
+    var p = joinPath(PATH, name);
+    if (sys("fs.stat", p) !== null) { toast("无法创建", "已存在同名项目", "error"); return; }
+    if (report(d.id === "newfile" ? sys("fs.write", p, "") : sys("fs.mkdir", p), "创建")) { SEL = {}; SEL[p] = true; }
+  } else if (d.id === "rename") {
+    var to = joinPath(parentPath(PENDING.path), d.value.trim());
+    if (to !== PENDING.path) {
+      if (sys("fs.stat", to) !== null) { toast("重命名失败", "已存在同名项目", "error"); }
+      else { report(sys("fs.rename", PENDING.path, to), "重命名"); }
+    }
+  } else if (d.id === "purge") {
+    for (var x of PENDING.paths) { report(sys("fs.remove", x, true), "删除"); }
+  } else if (d.id === "empty") {
+    for (var e of sys("fs.list", "/Trash")) { sys("fs.remove", e.path, true); }
+  } else if (d.id === "fork") {
+    var r = sys("child.fork", PENDING.path);
+    if (r.name !== null) { toast("已分叉", "新子系统 " + r.name, "ok"); } else { toast("分叉失败", r.err, "error"); }
+  } else if (d.id === "overwrite") {
+    writeFiles(PENDING.files, PENDING.dir);
+  }
+  PENDING = null;
+  SEL = d.id === "newfile" || d.id === "newfolder" ? SEL : {};
+  load();
+}
+
+// ———————————————— 拖放 ————————————————
+function collect(paths) {
+  var out = [];
+  for (var p of paths) {
+    var st = sys("fs.stat", p);
+    if (st === null) { continue; }
+    if (!st.dir) { out.push({name: st.name, content: sys("fs.read", p), dir: false}); continue; }
+    out.push({name: st.name, content: "", dir: true});
+    var queue = [[p, st.name]];
+    while (queue.length > 0) {
+      var cur = queue.shift();
+      for (var e of sys("fs.list", cur[0])) {
+        var rel = cur[1] + "/" + e.name;
+        if (e.dir) { out.push({name: rel, content: "", dir: true}); queue.push([e.path, rel]); }
+        else { out.push({name: rel, content: sys("fs.read", e.path), dir: false}); }
+      }
+    }
+  }
+  return out;
+}
+
+function dropTarget(x, y) {
+  var h = hitTest(D, x, y);
+  if (h !== null && h.id.indexOf("place:") === 0) { return h.id.slice(6); }
+  if (h !== null && h.id.indexOf("item:") === 0) {
+    var p = h.id.slice(5);
+    var st = sys("fs.stat", p);
+    if (st !== null && st.dir) { return p; }
+  }
+  return PATH;
+}
+
+function onDnd(d) {
+  var dir = dropTarget(d.x, d.y);
+  if (d.kind !== "up") {
+    if (dir !== DROP_DIR) { DROP_DIR = dir; DIRTY = true; }
+    sys("up.async", "dnd.target", {text: SYSNAME + " · " + dir, ok: true});
+    return;
+  }
+  DROP_DIR = "";
+  DIRTY = true;
+  var clash = [];
+  for (var f of d.files) {
+    if (!f.dir && sys("fs.stat", joinPath(dir, f.name)) !== null) { clash.push(f.name); }
+  }
+  if (clash.length > 0) {
+    PENDING = {files: d.files, dir: dir};
+    showDialog(WIN, "overwrite", "文件已存在", clash.join("、") + " 已在 " + dir + " 中。要覆盖吗？", null, okCancel("覆盖", true));
+    return;
+  }
+  writeFiles(d.files, dir);
+  load();
+}
+
+function writeFiles(files, dir) {
+  var n = 0;
+  for (var f of files) {
+    var p = joinPath(dir, f.name);
+    if (f.dir) { if (sys("fs.stat", p) === null) { sys("fs.mkdir", p); } continue; }
+    var r = sys("fs.write", p, f.content);
+    if (r === true) { n += 1; } else { toast("传递失败", f.name + "：" + r.err, "error"); }
+  }
+  if (n > 0) { toast("文件已接收", n + " 个文件复制到 " + SYSNAME + " " + dir, "ok"); }
+}
+
+// ———————————————— 事件 ————————————————
+function onMessage(m) {
+  var d = m.data;
+  if (m.from === 0) {
+    if (d.type === "fs" && (parentPath(d.path) === PATH || d.path === PATH)) { load(); }
+    else if (d.type === "restored") { load(); }
+    return;
+  }
+  if (baseMessage(m, null)) { return; }
+  if (d.type === "pointer") { onPointer(d); }
+  else if (d.type === "key") { onKey(d); }
+  else if (d.type === "dialog") { onDialog(d); }
+  else if (d.type === "menu") { act(d.id); }
+  else if (d.type === "dnd") { onDnd(d); }
+}
+
+function onPointer(ev) {
+  trackHover(ev);
+  if (ev.kind === "wheel") { SCROLL += ev.dy > 0 ? ROW * 3 : -ROW * 3; DIRTY = true; return; }
+  if (ev.kind === "up") { PRESS = null; return; }
+  if (ev.kind === "move") {
+    if (PRESS !== null && ev.buttons > 0 && Math.abs(ev.x - PRESS.x) + Math.abs(ev.y - PRESS.y) > 7) {
+      PRESS = null;
+      var files = collect(selected());
+      if (files.length > 0) {
+        sys("send", WMPID, {op: "dnd"});
+        sys("up.async", "dnd.begin", {files: files});
+      }
+    }
+    return;
+  }
+  if (ev.kind !== "down") { return; }
+  var h = hitTest(D, ev.x, ev.y);
+  if (h === null) {
+    SEL = {};
+    DIRTY = true;
+    if (ev.button === 2 && ev.x > SIDE && ev.y > LIST_TOP) {
+      showMenu(WIN, ev.x, ev.y, [{id: "newfile", label: "新建文本文件"}, {id: "newfolder", label: "新建文件夹"},
+        {id: "paste", label: "粘贴", disabled: CLIP.length === 0}]);
+    }
+    return;
+  }
+  var id = h.id;
+  if (id.indexOf("place:") === 0) { go(id.slice(6)); return; }
+  if (id.indexOf("sort:") === 0) {
+    var k = id.slice(5);
+    if (SORT === k) { DESC = !DESC; } else { SORT = k; DESC = false; }
+    load();
+    return;
+  }
+  if (id.indexOf("item:") === 0) {
+    var p = id.slice(5);
+    STATUS = "";
+    if (ev.ctrl === true) {
+      if (has(SEL, p)) { remove(SEL, p); } else { SEL[p] = true; }
+      ANCHOR = p;
+    } else if (ev.shift === true && ANCHOR !== "") {
+      var a = -1;
+      var b = -1;
+      for (var i = 0; i < ITEMS.length; i++) { if (ITEMS[i].path === ANCHOR) { a = i; } if (ITEMS[i].path === p) { b = i; } }
+      SEL = {};
+      for (var j = Math.min(a, b); j <= Math.max(a, b); j++) { if (j >= 0) { SEL[ITEMS[j].path] = true; } }
+    } else if (!has(SEL, p)) {
+      SEL = {};
+      SEL[p] = true;
+      ANCHOR = p;
+    }
+    DIRTY = true;
+    if (ev.button === 2) {
+      var items = [{id: "open", label: "打开"}, {id: "copy", label: "复制"}, {id: "cut", label: "剪切"}];
+      if (inTrash()) { items.push({id: "restore", label: "还原"}); }
+      else { items.push({id: "rename", label: "重命名", disabled: selected().length !== 1}); }
+      items.push({id: "delete", label: inTrash() ? "永久删除" : "移到回收站"});
+      showMenu(WIN, ev.x, ev.y, items);
+      return;
+    }
+    if (ev.count >= 2) { openPath(p); return; }
+    PRESS = {x: ev.x, y: ev.y};
+    return;
+  }
+  act(id);
+}
+
+function onKey(ev) {
+  var k = ev.key;
+  if (ev.ctrl === true && (k === "c" || k === "C")) { act("copy"); }
+  else if (ev.ctrl === true && (k === "x" || k === "X")) { act("cut"); }
+  else if (ev.ctrl === true && (k === "v" || k === "V")) { act("paste"); }
+  else if (ev.ctrl === true && (k === "a" || k === "A")) { SEL = {}; for (var e of ITEMS) { SEL[e.path] = true; } DIRTY = true; }
+  else if (k === "Delete") { removeSelected(); }
+  else if (k === "Enter") { doOpen(); }
+  else if (k === "F2") { act("rename"); }
+  else if (k === "Backspace") { act("up"); }
+  else if (k === "ArrowDown" || k === "ArrowUp") {
+    var list = selected();
+    var at = -1;
+    for (var i = 0; i < ITEMS.length; i++) { if (list.length > 0 && ITEMS[i].path === list[list.length - 1]) { at = i; } }
+    var next = clamp(at + (k === "ArrowDown" ? 1 : -1), 0, ITEMS.length - 1);
+    if (ITEMS.length > 0) { SEL = {}; SEL[ITEMS[next].path] = true; DIRTY = true; }
+    var y = next * ROW;
+    if (y < SCROLL) { SCROLL = y; }
+    if (y + ROW > SCROLL + (H - LIST_TOP - 22)) { SCROLL = y + ROW - (H - LIST_TOP - 22); }
+  }
+}

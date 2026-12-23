@@ -1,0 +1,1384 @@
+// ============================================================
+//  子系统内核（NovaScript）。
+//  父系统把这份程序作为“承载进程”执行；本系统的进程表、调度、等待与唤醒、
+//  消息投递、文件系统、系统调用分发，以及直属子系统的承载，全部在这里。
+//  在父系统里修改本文件并重启对应子系统，新的规则立即生效。
+//
+//  启动参数 args = {disk, name, level, w, h, budget, memory, storage}
+// ============================================================
+
+var DISK = null;          // 本系统的虚拟磁盘（文件内容都在里面）
+var BOOT = null;
+var CONFIG = null;        // 本系统预算与配额配置
+var PROCS = {};           // pid → 进程表项
+var ORDER = [];           // 调度顺序（pid 列表）
+var NEXT_PID = 1;
+var CURSOR = 0;           // 轮转调度位置
+var NOW = 0;              // 本系统虚拟时间（毫秒）
+var STEP = -1;            // 本系统逻辑步号
+var DT = 0;               // 最近一步的虚拟时长
+var STEP_BASE = 0;        // 本步开始时内核累计指令（含子进程）
+var SELF_BASE = 0;        // 本步开始时内核自身累计指令
+var KERNEL_LAST = 0;      // 上一步内核自身消耗
+var STEP_LAST = 0;        // 上一步本系统总消耗
+var SCREEN = {w: 960, h: 600};
+var WM = 0;               // 窗口管理器进程号
+var REQS = {};            // 上行请求号 → 进程号
+var NEXT_RID = 1;
+var SENSORS = {};         // 飞行传感器通道
+var CONTROLS = {};        // 飞控写入队列
+var VIEWS = {};           // 本系统应用正在投送出去的视图
+var PROJ = {};            // 投送到本系统桌面上的视图
+var NEXT_VIEW = 1;
+var CLIP = "";
+var NEXT_KEY = 1;         // 直属子系统本地编号
+var COMPILE_JOBS = {};    // 缓存路径 → 等待编译结果的进程
+var CC_BIN = null;        // 当前安装的编译器
+var CC_HASH = "";
+var WATCHERS = {};        // 订阅文件变化的进程
+
+var SLICE = 6000;         // 普通进程单个时间片
+var CHILD_SLICE = 30000;  // 子系统承载进程单个时间片
+var LOG_LIMIT = 120;
+
+// ———————————————— 启动 ————————————————
+function main(args) {
+  BOOT = args;
+  DISK = args.disk;
+  SCREEN = {w: args.w, h: args.h};
+  loadConfig();
+  var r = sys("k.poll");
+  NOW = r.time;
+  STEP = r.step;
+  STEP_BASE = vm_self().total;
+  SELF_BASE = vm_self().self;
+  for (var ev0 of r.events) { handleEvent(ev0); }
+  loadCompiler();
+  WM = startProgram("/System/wm.ns", {w: SCREEN.w, h: SCREEN.h, name: BOOT.name, level: BOOT.level}, {name: "窗口管理器", kind: "wm"});
+  restoreChildren();
+  schedulerLoop();
+}
+
+function loadConfig() {
+  var text = disk_get(DISK, "/System/config.json");
+  CONFIG = null;
+  if (text !== null) { CONFIG = JSON.parse(text); }
+  if (CONFIG === null) {
+    CONFIG = {budget: BOOT.budget, memory: BOOT.memory, storage: BOOT.storage,
+      procMem: 12582912, childCap: int(BOOT.budget * 0.7),
+      childMem: int(BOOT.memory * 0.5), childDisk: int(BOOT.storage * 0.5)};
+    saveConfig();
+  }
+}
+function saveConfig() { disk_put(DISK, "/System/config.json", JSON.stringify(CONFIG, null, 1)); }
+
+// ———————————————— 调度 ————————————————
+// 主循环：取得新事件 → 唤醒到期进程 → 选一个进程运行一个时间片。
+function schedulerLoop() {
+  while (true) {
+    var r = sys("k.poll");
+    absorb(r);
+    var p = null;
+    if (stepUsed() < CONFIG.budget) {
+      wakeTimers();
+      p = pickNext();
+    }
+    if (p === null) {
+      absorb(sys("k.idle"));
+      continue;
+    }
+    runProcess(p);
+  }
+}
+
+function stepUsed() { return vm_self().total - STEP_BASE; }
+
+// 调度策略：按进程表顺序轮转，挑选下一个可运行且本步额度未用完的进程。
+// 改写这里即可改变调度策略（例如改成优先级调度、固定让某进程先运行）。
+function pickNext() {
+  var n = ORDER.length;
+  for (var i = 0; i < n; i++) {
+    var k = (CURSOR + i) % n;
+    var p = PROCS[ORDER[k]];
+    if (runnable(p)) {
+      CURSOR = (k + 1) % n;
+      return p;
+    }
+  }
+  return null;
+}
+
+function runnable(p) {
+  if (p === null) { return false; }
+  if (p.kind === "system") {
+    if (p.ctx === null) { return false; }
+    if (p.state === "paused") {
+      return p.stepping && !p.waiting && (p.quota === 0 || p.used < p.quota);
+    }
+    return p.state === "running" && !p.waiting && (p.quota === 0 || p.used < p.quota);
+  }
+  return p.state === "ready" && (p.quota === 0 || p.used < p.quota);
+}
+
+function sliceFor(p) {
+  var s = p.kind === "system" ? CHILD_SLICE : SLICE;
+  if (p.quota > 0) { s = Math.min(s, p.quota - p.used); }
+  return Math.min(s, CONFIG.budget - stepUsed());
+}
+
+function runProcess(p) {
+  var slice = sliceFor(p);
+  if (slice <= 0) { return; }
+  var resume = p.resume;
+  p.resume = null;
+  if (p.kind === "system" && p.wantPoll) {
+    p.wantPoll = false;
+    resume = childPoll(p);
+  }
+  var ev = vm_run(p.ctx, slice, resume);
+  p.used += ev.used;
+  p.total += ev.used;
+  if (ev.type === "preempt") { return; }
+  if (ev.type === "syscall") {
+    if (p.kind === "system") { hostCall(p, ev.name, ev.args); }
+    else { syscall(p, ev.name, ev.args); }
+    return;
+  }
+  if (p.kind === "system") {
+    kernelFault(p, ev.type === "fault" ? ev.error + "（" + ev.func + " 第 " + ev.line + " 行）" : "内核意外退出");
+    return;
+  }
+  if (ev.type === "exit") { finish(p, "exited", null, ev.value); }
+  else { finish(p, "error", ev.error + "（" + ev.func + " 第 " + ev.line + " 行）", null); }
+}
+
+function wakeTimers() {
+  for (var pid of ORDER) {
+    var p = PROCS[pid];
+    if (p !== null && p.state === "sleep" && NOW >= p.wake) {
+      p.state = "ready";
+      p.resume = true;
+    }
+    if (p !== null && p.state === "recv" && p.wake > 0 && NOW >= p.wake) {
+      p.state = "ready";
+      p.resume = null;
+    }
+  }
+}
+
+// ———————————————— 事件与逻辑步 ————————————————
+function absorb(r) {
+  if (r.step !== STEP) { newStep(r); }
+  for (var ev of r.events) { handleEvent(ev); }
+}
+
+function newStep(r) {
+  var me = vm_self();
+  STEP_LAST = me.total - STEP_BASE;
+  KERNEL_LAST = me.self - SELF_BASE;
+  STEP_BASE = me.total;
+  SELF_BASE = me.self;
+  DT = r.time - NOW;
+  if (DT < 0) { DT = 0; }
+  NOW = r.time;
+  STEP = r.step;
+  // 上级每步授予的指令额度（父级调整后下一步生效）
+  if (r.grant !== null && r.grant > 0) { BOOT.budget = r.grant; }
+  for (var pid of ORDER) {
+    var p = PROCS[pid];
+    if (p === null) { continue; }
+    p.last = p.used;
+    p.used = 0;
+    if (p.kind === "system") { childTick(p, DT); }
+  }
+}
+
+function handleEvent(ev) {
+  if (ev.type === "msg" || ev.type === "reply" || ev.type === "view.add" || ev.type === "view.remove" || ev.type === "view.resize" || ev.type === "viewinput") {
+    if (len(ev.path) > 0) { forwardDown(ev); return; }
+  }
+  if (ev.type === "input") {
+    if (WM > 0) { deliver(0, WM, {type: "input", ev: ev.ev}); }
+  } else if (ev.type === "screen") {
+    SCREEN = {w: ev.w, h: ev.h};
+    if (WM > 0) { deliver(0, WM, {type: "screen", w: ev.w, h: ev.h}); }
+  } else if (ev.type === "msg") {
+    deliver(0, ev.pid, ev.data);
+  } else if (ev.type === "reply") {
+    replyTo(ev.rid, ev.value);
+  } else if (ev.type === "view.add") {
+    VIEWS[ev.view] = {pid: ev.pid, up: ev.up};
+    var res = deliver(0, ev.pid, {type: "view.add", view: ev.view, win: ev.win, w: ev.w, h: ev.h});
+    if (res !== true) { sendUp({path: [], pid: 0, rid: 0, op: "view.closed", args: {view: ev.view}}); }
+  } else if (ev.type === "view.remove") {
+    var v = VIEWS[ev.view];
+    if (v !== null) { dropView(ev.view, v.pid); }
+  } else if (ev.type === "view.resize") {
+    var v2 = VIEWS[ev.view];
+    if (v2 !== null) { deliver(0, v2.pid, {type: "view.resize", view: ev.view, w: ev.w, h: ev.h}); }
+  } else if (ev.type === "viewinput") {
+    var v3 = VIEWS[ev.view];
+    if (v3 !== null) { deliver(0, v3.pid, {type: "viewinput", view: ev.view, ev: ev.ev}); }
+  } else if (ev.type === "restored") {
+    onRestored(ev.depth);
+  }
+}
+
+function forwardDown(ev) {
+  var c = childByKey(ev.path[0]);
+  if (c === null || c.ctx === null) { return; }
+  ev.path = ev.path.slice(1);
+  if (ev.type === "viewinput" && c.state !== "running") { return; }
+  c.queue.push(ev);
+  c.waiting = false;
+  c.wantPoll = c.wantPoll || c.idle;
+  c.idle = false;
+}
+
+function replyTo(rid, value) {
+  var pid = REQS[str(rid)];
+  if (pid === null) { return; }
+  remove(REQS, str(rid));
+  var p = procOf(pid);
+  if (p !== null && (p.state === "reply" || (p.state === "suspended" && p.prev === "reply"))) {
+    if (p.state === "suspended") { p.prev = "ready"; }
+    else { p.state = "ready"; }
+    p.resume = value;
+  }
+}
+
+function sendUp(req) { sys("k.up", req); }
+
+// ———————————————— 进程管理 ————————————————
+function procOf(pid) {
+  if (type(pid) !== "number") { return null; }
+  var p = PROCS[str(pid)];
+  if (p === null || p.state === "exited" || p.state === "error") { return null; }
+  return p;
+}
+
+function newProc(opts) {
+  var pid = NEXT_PID;
+  NEXT_PID += 1;
+  var p = {pid: pid, name: opts.name, kind: opts.kind, path: opts.path, state: "compiling", ctx: null,
+    resume: null, wake: 0, mailbox: [], quota: 0, used: 0, last: 0, total: 0, mem: CONFIG.procMem,
+    error: null, out: [], args: null, prev: null, progress: null, watchers: [], parent: opts.parent};
+  PROCS[str(pid)] = p;
+  ORDER.push(str(pid));
+  return p;
+}
+
+function baseName(path) {
+  var i = path.lastIndexOf("/");
+  return path.slice(i + 1);
+}
+
+// 启动程序：读源文件 → 查编译缓存（没有就启动编译器进程） → 创建上下文
+function startProgram(path, args, opts) {
+  if (disk_get(DISK, path) === null) { return {err: "找不到程序 " + path}; }
+  if (opts === null) { opts = {}; }
+  if (opts.name === null) { opts.name = baseName(path).replace(".ns", ""); }
+  if (opts.kind === null) { opts.kind = "app"; }
+  opts.path = path;
+  var p = newProc(opts);
+  p.args = args;
+  loadBinary(p, path);
+  return p.pid;
+}
+
+function loadBinary(p, path) {
+  var key = cacheKey(path);
+  var text = disk_get(DISK, key);
+  if (text !== null) {
+    instantiate(p, JSON.parse(text));
+    return;
+  }
+  p.state = "compiling";
+  var job = COMPILE_JOBS[key];
+  if (job !== null) { job.waiters.push(p.pid); return; }
+  job = {waiters: [p.pid], key: key};
+  COMPILE_JOBS[key] = job;
+  var cp = newProc({name: "编译器(" + baseName(path) + ")", kind: "compiler", path: "/System/compiler.ns", parent: p.pid});
+  cp.args = {path: path};
+  cp.job = key;
+  instantiate(cp, CC_BIN);
+}
+
+function instantiate(p, bin) {
+  if (p.kind === "system") { bootChild(p, bin); return; }
+  // 本系统内存配额：启动时检查余量，进程上限不超过剩余额度
+  var room = CONFIG.memory - vm_self().mem;
+  if (p.kind !== "compiler" && room < 524288) {
+    p.state = "error";
+    p.error = "内存配额不足，无法启动";
+    if (WM > 0) { deliver(0, WM, {type: "notify", title: p.name + " 启动失败", text: p.error, level: "error"}); }
+    return;
+  }
+  var ctx = vm_create(bin, p.args);
+  if (ctx === null) { p.state = "error"; p.error = "程序无法载入"; return; }
+  vm_limit(ctx, p.kind === "compiler" ? p.mem : Math.max(524288, Math.min(p.mem, room)));
+  p.ctx = ctx;
+  p.state = "ready";
+}
+
+function finish(p, state, error, value) {
+  if (p.ctx !== null) { vm_kill(p.ctx); p.ctx = null; }
+  p.state = state;
+  p.error = error;
+  if (error !== null) { logTo(p, "错误: " + error); }
+  if (p.kind === "compiler") { compileDone(p, value, error); }
+  cleanupProc(p);
+  if (state === "exited") { trimExited(); }
+}
+
+function compileDone(cp, bin, error) {
+  if (cp.stage !== null) { installStep(cp, bin, error); return; }
+  var job = COMPILE_JOBS[cp.job];
+  if (job === null) { return; }
+  remove(COMPILE_JOBS, cp.job);
+  if (bin !== null) {
+    if (disk_put(DISK, job.key, JSON.stringify(bin)) === false) { error = "存储配额不足，无法缓存编译结果"; }
+    for (var pid of job.waiters) {
+      var p = PROCS[str(pid)];
+      if (p !== null && p.state === "compiling") { instantiate(p, bin); }
+      else if (p !== null && p.state === "suspended" && p.prev === "compiling") { instantiate(p, bin); suspendProc(p); }
+    }
+  } else {
+    for (var w of job.waiters) {
+      var q = PROCS[str(w)];
+      if (q === null) { continue; }
+      if (q.kind === "system") { kernelFault(q, error); }
+      else { finish(q, "error", error, null); }
+    }
+  }
+}
+
+function cleanupProc(p) {
+  if (WM > 0 && p.pid !== WM) { deliver(0, WM, {type: "proc.exit", pid: p.pid, error: p.error, name: p.name}); }
+  for (var rid of keys(REQS)) { if (REQS[rid] === p.pid) { remove(REQS, rid); } }
+  for (var view of keys(VIEWS)) {
+    if (VIEWS[view].pid === p.pid) {
+      sendUp({path: [], pid: 0, rid: 0, op: "view.closed", args: {view: view}});
+      remove(VIEWS, view);
+    }
+  }
+  sendUp({path: [], pid: 0, rid: 0, op: "proc.gone", args: {pid: p.pid}});
+  remove(WATCHERS, str(p.pid));
+  for (var w of p.watchers) { deliver(0, w, {type: "exit", pid: p.pid, state: p.state, error: p.error}); }
+  p.mailbox = [];
+  if (p.pid === WM) {
+    WM = 0;
+    if (p.error !== null) { show({op: "error", path: [], text: "窗口管理器异常: " + p.error}); }
+  }
+}
+
+function trimExited() {
+  var n = 0;
+  for (var i = ORDER.length - 1; i >= 0; i--) {
+    var p = PROCS[ORDER[i]];
+    if (p !== null && p.state === "exited") {
+      n += 1;
+      if (n > 6) { remove(PROCS, ORDER[i]); ORDER.splice(i, 1); }
+    }
+  }
+}
+
+function removeProc(p) {
+  remove(PROCS, str(p.pid));
+  var i = ORDER.indexOf(str(p.pid));
+  if (i >= 0) { ORDER.splice(i, 1); }
+}
+
+function killProc(pid) {
+  var p = PROCS[str(pid)];
+  if (p === null) { return {err: "进程不存在"}; }
+  if (p.kind === "system") { return childControl(p.key, "stop", null); }
+  if (p.state !== "exited" && p.state !== "error") { finish(p, "exited", null, null); }
+  removeProc(p);
+  return true;
+}
+
+function suspendProc(p) {
+  if (p.kind === "system") { childControl(p.key, "pause", null); return; }
+  if (p.state === "exited" || p.state === "error" || p.state === "suspended") { return; }
+  p.prev = p.state;
+  p.state = "suspended";
+}
+
+function resumeProc(p) {
+  if (p.kind === "system") { childControl(p.key, "resume", null); return; }
+  if (p.state !== "suspended") { return; }
+  p.state = p.prev;
+  p.prev = null;
+  checkRecv(p);
+}
+
+function logTo(p, line) {
+  p.out.push(line);
+  if (p.out.length > LOG_LIMIT) { p.out.shift(); }
+  for (var w of p.watchers) { deliver(0, w, {type: "out", pid: p.pid, line: line}); }
+}
+
+// ———————————————— 消息投递规则 ————————————————
+// 改写这里即可改变消息投递行为（例如改写内容、改变顺序、过滤）。
+// 默认：按发送顺序排队；接收方拿到发送时的值的独立副本。
+function deliver(from, to, data) {
+  var q = procOf(to);
+  if (q === null) { return {err: "目标进程 " + str(to) + " 不存在"}; }
+  if (q.mailbox.length >= 2000) { return {err: "目标进程消息队列已满"}; }
+  q.mailbox.push({from: from, data: data});
+  checkRecv(q);
+  return true;
+}
+
+function checkRecv(q) {
+  if (q.state === "recv" && q.mailbox.length > 0) {
+    q.resume = q.mailbox.shift();
+    q.state = "ready";
+    q.wake = 0;
+  }
+}
+
+// ———————————————— 系统调用分发 ————————————————
+// 增加系统调用：写一个处理函数 sysXxx(p, a)，在 SYSCALLS 表里登记名字即可。
+// p 是调用者进程，a 是参数数组；把返回值放进 p.resume。
+function sysTime(p, a) { p.resume = {t: NOW, step: STEP, dt: DT}; }
+function sysSleep(p, a) { p.state = "sleep"; p.wake = NOW + num(a[0]); }
+function sysYield(p, a) { p.resume = true; }
+function sysExit(p, a) { finish(p, "exited", null, a[0]); }
+function sysSelf(p, a) { p.resume = p.pid; }
+function sysWm(p, a) { p.resume = WM; }
+function sysRecv(p, a) {
+  if (p.mailbox.length > 0) { p.resume = p.mailbox.shift(); return; }
+  if (a[0] === 0) { p.resume = null; return; }
+  p.state = "recv";
+  p.wake = a[0] === null ? 0 : NOW + a[0];
+}
+function sysPeek(p, a) { p.resume = p.mailbox.length; }
+function sysSend(p, a) { p.resume = deliver(p.pid, a[0], a[1]); }
+function sysSpawn(p, a) {
+  var r = startProgram(a[0], a[1], {name: null, kind: null, parent: p.pid});
+  if (type(r) === "number" && a[2] === true) { PROCS[str(r)].watchers.push(p.pid); }
+  p.resume = r;
+}
+function sysKill(p, a) { p.resume = killProc(a[0]); }
+function sysSuspend(p, a) { var q = PROCS[str(a[0])]; if (q !== null) { suspendProc(q); } p.resume = q !== null; }
+function sysResume(p, a) { var q = PROCS[str(a[0])]; if (q !== null) { resumeProc(q); } p.resume = q !== null; }
+function sysWatch(p, a) { var q = PROCS[str(a[0])]; if (q !== null) { q.watchers.push(p.pid); p.resume = q.out; } else { p.resume = []; } }
+function sysLog(p, a) {
+  var s = "";
+  for (var x of a) { s += (s === "" ? "" : " ") + str(x); }
+  logTo(p, s);
+  p.resume = true;
+}
+function sysProgress(p, a) { p.progress = a[0]; p.resume = true; }
+
+// ———— 文件 ————
+function sysFsRead(p, a) { p.resume = fsRead(a[0]); }
+function sysFsWrite(p, a) { p.resume = fsWrite(a[0], a[1]); }
+function sysFsList(p, a) { p.resume = fsList(a[0]); }
+function sysFsStat(p, a) { p.resume = fsStat(a[0]); }
+function sysFsMkdir(p, a) { p.resume = fsMkdir(a[0]); }
+function sysFsRemove(p, a) { p.resume = fsRemove(a[0], a[1] === true); }
+function sysFsRename(p, a) { p.resume = fsMove(a[0], a[1], false); }
+function sysFsCopy(p, a) { p.resume = fsMove(a[0], a[1], true); }
+function sysFsWatch(p, a) { WATCHERS[str(p.pid)] = true; p.resume = true; }
+function sysFsUsage(p, a) { p.resume = {used: disk_used(DISK), quota: disk_quota(DISK, null)}; }
+
+// ———— 显示 ————
+function sysPresent(p, a) { display(p, {op: "surf", path: [], id: a[0], draw: a[1]}); }
+function sysLayout(p, a) {
+  if (p.pid !== WM) { p.resume = {err: "只有窗口管理器可以提交布局"}; return; }
+  display(p, {op: "layout", path: [], layers: a[0]});
+}
+function sysScene(p, a) {
+  // a = [视图, 资源] 载入场景资源
+  var bytes = res_bytes(a[1]);
+  if (!disp_set(p.ctx, "scene:" + a[0], bytes)) { p.resume = {err: "内存配额不足，场景无法载入"}; return; }
+  display(p, {op: "scene", path: [], view: a[0], res: a[1]});
+}
+function sysFrame(p, a) { display(p, {op: "frame", path: [], view: a[0], frame: a[1]}); }
+function sysDropView(p, a) {
+  disp_set(p.ctx, "scene:" + a[0], 0);
+  display(p, {op: "drop", path: [], view: a[0]});
+}
+function display(p, msg) {
+  if (PROJ[str(msg.id)] !== null || PROJ[str(msg.view)] !== null) { p.resume = {err: "不能直接写投送窗口"}; return; }
+  sys("k.display", msg);
+  p.resume = true;
+}
+function sysDropSurface(p, a) { show({op: "drop", path: [], id: a[0]}); p.resume = true; }
+function sysScreen(p, a) { p.resume = {w: SCREEN.w, h: SCREEN.h}; }
+function show(msg) { sys("k.display", msg); }
+
+// ———— 进程与资源信息 ————
+function sysProcList(p, a) {
+  var rows = [];
+  var me = vm_self();
+  rows.push({pid: 0, name: "内核", kind: "kernel", state: "ready", last: KERNEL_LAST, total: me.self,
+    mem: me.mem - kidsMem(), quota: 0, msgs: 0, error: null, progress: null});
+  for (var id of ORDER) {
+    var q = PROCS[id];
+    if (q === null) { continue; }
+    var info = q.ctx !== null ? vm_info(q.ctx) : null;
+    var row = {pid: q.pid, name: q.name, kind: q.kind, state: q.state, last: q.last, total: q.total,
+      mem: info !== null ? info.mem : 0, quota: q.quota, msgs: q.mailbox !== null ? len(q.mailbox) : 0,
+      error: q.error, progress: q.progress, pending: info !== null ? info.pending : 0, path: q.path,
+      memLimit: q.mem};
+    if (q.kind === "system") {
+      row.key = q.key;
+      row.self = info !== null ? info.self : 0;
+      row.inner = info !== null ? info.total - info.self : 0;
+      row.msgs = len(q.queue);
+    }
+    rows.push(row);
+  }
+  p.resume = {rows: rows, budget: CONFIG.budget, stepUsed: STEP_LAST, grant: BOOT.budget,
+    memory: me.mem, memoryLimit: me.limit, storage: disk_used(DISK), storageQuota: disk_quota(DISK, null),
+    step: STEP, time: NOW, config: CONFIG};
+}
+function kidsMem() {
+  var n = 0;
+  for (var id of ORDER) {
+    var q = PROCS[id];
+    if (q !== null && q.ctx !== null) { n += vm_info(q.ctx).mem; }
+  }
+  return n;
+}
+function sysProcLimit(p, a) {
+  var q = PROCS[str(a[0])];
+  if (q === null) { p.resume = {err: "进程不存在"}; return; }
+  var o = a[1];
+  if (o.quota !== null) { q.quota = Math.max(0, int(o.quota)); }
+  if (o.mem !== null) { q.mem = Math.max(65536, int(o.mem)); if (q.ctx !== null) { vm_limit(q.ctx, q.mem); } }
+  p.resume = true;
+}
+function sysConfigGet(p, a) { p.resume = CONFIG; }
+function sysConfigSet(p, a) {
+  var k = a[0];
+  var v = int(a[1]);
+  if (v < 0) { p.resume = {err: "数值无效"}; return; }
+  CONFIG[k] = v;
+  if (k === "storage") { disk_quota(DISK, v); }
+  saveConfig();
+  p.resume = true;
+}
+
+// ———— 其他 ————
+function sysClipSet(p, a) { CLIP = str(a[0]); p.resume = true; }
+function sysClipGet(p, a) { p.resume = CLIP; }
+function sysInfo(p, a) { p.resume = {name: BOOT.name, level: BOOT.level}; }
+
+// ———— 飞行传感器与控制 ————
+function sysSensorPublish(p, a) { SENSORS[str(a[0])] = a[1]; p.resume = true; }
+function sysSensorRead(p, a) { p.resume = SENSORS[str(a[0])]; }
+function sysControlWrite(p, a) {
+  var ch = str(a[0]);
+  if (CONTROLS[ch] === null) { CONTROLS[ch] = []; }
+  var q = CONTROLS[ch];
+  q.push({t: NOW, u: a[1], pid: p.pid});
+  if (q.length > 64) { q.shift(); }
+  p.resume = true;
+}
+function sysControlPoll(p, a) {
+  var ch = str(a[0]);
+  var q = CONTROLS[ch];
+  CONTROLS[ch] = [];
+  p.resume = q === null ? [] : q;
+}
+
+// ———— 上行请求（数据连接、投送、拖放、节点信息等由更高层处理） ————
+function sysUp(p, a) {
+  var rid = NEXT_RID;
+  NEXT_RID += 1;
+  REQS[str(rid)] = p.pid;
+  p.state = "reply";
+  handleUp({path: [], pid: p.pid, rid: rid, op: a[0], args: a[1]});
+}
+function sysUpAsync(p, a) {
+  p.resume = true;
+  handleUp({path: [], pid: p.pid, rid: 0, op: a[0], args: a[1]});
+}
+
+var SYSCALLS = {
+  "time": sysTime, "sleep": sysSleep, "yield": sysYield, "exit": sysExit, "self": sysSelf, "wm": sysWm,
+  "recv": sysRecv, "peek": sysPeek, "send": sysSend, "spawn": sysSpawn, "kill": sysKill,
+  "suspend": sysSuspend, "resume": sysResume, "watch": sysWatch, "log": sysLog, "progress": sysProgress,
+  "fs.read": sysFsRead, "fs.write": sysFsWrite, "fs.list": sysFsList, "fs.stat": sysFsStat,
+  "fs.mkdir": sysFsMkdir, "fs.remove": sysFsRemove, "fs.rename": sysFsRename, "fs.copy": sysFsCopy,
+  "fs.watch": sysFsWatch, "fs.usage": sysFsUsage,
+  "present": sysPresent, "layout": sysLayout, "scene": sysScene, "frame": sysFrame, "scene.drop": sysDropView,
+  "screen": sysScreen, "layout.drop": sysDropSurface,
+  "proc.list": sysProcList, "proc.limit": sysProcLimit, "config.get": sysConfigGet, "config.set": sysConfigSet,
+  "clip.set": sysClipSet, "clip.get": sysClipGet, "sysinfo": sysInfo,
+  "sensor.publish": sysSensorPublish, "sensor.read": sysSensorRead,
+  "control.write": sysControlWrite, "control.poll": sysControlPoll,
+  "up": sysUp, "up.async": sysUpAsync,
+  "child.create": sysChildCreate, "child.list": sysChildList, "child.ctl": sysChildCtl,
+  "child.screen": sysChildScreen, "child.input": sysChildInput, "child.snapshot": sysChildSnapshot,
+  "child.restore": sysChildRestore, "child.fork": sysChildFork,
+  "proj.ready": sysProjReady, "proj.close": sysProjClose, "proj.input": sysProjInput,
+  "compile": sysCompile, "compiler.install": sysCompilerInstall
+};
+
+function syscall(p, name, a) {
+  var f = SYSCALLS[name];
+  if (f === null) { p.resume = {err: "未知系统调用 " + name}; return; }
+  f(p, a);
+}
+
+// ———————————————— 文件系统 ————————————————
+// 磁盘键：文件是绝对路径，目录以 / 结尾；"~路径" 保存修改时间。
+// 改写下列函数即可改变文件行为（例如写入时记录日志、改变列表顺序等）。
+function normPath(path) {
+  if (type(path) !== "string" || path === "") { return "/"; }
+  var parts = path.split("/");
+  var out = [];
+  for (var s of parts) {
+    if (s === "" || s === ".") { continue; }
+    if (s === "..") { if (out.length > 0) { out.pop(); } continue; }
+    out.push(s);
+  }
+  return "/" + out.join("/");
+}
+function dirKey(path) { return path === "/" ? "/" : path + "/"; }
+function isDir(path) { return path === "/" || disk_has(DISK, path + "/"); }
+function isFile(path) { return disk_has(DISK, path); }
+function parentDir(path) {
+  var i = path.lastIndexOf("/");
+  return i <= 0 ? "/" : path.slice(0, i);
+}
+function fsRead(path) {
+  path = normPath(path);
+  var v = disk_get(DISK, path);
+  return type(v) === "string" ? v : null;
+}
+function fsWrite(path, text) {
+  path = normPath(path);
+  if (path === "/" || isDir(path)) { return {err: "目标是目录"}; }
+  if (!isDir(parentDir(path))) { return {err: "目录不存在 " + parentDir(path)}; }
+  if (type(text) !== "string") { text = str(text); }
+  if (!disk_put(DISK, path, text)) { return {err: "存储配额不足"}; }
+  disk_put(DISK, "~" + path, NOW);
+  fsChanged(path);
+  return true;
+}
+function fsStat(path) {
+  path = normPath(path);
+  if (isFile(path)) { return {name: baseName(path), path: path, dir: false, size: disk_size(DISK, path), mtime: disk_get(DISK, "~" + path)}; }
+  if (isDir(path)) { return {name: baseName(path), path: path, dir: true, size: 0, mtime: disk_get(DISK, "~" + path)}; }
+  return null;
+}
+function fsList(path) {
+  path = normPath(path);
+  if (!isDir(path)) { return null; }
+  var prefix = dirKey(path);
+  var names = [];
+  var seen = {};
+  for (var k of disk_keys(DISK, prefix)) {
+    var rest = k.slice(prefix.length);
+    if (rest === "") { continue; }
+    var i = rest.indexOf("/");
+    var name = i < 0 ? rest : rest.slice(0, i);
+    if (has(seen, "$" + name)) { continue; }
+    seen["$" + name] = true;
+    var full = prefix + name;
+    var d = i >= 0;
+    names.push({name: name, path: full, dir: d, size: d ? 0 : disk_size(DISK, full), mtime: disk_get(DISK, "~" + full)});
+  }
+  return names;
+}
+function fsMkdir(path) {
+  path = normPath(path);
+  if (isFile(path) || isDir(path)) { return {err: "已存在同名项目"}; }
+  if (!isDir(parentDir(path))) { return {err: "上级目录不存在"}; }
+  if (!disk_put(DISK, path + "/", "")) { return {err: "存储配额不足"}; }
+  disk_put(DISK, "~" + path, NOW);
+  fsChanged(path);
+  return true;
+}
+function fsRemove(path, permanent) {
+  path = normPath(path);
+  if (path === "/" || path === "/System" || path === "/Trash") { return {err: "系统目录不能删除"}; }
+  var isF = isFile(path);
+  if (!isF && !isDir(path)) { return {err: "不存在"}; }
+  if (!permanent && path.indexOf("/Trash/") !== 0) {
+    if (!isDir("/Trash")) { fsMkdir("/Trash"); }
+    var target = "/Trash/" + baseName(path);
+    var n = 1;
+    while (isFile(target) || isDir(target)) { n += 1; target = "/Trash/" + n + "-" + baseName(path); }
+    return fsMove(path, target, false);
+  }
+  if (isF) { disk_del(DISK, path); disk_del(DISK, "~" + path); }
+  else {
+    for (var k of disk_keys(DISK, path + "/")) { disk_del(DISK, k); disk_del(DISK, "~" + k); }
+  }
+  fsChanged(path);
+  return true;
+}
+function fsMove(from, to, copy) {
+  from = normPath(from);
+  to = normPath(to);
+  if (from === to) { return {err: "源与目标相同"}; }
+  if (to.indexOf(from + "/") === 0) { return {err: "不能放到自身内部"}; }
+  if (!isDir(parentDir(to))) { return {err: "目标目录不存在"}; }
+  if (isFile(from)) {
+    var content = disk_get(DISK, from);
+    if (isDir(to)) { return {err: "目标是目录"}; }
+    if (!disk_put(DISK, to, content)) { return {err: "存储配额不足"}; }
+    disk_put(DISK, "~" + to, NOW);
+    if (!copy) { disk_del(DISK, from); disk_del(DISK, "~" + from); }
+  } else if (isDir(from)) {
+    if (isFile(to) || isDir(to)) { return {err: "目标已存在"}; }
+    var list = disk_keys(DISK, from + "/");
+    for (var k of list) {
+      var nk = to + k.slice(from.length);
+      if (!disk_put(DISK, nk, disk_get(DISK, k))) { return {err: "存储配额不足"}; }
+    }
+    if (!copy) { for (var k2 of list) { disk_del(DISK, k2); } }
+  } else {
+    return {err: "源文件不存在"};
+  }
+  fsChanged(from);
+  fsChanged(to);
+  return true;
+}
+function fsChanged(path) {
+  for (var pid of keys(WATCHERS)) { deliver(0, int(pid), {type: "fs", path: path}); }
+}
+
+// ———————————————— 编译器 ————————————————
+function loadCompiler() {
+  var text = disk_get(DISK, "/System/bin/compiler.nsb");
+  if (text === null) { fail("缺少编译器 /System/bin/compiler.nsb"); }
+  CC_HASH = hash(text);
+  CC_BIN = JSON.parse(text);
+}
+// 编译缓存键：编译器版本 + 源文件（含 import）内容
+function collectSources(path, seen) {
+  if (has(seen, path)) { return ""; }
+  seen[path] = true;
+  var src = disk_get(DISK, path);
+  if (src === null) { return "?" + path; }
+  var all = src;
+  var i = src.indexOf("import \"");
+  while (i >= 0) {
+    if (i === 0 || src.charCodeAt(i - 1) === 10) {
+      var j = src.indexOf("\"", i + 8);
+      all += collectSources(src.slice(i + 8, j), seen);
+    }
+    i = src.indexOf("import \"", i + 8);
+  }
+  return all;
+}
+function cacheKey(path) {
+  var all = collectSources(path, {});
+  return "/System/bin/" + baseName(path).replace(".ns", "") + "." + hash(CC_HASH + "|" + path + "|" + all) + ".nsb";
+}
+function sysCompile(p, a) {
+  // 只编译检查（不运行），结果以消息 {type:"compiled"} 返回
+  var path = a[0];
+  if (disk_get(DISK, path) === null) { p.resume = {err: "找不到 " + path}; return; }
+  var cp = newProc({name: "编译器(" + baseName(path) + ")", kind: "compiler", path: "/System/compiler.ns", parent: p.pid});
+  cp.args = {path: path};
+  cp.job = "check:" + cp.pid;
+  COMPILE_JOBS[cp.job] = {waiters: [], key: cacheKey(path)};
+  cp.watchers.push(p.pid);
+  instantiate(cp, CC_BIN);
+  p.resume = cp.pid;
+}
+// 用当前编译器编译 /System/compiler.ns，再用新编译器编译自身做验证后安装
+function sysCompilerInstall(p, a) {
+  var cp = newProc({name: "编译器(自编译)", kind: "compiler", path: "/System/compiler.ns", parent: p.pid});
+  cp.args = {path: "/System/compiler.ns"};
+  cp.job = "install:" + cp.pid;
+  cp.stage = 1;
+  cp.requester = p.pid;
+  instantiate(cp, CC_BIN);
+  p.resume = cp.pid;
+}
+function installStep(cp, bin, error) {
+  var req = cp.requester;
+  if (bin === null) { deliver(0, req, {type: "installed", ok: false, error: error}); return; }
+  if (cp.stage === 1) {
+    var next = newProc({name: "编译器(第二遍)", kind: "compiler", path: "/System/compiler.ns", parent: req});
+    next.args = {path: "/System/compiler.ns"};
+    next.job = "install:" + next.pid;
+    next.stage = 2;
+    next.requester = req;
+    instantiate(next, bin);
+    if (next.ctx === null) { deliver(0, req, {type: "installed", ok: false, error: "新编译器无法载入"}); }
+    return;
+  }
+  var text = JSON.stringify(bin);
+  disk_put(DISK, "/System/bin/compiler.nsb", text);
+  CC_HASH = hash(text);
+  CC_BIN = bin;
+  deliver(0, req, {type: "installed", ok: true});
+}
+
+// ———————————————— 直属子系统 ————————————————
+function childByKey(key) {
+  for (var id of ORDER) {
+    var p = PROCS[id];
+    if (p !== null && p.kind === "system" && p.key === key) { return p; }
+  }
+  return null;
+}
+
+function childList() {
+  var out = [];
+  for (var id of ORDER) {
+    var c = PROCS[id];
+    if (c === null || c.kind !== "system") { continue; }
+    out.push({key: c.key, name: c.sysName, pid: c.pid, state: c.state, rate: c.rate, error: c.error,
+      cap: c.quota, used: c.last, vt: c.vt, step: c.stepNo});
+  }
+  return out;
+}
+function childrenChanged() {
+  var keep = [];
+  for (var id of ORDER) {
+    var c = PROCS[id];
+    if (c !== null && c.kind === "system") { keep.push({key: c.key, name: c.sysName, rate: c.rate, cap: c.quota}); }
+  }
+  disk_put(DISK, "/System/children.json", JSON.stringify({next: NEXT_KEY, list: keep}));
+  if (WM > 0) { deliver(0, WM, {type: "children", list: childList()}); }
+}
+
+function newChildProc(key, rate, cap) {
+  var p = newProc({name: key, kind: "system", path: "", parent: 0});
+  p.key = key;
+  p.sysName = key;
+  p.rate = rate;
+  p.quota = cap;
+  p.vt = NOW;
+  p.stepNo = 0;
+  p.queue = [];
+  p.waiting = false;
+  p.idle = false;
+  p.wantPoll = false;
+  p.stepping = false;
+  p.screen = {w: 820, h: 520};
+  p.seen = -1;
+  return p;
+}
+
+// 子系统的初始文件：复制本系统的系统文件、程序、示例场景
+function populate(disk) {
+  var roots = ["/System/", "/Demo/", "/Programs/"];
+  disk_put(disk, "/System/", "");
+  disk_put(disk, "/Demo/", "");
+  disk_put(disk, "/Programs/", "");
+  disk_put(disk, "/Documents/", "");
+  disk_put(disk, "/Desktop/", "");
+  disk_put(disk, "/Snapshots/", "");
+  disk_put(disk, "/Trash/", "");
+  for (var root of roots) {
+    for (var k of disk_keys(DISK, root)) {
+      if (k.indexOf("/System/kernels/") === 0 || k === "/System/config.json" || k === "/System/children.json") { continue; }
+      if (!disk_put(disk, k, disk_get(DISK, k))) { return false; }
+    }
+  }
+  var doc = disk_get(DISK, "/Documents/说明.txt");
+  if (doc !== null) { disk_put(disk, "/Documents/说明.txt", doc); }
+  return true;
+}
+
+function createChild() {
+  var key = "c" + NEXT_KEY;
+  NEXT_KEY += 1;
+  if (CONFIG.memory - vm_self().mem < 4194304) { return {err: "内存配额不足，无法创建子系统"}; }
+  var disk = disk_new(CONFIG.childDisk);
+  if (!disk_put(DISK, "@sys/" + key, disk)) { return {err: "存储配额不足，无法创建子系统"}; }
+  if (!populate(disk)) { disk_del(DISK, "@sys/" + key); return {err: "存储配额不足，无法创建子系统"}; }
+  if (!isDir("/System/kernels")) { fsMkdir("/System/kernels"); }
+  var p = newChildProc(key, 1, CONFIG.childCap);
+  var id = sys("up.node", key);
+  p.sysName = id;
+  p.name = "子系统 " + id;
+  var kpath = "/System/kernels/" + id + ".ns";
+  var w = fsWrite(kpath, disk_get(DISK, "/System/kernel.ns"));
+  if (w !== true) { removeProc(p); disk_del(DISK, "@sys/" + key); return w; }
+  p.path = kpath;
+  childrenChanged();
+  loadBinary(p, kpath);
+  return {key: key, name: id};
+}
+
+function restoreChildren() {
+  var text = disk_get(DISK, "/System/children.json");
+  if (text === null) { return; }
+  var info = JSON.parse(text);
+  if (info === null) { return; }
+  NEXT_KEY = info.next;
+  for (var item of info.list) {
+    var p = newChildProc(item.key, item.rate, item.cap);
+    var id = sys("up.node", item.key);
+    p.sysName = id;
+    p.name = "子系统 " + id;
+    p.path = "/System/kernels/" + id + ".ns";
+    if (disk_get(DISK, p.path) === null) { p.path = "/System/kernels/" + item.name + ".ns"; }
+    loadBinary(p, p.path);
+  }
+}
+
+function bootChild(p, bin) {
+  var disk = disk_get(DISK, "@sys/" + p.key);
+  if (disk === null) { kernelFault(p, "磁盘丢失"); return; }
+  var level = BOOT.level + 1;
+  var args = {disk: disk, name: p.sysName, level: level, w: p.screen.w, h: p.screen.h,
+    budget: p.quota, memory: CONFIG.childMem, storage: CONFIG.childDisk};
+  var ctx = vm_create(bin, args);
+  if (ctx === null) { kernelFault(p, "内核程序无法载入"); return; }
+  vm_bind(ctx, p.key);
+  vm_limit(ctx, CONFIG.childMem);
+  p.ctx = ctx;
+  p.state = "running";
+  p.error = null;
+  p.waiting = false;
+  p.idle = false;
+  p.wantPoll = false;
+  p.queue = [];
+  p.vt = NOW;
+  p.stepNo = 0;
+  p.resume = null;
+  notifyNodeState(p);
+  childrenChanged();
+}
+
+function kernelFault(p, message) {
+  if (p.ctx !== null) { vm_kill(p.ctx); p.ctx = null; }
+  p.state = "error";
+  p.error = message;
+  logTo(p, "内核错误: " + message);
+  show({op: "clear", path: [p.key]});
+  notifyNodeState(p);
+  childrenChanged();
+  if (WM > 0) { deliver(0, WM, {type: "notify", title: p.sysName + " 内核错误", text: message, level: "error"}); }
+}
+
+// 父系统时间推进时，子系统时钟按自身速率推进
+function childTick(c, dt) {
+  c.stepping = false;
+  if (c.stepRequest > 0 && c.state === "paused") {
+    c.stepRequest = 0;
+    c.stepping = true;
+    c.vt += c.stepDt;
+    c.stepNo += 1;
+    c.waiting = false;
+    c.wantPoll = c.wantPoll || c.idle;
+    c.idle = false;
+    return;
+  }
+  if (c.state !== "running") { return; }
+  c.vt += dt * c.rate;
+  c.stepNo += 1;
+  c.waiting = false;
+  c.wantPoll = c.wantPoll || c.idle;
+  c.idle = false;
+}
+
+function childPoll(c) {
+  var r = {time: c.vt, step: c.stepNo, events: c.queue, grant: c.quota};
+  c.queue = [];
+  c.seen = c.stepNo;
+  return r;
+}
+
+// 子内核发来的系统调用
+function hostCall(c, name, a) {
+  if (name === "k.poll") { c.resume = childPoll(c); return; }
+  if (name === "k.idle") {
+    if (c.queue.length > 0 || c.stepNo !== c.seen) { c.resume = childPoll(c); return; }
+    c.waiting = true;
+    c.idle = true;
+    if (c.stepping) { c.stepping = false; }
+    return;
+  }
+  if (name === "k.display") {
+    var msg = a[0];
+    var view = msg.view !== null ? msg.view : msg.id;
+    var pj = view === null ? null : PROJ[str(view)];
+    if (pj !== null) {
+      // 投送内容：只接受来自登记的源系统，改写为本系统屏幕上的内容
+      var full = [c.key].concat(msg.path);
+      if (full.join("/") !== pj.path.join("/")) { c.resume = false; return; }
+      msg.path = [];
+      msg.projected = true;
+    } else {
+      msg.path = [c.key].concat(msg.path);
+    }
+    sys("k.display", msg);
+    c.resume = true;
+    return;
+  }
+  if (name === "k.up") {
+    var req = a[0];
+    req.path = [c.key].concat(req.path);
+    handleUp(req);
+    c.resume = true;
+    return;
+  }
+  if (name === "up.node" || name === "up.release") { c.resume = sys(name, [c.key].concat(type(a[0]) === "array" ? a[0] : [a[0]])); return; }
+  c.resume = {err: "子内核调用无效 " + name};
+}
+
+// 上行请求：本层能处理的在本层处理，否则交给父系统
+function handleUp(req) {
+  var op = req.op;
+  if (op === "window.minimize" && len(req.path) === 1) {
+    if (WM > 0) { deliver(0, WM, {type: "minimizeChild", key: req.path[0]}); }
+    return;
+  }
+  if ((op === "project.open" || op === "project.focus") && len(req.path) > 0) {
+    req.args.up -= 1;
+    if (req.args.up === 0) { projectionRequest(req); return; }
+  } else if (op === "view.closed") {
+    var v = PROJ[str(req.args.view)];
+    if (v !== null && v.path.join("/") === req.path.join("/")) { closeProjection(req.args.view, false); return; }
+  } else if (op === "proc.gone") {
+    for (var view of keys(PROJ)) {
+      var pj = PROJ[view];
+      if (pj.pid === req.args.pid && pj.path.join("/") === req.path.join("/")) { closeProjection(view, false); }
+    }
+  } else if (op === "node.state") {
+    updateProjections(req.path, req.args.state);
+  } else if (op === "subtree.reset") {
+    var prefix = req.path.join("/");
+    for (var v3 of keys(PROJ)) {
+      var p3 = PROJ[v3];
+      var full = p3.path.join("/");
+      if (full === prefix || full.indexOf(prefix + "/") === 0) {
+        projectionDown(p3, {type: "view.add", pid: p3.pid, win: p3.win, view: v3, w: p3.w, h: p3.h, up: p3.up});
+      }
+    }
+  }
+  sendUp(req);
+}
+
+function replyDown(req, value) {
+  if (req.rid === 0) { return; }
+  if (len(req.path) === 0) { replyTo(req.rid, value); return; }
+  forwardDown({type: "reply", path: req.path.slice(0), rid: req.rid, value: value});
+}
+
+function notifyNodeState(c) {
+  updateProjections([c.key], c.state);
+  sendUp({path: [c.key], pid: 0, rid: 0, op: "node.state", args: {state: c.state}});
+}
+
+function childControl(key, op, arg) {
+  var c = childByKey(key);
+  if (c === null) { return {err: "子系统不存在"}; }
+  if (op === "pause") {
+    if (c.state === "running") { c.state = "paused"; notifyNodeState(c); }
+  } else if (op === "resume") {
+    if (c.state === "paused") {
+      c.state = "running";
+      c.waiting = false;
+      c.wantPoll = c.wantPoll || c.idle;
+      c.idle = false;
+      notifyNodeState(c);
+    }
+  } else if (op === "step") {
+    if (c.state !== "paused") { return {err: "只有暂停的子系统才能单步"}; }
+    c.stepRequest = 1;
+    c.stepDt = arg === null ? 100 / 3 : num(arg);
+  } else if (op === "rate") {
+    c.rate = Math.max(0, num(arg));
+  } else if (op === "cap") {
+    c.quota = Math.max(0, int(arg));
+  } else if (op === "stop") {
+    stopChild(c);
+  } else if (op === "start") {
+    if (c.state === "stopped" || c.state === "error") { startChildAgain(c); }
+  } else if (op === "restart") {
+    stopChild(c);
+    startChildAgain(c);
+  } else if (op === "close") {
+    stopChild(c);
+    removeProc(c);
+    disk_del(DISK, "@sys/" + key);
+    show({op: "clear", path: [key]});
+    sys("up.release", key);
+  } else {
+    return {err: "未知操作 " + op};
+  }
+  childrenChanged();
+  return true;
+}
+
+function stopChild(c) {
+  if (c.ctx !== null) { vm_kill(c.ctx); c.ctx = null; }
+  c.state = "stopped";
+  c.queue = [];
+  c.error = null;
+  show({op: "clear", path: [c.key]});
+  notifyNodeState(c);
+}
+
+function startChildAgain(c) {
+  c.state = "compiling";
+  c.error = null;
+  loadBinary(c, c.path);
+}
+
+// ———— 快照、恢复、分叉 ————
+function captureChild(c) {
+  if (c.ctx === null) { return null; }
+  var meta = {disk: disk_get(DISK, "@sys/" + c.key), vt: c.vt, stepNo: c.stepNo, rate: c.rate, state: c.state,
+    waiting: c.waiting, idle: c.idle, wantPoll: c.wantPoll, seen: c.seen, resume: c.resume,
+    name: c.sysName, screen: c.screen, queue: c.queue, parentNow: NOW, cap: c.quota};
+  return vm_capture(c.ctx, meta);
+}
+
+function applySnapshot(c, blob, fresh) {
+  if (c.ctx !== null) { vm_kill(c.ctx); c.ctx = null; }
+  var r = vm_restore(blob, c.key);
+  if (r === null || r.err !== null) { c.state = "error"; c.error = r === null ? "快照损坏" : r.err; return {err: c.error}; }
+  var m = r.meta;
+  if (!disk_put(DISK, "@sys/" + c.key, m.disk)) {
+    vm_kill(r.ctx);
+    c.state = "stopped";
+    return {err: "存储配额不足，无法恢复快照"};
+  }
+  c.ctx = r.ctx;
+  c.ctx.node = null;
+  vm_limit(c.ctx, CONFIG.childMem);
+  c.vt = m.vt;
+  c.stepNo = m.stepNo;
+  c.rate = m.rate;
+  c.state = m.state === "paused" ? "paused" : "running";
+  c.waiting = m.waiting;
+  c.idle = m.idle;
+  c.wantPoll = m.wantPoll;
+  c.seen = m.seen;
+  c.resume = m.resume;
+  c.screen = m.screen;
+  c.quota = fresh ? CONFIG.childCap : c.quota;
+  c.stepping = false;
+  c.stepRequest = 0;
+  c.error = null;
+  c.queue = [{type: "restored", depth: 0, path: []}].concat(m.queue);
+  return true;
+}
+
+// 恢复/分叉后：让投送到范围外的关系重新对应或结束
+function reattachViews(c) {
+  for (var view of keys(PROJ)) {
+    var pj = PROJ[view];
+    if (pj.path[0] === c.key) {
+      var down = {type: "view.add", path: pj.path.slice(1), pid: pj.pid, win: pj.win, view: view, w: pj.w, h: pj.h, up: pj.up};
+      c.queue.push(down);
+    }
+  }
+}
+
+function onRestored(depth) {
+  for (var view of keys(VIEWS)) {
+    if (VIEWS[view].up > depth) { dropView(view, VIEWS[view].pid); }
+  }
+  for (var rid of keys(REQS)) { replyTo(int(rid), {err: "系统已从快照恢复"}); }
+  for (var id of ORDER) {
+    var p = PROCS[id];
+    if (p === null) { continue; }
+    if (p.kind === "system") {
+      p.queue = [{type: "restored", depth: depth + 1, path: []}].concat(p.queue);
+      p.waiting = false;
+      p.wantPoll = p.wantPoll || p.idle;
+      p.idle = false;
+    } else {
+      deliver(0, p.pid, {type: "restored"});
+    }
+  }
+  var name = sys("up.node", []);
+  if (name !== null) { BOOT.name = name; }
+  if (WM > 0) { deliver(0, WM, {type: "sysname", name: BOOT.name}); }
+}
+
+function dropView(view, pid) {
+  remove(VIEWS, view);
+  deliver(0, pid, {type: "view.remove", view: view});
+}
+
+function snapshotName(c) {
+  var n = 1;
+  var base = "/Snapshots/" + c.sysName + "-";
+  if (!isDir("/Snapshots")) { fsMkdir("/Snapshots"); }
+  while (isFile(base + n + ".snap")) { n += 1; }
+  return base + n + ".snap";
+}
+
+function sysChildCreate(p, a) { p.resume = createChild(); }
+function sysChildList(p, a) { p.resume = childList(); }
+function sysChildCtl(p, a) { p.resume = childControl(a[0], a[1], a[2]); }
+function sysChildScreen(p, a) {
+  var c = childByKey(a[0]);
+  if (c !== null) {
+    if (c.screen.w !== a[1] || c.screen.h !== a[2]) {
+      c.screen = {w: a[1], h: a[2]};
+      if (c.ctx !== null) {
+        c.queue.push({type: "screen", w: a[1], h: a[2]});
+        c.waiting = false;
+        c.wantPoll = c.wantPoll || c.idle;
+        c.idle = false;
+      }
+    }
+  }
+  p.resume = true;
+}
+function sysChildInput(p, a) {
+  var c = childByKey(a[0]);
+  p.resume = false;
+  if (c !== null && c.ctx !== null && c.state === "running") {
+    var q = c.queue;
+    var ev = a[1];
+    // 连续的移动事件合并，避免积压
+    if (ev.kind === "move" && q.length > 0 && q[q.length - 1].type === "input" && q[q.length - 1].ev.kind === "move") {
+      q[q.length - 1].ev = ev;
+    } else {
+      q.push({type: "input", ev: ev});
+    }
+    c.waiting = false;
+    c.wantPoll = c.wantPoll || c.idle;
+    c.idle = false;
+    p.resume = true;
+  }
+}
+function sysChildSnapshot(p, a) {
+  var c = childByKey(a[0]);
+  if (c === null || c.ctx === null) { p.resume = {err: "子系统未在运行"}; return; }
+  var blob = captureChild(c);
+  var path = snapshotName(c);
+  var w = fsWrite(path, blob);
+  p.resume = w === true ? {path: path} : w;
+}
+function sysChildRestore(p, a) {
+  var c = childByKey(a[0]);
+  var blob = fsRead(a[1]);
+  if (c === null) { p.resume = {err: "子系统不存在"}; return; }
+  if (blob === null) { p.resume = {err: "找不到快照文件"}; return; }
+  var r = applySnapshot(c, blob, false);
+  if (r === true) {
+    reattachViews(c);
+    sendUp({path: [c.key], pid: 0, rid: 0, op: "subtree.reset", args: {}});
+    notifyNodeState(c);
+  }
+  childrenChanged();
+  p.resume = r;
+}
+function sysChildFork(p, a) {
+  var blob = fsRead(a[0]);
+  if (blob === null) { p.resume = {err: "找不到快照文件"}; return; }
+  var key = "c" + NEXT_KEY;
+  NEXT_KEY += 1;
+  var c = newChildProc(key, 1, CONFIG.childCap);
+  var r = applySnapshot(c, blob, true);
+  if (r !== true) { removeProc(c); p.resume = r; return; }
+  var id = sys("up.node", key);
+  c.sysName = id;
+  c.name = "子系统 " + id;
+  if (!isDir("/System/kernels")) { fsMkdir("/System/kernels"); }
+  c.path = "/System/kernels/" + id + ".ns";
+  fsWrite(c.path, disk_get(DISK, "/System/kernel.ns"));
+  notifyNodeState(c);
+  childrenChanged();
+  p.resume = {key: key, name: id};
+}
+
+// ———————————————— 投送（本系统作为目标） ————————————————
+function projectionRequest(req) {
+  var args = req.args;
+  var srcPath = req.path.join("/");
+  for (var view of keys(PROJ)) {
+    var pj = PROJ[view];
+    if (pj.path.join("/") === srcPath && pj.pid === req.pid && pj.win === args.win) {
+      deliver(0, WM, {type: "proj.focus", view: view});
+      replyDown(req, {view: view});
+      return;
+    }
+  }
+  if (req.op === "project.focus") { replyDown(req, {err: "投送已结束"}); return; }
+  if (WM === 0) { replyDown(req, {err: "目标桌面不可用"}); return; }
+  var view2 = "proj:" + BOOT.level + "." + NEXT_VIEW;
+  NEXT_VIEW += 1;
+  PROJ[view2] = {path: req.path.slice(0), pid: req.pid, win: args.win, title: args.title, app: args.app,
+    source: args.source, w: 0, h: 0, up: len(req.path), ready: false};
+  deliver(0, WM, {type: "proj.open", view: view2, title: args.title, app: args.app, source: args.source,
+    win: args.win, sourceSystem: args.systemName, paused: pausedAlong(PROJ[view2].path)});
+  replyDown(req, {view: view2});
+}
+
+function projectionDown(pj, ev) {
+  var c = childByKey(pj.path[0]);
+  if (c === null || c.ctx === null) { return false; }
+  if (ev.type === "viewinput" && c.state !== "running") { return false; }
+  ev.path = pj.path.slice(1);
+  c.queue.push(ev);
+  c.waiting = false;
+  c.wantPoll = c.wantPoll || c.idle;
+  c.idle = false;
+  return true;
+}
+
+function sysProjReady(p, a) {
+  // 窗口管理器通知：投送窗口内容区大小
+  var view = a[0];
+  var pj = PROJ[view];
+  if (pj === null) { p.resume = false; return; }
+  var first = !pj.ready;
+  pj.w = a[1];
+  pj.h = a[2];
+  pj.ready = true;
+  if (first) {
+    projectionDown(pj, {type: "view.add", pid: pj.pid, win: pj.win, view: view, w: pj.w, h: pj.h, up: pj.up});
+  } else {
+    projectionDown(pj, {type: "view.resize", view: view, w: pj.w, h: pj.h});
+  }
+  p.resume = true;
+}
+function sysProjClose(p, a) {
+  closeProjection(a[0], true);
+  p.resume = true;
+}
+function sysProjInput(p, a) {
+  var pj = PROJ[a[0]];
+  p.resume = false;
+  if (pj !== null) { p.resume = projectionDown(pj, {type: "viewinput", view: a[0], ev: a[1]}); }
+}
+
+function closeProjection(view, byTarget) {
+  var pj = PROJ[str(view)];
+  if (pj === null) { return; }
+  remove(PROJ, str(view));
+  projectionDown(pj, {type: "view.remove", view: view});
+  show({op: "drop", path: [], view: view});
+  if (!byTarget && WM > 0) { deliver(0, WM, {type: "proj.closed", view: view}); }
+}
+
+var PAUSED = {};          // 已暂停的后代路径
+function pausedAlong(path) {
+  var s = "";
+  for (var k of path) {
+    s = s === "" ? k : s + "/" + k;
+    if (PAUSED[s] === true) { return true; }
+  }
+  return false;
+}
+function updateProjections(path, state) {
+  var prefix = path.join("/");
+  if (state === "paused") { PAUSED[prefix] = true; }
+  else { remove(PAUSED, prefix); }
+  for (var view of keys(PROJ)) {
+    var pj = PROJ[view];
+    var full = pj.path.join("/");
+    if (full === prefix || full.indexOf(prefix + "/") === 0) {
+      if (state === "stopped" || state === "error" || state === "closed") {
+        closeProjection(view, false);
+      } else if (WM > 0) {
+        deliver(0, WM, {type: "proj.state", view: view, paused: pausedAlong(pj.path)});
+      }
+    }
+  }
+}

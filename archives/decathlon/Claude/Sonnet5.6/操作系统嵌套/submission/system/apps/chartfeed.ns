@@ -1,0 +1,98 @@
+// 数据接收进程：持有与根系统工作簿的数据连接，按版本顺序整理单元格后交给图表进程。
+// 取值规则在 cellOf()：改写它并重启图表工作台，图表即按新规则取数。
+var OWNER = 0;
+var SUB = "";
+var VERSION = 0;
+var RANGE = "";
+var RECEIVED = 0;
+
+function main(args) {
+  OWNER = args.owner;
+  sys("watch", OWNER);
+  while (true) {
+    var m = sys("recv");
+    if (m === null) { continue; }
+    if (m.from === 0) { fromKernel(m.data); }
+    else if (m.from === OWNER) { fromOwner(m.data); }
+  }
+}
+
+function fmtValue(v) {
+  if (v === Math.floor(v)) { return str(v); }
+  return str(Math.round(v * 100) / 100);
+}
+
+// 取值规则：数值原样使用；能读成数字的文本按数字处理；空单元与错误值没有数值
+function cellOf(v) {
+  if (type(v) === "number") { return {t: fmtValue(v), n: v}; }
+  if (v === null) { return {t: "", n: null}; }
+  var s = str(v).trim();
+  if (s === "") { return {t: "", n: null}; }
+  var x = num(s.replaceAll(",", ""));
+  if (!isNaN(x) && isFinite(x)) { return {t: s, n: x}; }
+  return {t: s, n: null};
+}
+
+function table(values) {
+  var rows = [];
+  for (var row of values) {
+    var out = [];
+    for (var v of row) { out.push(cellOf(v)); }
+    rows.push(out);
+  }
+  return rows;
+}
+
+function drop() {
+  if (SUB === "") { return; }
+  var id = SUB;
+  SUB = "";
+  sys("up", "data.disconnect", {sub: id});
+}
+
+function fromKernel(d) {
+  if (d.type === "exit" && d.pid === OWNER) { drop(); sys("exit"); }
+  else if (d.type === "data") { onData(d); }
+  else if (d.type === "restored") {
+    // 恢复或分叉出来的实例不再持有原连接，待用户重新连接
+    if (SUB !== "") { SUB = ""; sys("send", OWNER, {op: "restored"}); }
+  }
+}
+
+function onData(d) {
+  if (SUB === "" || d.sub !== SUB) { return; }
+  if (d.closed === true) {
+    var old = SUB;
+    SUB = "";
+    sys("send", OWNER, {op: "closed", sub: old});
+    return;
+  }
+  if (d.version <= VERSION) { return; }
+  VERSION = d.version;
+  RECEIVED += 1;
+  sys("progress", RECEIVED);
+  sys("log", "收到版本", VERSION, d.title, RANGE);
+  sys("send", OWNER, {op: "data", sub: SUB, version: VERSION, rows: table(d.values), title: d.title, range: RANGE});
+}
+
+function fromOwner(d) {
+  if (d.op === "sources") {
+    var list = sys("up", "data.sources", null);
+    sys("send", OWNER, {op: "sources", list: list === null ? [] : list, then: d.then});
+  } else if (d.op === "connect") {
+    drop();
+    var r = sys("up", "data.connect", {doc: d.doc, range: d.range});
+    if (r === null) { sys("send", OWNER, {op: "error", error: "根系统没有回应"}); return; }
+    if (r.err !== null) { sys("send", OWNER, {op: "error", error: r.err}); return; }
+    SUB = r.sub;
+    VERSION = r.version;
+    RANGE = d.range;
+    sys("log", "已连接", r.title, RANGE, "版本", VERSION);
+    sys("send", OWNER, {op: "connected", sub: SUB, version: VERSION, rows: table(r.values), title: r.title, range: RANGE});
+  } else if (d.op === "disconnect") {
+    drop();
+  } else if (d.op === "quit") {
+    drop();
+    sys("exit");
+  }
+}

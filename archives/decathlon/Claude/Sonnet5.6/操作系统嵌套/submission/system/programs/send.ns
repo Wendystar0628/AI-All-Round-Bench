@@ -1,0 +1,23 @@
+// 预置程序：发送。按顺序向目标进程发送带序号的消息（按值复制）。
+// args = {to: 接收进程号, count: 条数}
+function main(args) {
+  if (args === null || args.to === null) {
+    sys("log", "需要指定接收进程，例如在进程管理器里选择“收发消息”");
+    return 1;
+  }
+  var count = args.count !== null ? args.count : 12;
+  var payload = {n: 0, text: "问候", trail: [1]};
+  for (var i = 1; i <= count; i++) {
+    payload.n = i;
+    payload.trail.push(i);
+    var r = sys("send", args.to, payload);
+    if (r !== true) {
+      sys("log", "发送失败：" + r.err);
+      return 2;
+    }
+    sys("log", "发出第 " + i + " 条");
+    sys("sleep", 250);
+  }
+  sys("send", args.to, {n: 0, text: "结束"});
+  return 0;
+}

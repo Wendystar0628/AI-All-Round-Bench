@@ -1,0 +1,928 @@
+// NovaScript 编译器（系统内程序）。把源文件编译成虚拟机的可执行格式。
+// 它自己就是用 NovaScript 写的：修改后“安装编译器”，即用旧编译器编译新编译器，
+// 此后启动的程序都使用新的编译器。
+//
+// 作为进程启动时：args = {path: 源文件路径}，编译结果用 exit 返回给内核。
+
+var OP_CONST = 1; var OP_NULL = 2; var OP_TRUE = 3; var OP_FALSE = 4;
+var OP_LOAD = 5; var OP_STORE = 6; var OP_GLOAD = 7; var OP_GSTORE = 8;
+var OP_ADD = 10; var OP_SUB = 11; var OP_MUL = 12; var OP_DIV = 13; var OP_MOD = 14;
+var OP_NEG = 15; var OP_NOT = 16; var OP_EQ = 17; var OP_NE = 18;
+var OP_LT = 19; var OP_GT = 20; var OP_LE = 21; var OP_GE = 22;
+var OP_BAND = 23; var OP_BOR = 24; var OP_BXOR = 25; var OP_SHL = 26; var OP_SHR = 27;
+var OP_USHR = 28; var OP_BNOT = 29; var OP_TYPEOF = 30;
+var OP_POP = 40; var OP_DUP = 41; var OP_DUP2 = 42; var OP_SWAP = 43;
+var OP_JMP = 50; var OP_JF = 51; var OP_JFK = 52; var OP_JTK = 53;
+var OP_NEWARR = 60; var OP_NEWOBJ = 61; var OP_GETI = 62; var OP_SETI = 63;
+var OP_GETP = 64; var OP_SETP = 65;
+var OP_CALL = 70; var OP_CALLV = 71; var OP_METHOD = 72; var OP_BUILTIN = 73;
+var OP_RET = 74; var OP_FNREF = 75;
+
+// 可直接调用的内建函数
+var BUILTIN_NAMES = ["len", "keys", "has", "remove", "clone", "type", "str", "num", "int",
+  "fail", "isArray", "isNaN", "isFinite", "parseInt", "parseFloat", "chr", "hash",
+  "sys", "vm_run", "vm_create", "vm_kill", "vm_info", "vm_self", "vm_limit", "vm_bind",
+  "vm_capture", "vm_restore", "disp_set", "res_bytes", "mem_info", "disk_new", "disk_get",
+  "disk_put", "disk_del", "disk_has", "disk_keys", "disk_size", "disk_used", "disk_quota",
+  "text_width", "Number", "String"];
+
+var BINARY_LEVELS = [
+  ["||"], ["&&"], ["|"], ["^"], ["&"], ["==", "!=", "===", "!=="],
+  ["<", ">", "<=", ">="], ["<<", ">>", ">>>"], ["+", "-"], ["*", "/", "%"]
+];
+
+var PUNCTS = [">>>", "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "++", "--",
+  "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>",
+  "+", "-", "*", "/", "%", "=", "<", ">", "!", "(", ")", "{", "}", "[", "]",
+  ";", ",", ".", "?", ":", "&", "|", "^", "~"];
+
+var KEYWORDS = ["function", "var", "let", "const", "if", "else", "while", "for", "of",
+  "return", "break", "continue", "true", "false", "null", "undefined", "typeof", "import"];
+
+// ———————————————————— 词法分析 ————————————————————
+function isDigit(c) { return c >= 48 && c <= 57; }
+function isIdStart(c) {
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95 || c === 36 || c >= 128;
+}
+function isIdPart(c) { return isIdStart(c) || isDigit(c); }
+
+function compileError(path, line, msg) {
+  fail("编译错误 " + path + " 第 " + line + " 行: " + msg);
+}
+
+function tokenize(src, path) {
+  var toks = [];
+  var i = 0;
+  var line = 1;
+  var n = src.length;
+  while (i < n) {
+    var c = src.charCodeAt(i);
+    if (c === 10) { line = line + 1; i = i + 1; continue; }
+    if (c === 32 || c === 9 || c === 13 || c === 65279 || c === 12288) { i = i + 1; continue; }
+    if (c === 47) {
+      var c2 = src.charCodeAt(i + 1);
+      if (c2 === 47) {
+        var e = src.indexOf("\n", i);
+        if (e < 0) { e = n; }
+        i = e;
+        continue;
+      }
+      if (c2 === 42) {
+        var e2 = src.indexOf("*/", i + 2);
+        if (e2 < 0) { compileError(path, line, "注释没有结束"); }
+        for (var k = i; k < e2; k++) { if (src.charCodeAt(k) === 10) { line = line + 1; } }
+        i = e2 + 2;
+        continue;
+      }
+    }
+    if (isDigit(c)) {
+      var st = i;
+      if (c === 48 && (src.charCodeAt(i + 1) === 120 || src.charCodeAt(i + 1) === 88)) {
+        i = i + 2;
+        while (i < n && isIdPart(src.charCodeAt(i))) { i = i + 1; }
+      } else {
+        while (i < n && isDigit(src.charCodeAt(i))) { i = i + 1; }
+        if (src.charCodeAt(i) === 46 && isDigit(src.charCodeAt(i + 1))) {
+          i = i + 1;
+          while (i < n && isDigit(src.charCodeAt(i))) { i = i + 1; }
+        }
+        var ec = src.charCodeAt(i);
+        if (ec === 101 || ec === 69) {
+          i = i + 1;
+          var sg = src.charCodeAt(i);
+          if (sg === 43 || sg === 45) { i = i + 1; }
+          while (i < n && isDigit(src.charCodeAt(i))) { i = i + 1; }
+        }
+      }
+      toks.push({k: "num", v: Number(src.slice(st, i)), line: line});
+      continue;
+    }
+    if (isIdStart(c)) {
+      var s0 = i;
+      while (i < n && isIdPart(src.charCodeAt(i))) { i = i + 1; }
+      var word = src.slice(s0, i);
+      if (KEYWORDS.indexOf(word) >= 0) {
+        toks.push({k: "kw", v: word, line: line});
+      } else {
+        toks.push({k: "id", v: word, line: line});
+      }
+      continue;
+    }
+    if (c === 34 || c === 39) {
+      i = i + 1;
+      var out = [];
+      var seg = i;
+      while (true) {
+        if (i >= n) { compileError(path, line, "字符串没有结束"); }
+        var d = src.charCodeAt(i);
+        if (d === c) { break; }
+        if (d === 10) { compileError(path, line, "字符串中不能换行"); }
+        if (d === 92) {
+          out.push(src.slice(seg, i));
+          var x = src.charCodeAt(i + 1);
+          if (x === 110) { out.push("\n"); }
+          else if (x === 116) { out.push("\t"); }
+          else if (x === 114) { out.push("\r"); }
+          else if (x === 117) {
+            out.push(String.fromCharCode(parseInt(src.slice(i + 2, i + 6), 16)));
+            i = i + 4;
+          } else { out.push(src.slice(i + 1, i + 2)); }
+          i = i + 2;
+          seg = i;
+          continue;
+        }
+        i = i + 1;
+      }
+      out.push(src.slice(seg, i));
+      i = i + 1;
+      toks.push({k: "str", v: out.join(""), line: line});
+      continue;
+    }
+    var found = null;
+    for (var p = 0; p < PUNCTS.length; p++) {
+      var op = PUNCTS[p];
+      if (src.charCodeAt(i) === op.charCodeAt(0) && src.slice(i, i + op.length) === op) { found = op; break; }
+    }
+    if (found === null) { compileError(path, line, "无法识别的字符 " + src.slice(i, i + 1)); }
+    toks.push({k: "p", v: found, line: line});
+    i = i + found.length;
+  }
+  toks.push({k: "eof", v: "文件结束", line: line});
+  return toks;
+}
+
+// ———————————————————— 语法分析 ————————————————————
+function peek(P) { return P.toks[P.pos]; }
+function next(P) { var t = P.toks[P.pos]; if (t.k !== "eof") { P.pos = P.pos + 1; } return t; }
+function isP(P, v) { var t = P.toks[P.pos]; return t.k === "p" && t.v === v; }
+function isKw(P, v) { var t = P.toks[P.pos]; return t.k === "kw" && t.v === v; }
+function eat(P, v) { if (isP(P, v)) { P.pos = P.pos + 1; return true; } return false; }
+function expect(P, v) {
+  if (!eat(P, v)) { compileError(P.path, peek(P).line, "这里应当是 " + v + "，实际是 " + peek(P).v); }
+}
+function expectName(P) {
+  var t = next(P);
+  if (t.k !== "id") { compileError(P.path, t.line, "这里应当是名称，实际是 " + t.v); }
+  return t.v;
+}
+
+function parseProgram(toks, path) {
+  var P = {toks: toks, pos: 0, path: path};
+  var body = [];
+  while (peek(P).k !== "eof") { body.push(parseStatement(P, true)); }
+  return body;
+}
+
+function parseFunction(P, name, line) {
+  expect(P, "(");
+  var params = [];
+  while (!isP(P, ")")) {
+    params.push(expectName(P));
+    if (!eat(P, ",")) { break; }
+  }
+  expect(P, ")");
+  var body = parseBlock(P);
+  return {t: "func", name: name, params: params, body: body, line: line};
+}
+
+function parseBlock(P) {
+  expect(P, "{");
+  var list = [];
+  while (!isP(P, "}")) {
+    if (peek(P).k === "eof") { compileError(P.path, peek(P).line, "缺少 }"); }
+    list.push(parseStatement(P, false));
+  }
+  expect(P, "}");
+  return list;
+}
+
+function parseVar(P) {
+  var kw = next(P);
+  var line = kw.line;
+  var kind = kw.v;
+  var decls = [];
+  while (true) {
+    var name = expectName(P);
+    var init = null;
+    if (eat(P, "=")) { init = parseAssign(P); }
+    decls.push({name: name, init: init});
+    if (!eat(P, ",")) { break; }
+  }
+  return {t: "var", decls: decls, line: line, kind: kind};
+}
+
+function parseStatement(P, top) {
+  var t = peek(P);
+  if (t.k === "p" && t.v === "{") { return {t: "block", body: parseBlock(P), line: t.line}; }
+  if (t.k === "p" && t.v === ";") { next(P); return {t: "empty", line: t.line}; }
+  if (t.k === "kw") {
+    if (t.v === "var" || t.v === "let" || t.v === "const") {
+      var v = parseVar(P);
+      eat(P, ";");
+      return v;
+    }
+    if (t.v === "function" && P.toks[P.pos + 1].k === "id") {
+      if (!top) { compileError(P.path, t.line, "函数只能在最外层声明"); }
+      next(P);
+      var fname = expectName(P);
+      return parseFunction(P, fname, t.line);
+    }
+    if (t.v === "import") {
+      next(P);
+      var s = next(P);
+      if (s.k !== "str") { compileError(P.path, t.line, "import 需要字符串路径"); }
+      eat(P, ";");
+      return {t: "import", path: s.v, line: t.line};
+    }
+    if (t.v === "if") {
+      next(P);
+      expect(P, "(");
+      var c = parseExpr(P);
+      expect(P, ")");
+      var th = parseStatement(P, false);
+      var el = null;
+      if (isKw(P, "else")) { next(P); el = parseStatement(P, false); }
+      return {t: "if", cond: c, then: th, els: el, line: t.line};
+    }
+    if (t.v === "while") {
+      next(P);
+      expect(P, "(");
+      var wc = parseExpr(P);
+      expect(P, ")");
+      var wb = parseStatement(P, false);
+      return {t: "while", cond: wc, body: wb, line: t.line};
+    }
+    if (t.v === "for") {
+      next(P);
+      expect(P, "(");
+      if ((isKw(P, "var") || isKw(P, "let") || isKw(P, "const")) && P.toks[P.pos + 2].k === "kw" && P.toks[P.pos + 2].v === "of") {
+        var ok = next(P).v;
+        var vn = expectName(P);
+        next(P);
+        var seq = parseExpr(P);
+        expect(P, ")");
+        return {t: "forof", name: vn, kind: ok, seq: seq, body: parseStatement(P, false), line: t.line};
+      }
+      var init = null;
+      if (!isP(P, ";")) {
+        if (isKw(P, "var") || isKw(P, "let")) { init = parseVar(P); }
+        else { init = {t: "expr", e: parseExpr(P), line: t.line}; }
+      }
+      expect(P, ";");
+      var fc = null;
+      if (!isP(P, ";")) { fc = parseExpr(P); }
+      expect(P, ";");
+      var step = null;
+      if (!isP(P, ")")) { step = parseExpr(P); }
+      expect(P, ")");
+      return {t: "for", init: init, cond: fc, step: step, body: parseStatement(P, false), line: t.line};
+    }
+    if (t.v === "break") { next(P); eat(P, ";"); return {t: "break", line: t.line}; }
+    if (t.v === "continue") { next(P); eat(P, ";"); return {t: "continue", line: t.line}; }
+    if (t.v === "return") {
+      next(P);
+      var val = null;
+      if (!isP(P, ";") && !isP(P, "}")) { val = parseExpr(P); }
+      eat(P, ";");
+      return {t: "return", e: val, line: t.line};
+    }
+  }
+  var ex = parseExpr(P);
+  eat(P, ";");
+  return {t: "expr", e: ex, line: t.line};
+}
+
+function parseExpr(P) { return parseAssign(P); }
+
+function parseAssign(P) {
+  var lhs = parseTernary(P);
+  var t = peek(P);
+  if (t.k === "p" && (t.v === "=" || t.v === "+=" || t.v === "-=" || t.v === "*=" || t.v === "/=" || t.v === "%=" || t.v === "&=" || t.v === "|=" || t.v === "^=")) {
+    next(P);
+    if (!(lhs.t === "id" || lhs.t === "member" || lhs.t === "index")) { compileError(P.path, t.line, "赋值目标无效"); }
+    var rhs = parseAssign(P);
+    return {t: "assign", op: t.v, target: lhs, value: rhs, line: t.line};
+  }
+  return lhs;
+}
+
+function parseTernary(P) {
+  var c = parseBinary(P, 0);
+  if (isP(P, "?")) {
+    var line = next(P).line;
+    var a = parseAssign(P);
+    expect(P, ":");
+    var b = parseAssign(P);
+    return {t: "cond", c: c, a: a, b: b, line: line};
+  }
+  return c;
+}
+
+function parseBinary(P, level) {
+  if (level >= BINARY_LEVELS.length) { return parseUnary(P); }
+  var ops = BINARY_LEVELS[level];
+  var lhs = parseBinary(P, level + 1);
+  while (true) {
+    var t = peek(P);
+    if (t.k !== "p" || ops.indexOf(t.v) < 0) { return lhs; }
+    next(P);
+    var rhs = parseBinary(P, level + 1);
+    lhs = {t: "bin", op: t.v, a: lhs, b: rhs, line: t.line};
+  }
+}
+
+function parseUnary(P) {
+  var t = peek(P);
+  if (t.k === "p" && (t.v === "!" || t.v === "-" || t.v === "+" || t.v === "~")) {
+    next(P);
+    var a = parseUnary(P);
+    if (t.v === "-" && a.t === "num") { return {t: "num", v: -a.v, line: t.line}; }
+    return {t: "unary", op: t.v, a: a, line: t.line};
+  }
+  if (t.k === "kw" && t.v === "typeof") {
+    next(P);
+    return {t: "unary", op: "typeof", a: parseUnary(P), line: t.line};
+  }
+  if (t.k === "p" && (t.v === "++" || t.v === "--")) {
+    next(P);
+    var target = parseUnary(P);
+    return {t: "assign", op: t.v === "++" ? "+=" : "-=", target: target, value: {t: "num", v: 1, line: t.line}, line: t.line};
+  }
+  return parsePostfix(P);
+}
+
+function parsePostfix(P) {
+  var e = parsePrimary(P);
+  while (true) {
+    var t = peek(P);
+    if (t.k !== "p") { return e; }
+    if (t.v === ".") {
+      next(P);
+      var nt = next(P);
+      if (nt.k !== "id" && nt.k !== "kw") { compileError(P.path, nt.line, "属性名无效"); }
+      e = {t: "member", obj: e, name: nt.v, line: t.line};
+    } else if (t.v === "[") {
+      next(P);
+      var idx = parseExpr(P);
+      expect(P, "]");
+      e = {t: "index", obj: e, index: idx, line: t.line};
+    } else if (t.v === "(") {
+      next(P);
+      var args = [];
+      while (!isP(P, ")")) {
+        args.push(parseAssign(P));
+        if (!eat(P, ",")) { break; }
+      }
+      expect(P, ")");
+      e = {t: "call", callee: e, args: args, line: t.line};
+    } else if (t.v === "++" || t.v === "--") {
+      next(P);
+      e = {t: "postfix", op: t.v, target: e, line: t.line};
+    } else {
+      return e;
+    }
+  }
+}
+
+function parsePrimary(P) {
+  var t = next(P);
+  if (t.k === "num") { return {t: "num", v: t.v, line: t.line}; }
+  if (t.k === "str") { return {t: "str", v: t.v, line: t.line}; }
+  if (t.k === "id") { return {t: "id", name: t.v, line: t.line}; }
+  if (t.k === "kw") {
+    if (t.v === "true") { return {t: "bool", v: true, line: t.line}; }
+    if (t.v === "false") { return {t: "bool", v: false, line: t.line}; }
+    if (t.v === "null" || t.v === "undefined") { return {t: "null", line: t.line}; }
+    if (t.v === "function") { return parseFunction(P, null, t.line); }
+  }
+  if (t.k === "p") {
+    if (t.v === "(") {
+      var e = parseExpr(P);
+      expect(P, ")");
+      return e;
+    }
+    if (t.v === "[") {
+      var items = [];
+      while (!isP(P, "]")) {
+        items.push(parseAssign(P));
+        if (!eat(P, ",")) { break; }
+      }
+      expect(P, "]");
+      return {t: "array", items: items, line: t.line};
+    }
+    if (t.v === "{") {
+      var props = [];
+      while (!isP(P, "}")) {
+        var kt = next(P);
+        var key = null;
+        var value = null;
+        if (kt.k === "id" || kt.k === "kw" || kt.k === "str") { key = {t: "str", v: kt.v, line: kt.line}; }
+        else if (kt.k === "num") { key = {t: "str", v: String(kt.v), line: kt.line}; }
+        else if (kt.k === "p" && kt.v === "[") { key = parseExpr(P); expect(P, "]"); }
+        else { compileError(P.path, kt.line, "对象键名无效 " + kt.v); }
+        if (eat(P, ":")) { value = parseAssign(P); }
+        else {
+          if (kt.k !== "id") { compileError(P.path, kt.line, "缺少 :"); }
+          value = {t: "id", name: kt.v, line: kt.line};
+        }
+        props.push({k: key, v: value});
+        if (!eat(P, ",")) { break; }
+      }
+      expect(P, "}");
+      return {t: "object", props: props, line: t.line};
+    }
+  }
+  compileError(P.path, t.line, "意外的符号 " + t.v);
+  return null;
+}
+
+// ———————————————————— 代码生成 ————————————————————
+function constIndex(G, v) {
+  var key = (typeof v === "string" ? "s:" : "n:") + String(v);
+  if (typeof v === "number" && v === 0 && 1 / v < 0) { key = "n:-0"; }
+  if (has(G.constMap, key)) { return G.constMap[key]; }
+  G.consts.push(v);
+  G.constMap[key] = G.consts.length - 1;
+  return G.consts.length - 1;
+}
+
+function emit(F, op, arg, line) {
+  F.code.push(op);
+  F.code.push(arg);
+  F.lines.push(line);
+  return F.lines.length - 1;
+}
+function here(F) { return F.lines.length; }
+function patch(F, at, target) { F.code[at * 2 + 1] = target; }
+
+function newFunc(name, params) {
+  var F = {name: name, params: params.length, code: [], lines: [], scopes: [{}], nlocals: 0, loops: []};
+  for (var p of params) { declareLocal(F, p); }
+  return F;
+}
+function declareLocal(F, name) {
+  var scope = F.scopes[F.scopes.length - 1];
+  var slot = F.nlocals;
+  F.nlocals = F.nlocals + 1;
+  scope["$" + name] = slot;
+  return slot;
+}
+// var 是函数作用域（同名复用），let/const 是块作用域
+function declareVar(F, name, kind) {
+  if (kind === "var") {
+    var base = F.scopes[0];
+    if (has(base, "$" + name)) { return base["$" + name]; }
+    var slot = F.nlocals;
+    F.nlocals = F.nlocals + 1;
+    base["$" + name] = slot;
+    return slot;
+  }
+  return declareLocal(F, name);
+}
+function findLocal(F, name) {
+  for (var i = F.scopes.length - 1; i >= 0; i--) {
+    var s = F.scopes[i];
+    if (has(s, "$" + name)) { return s["$" + name]; }
+  }
+  return -1;
+}
+function pushScope(F) { F.scopes.push({}); }
+function popScope(F) { F.scopes.pop(); }
+
+function genStatements(G, F, list) {
+  for (var s of list) { genStatement(G, F, s); }
+}
+
+function genStatement(G, F, s) {
+  var k = s.t;
+  if (k === "expr") {
+    if (s.e.t === "postfix") {
+      genExpr(G, F, {t: "assign", op: s.e.op === "++" ? "+=" : "-=", target: s.e.target, value: {t: "num", v: 1, line: s.line}, line: s.line});
+    } else {
+      genExpr(G, F, s.e);
+    }
+    emit(F, OP_POP, 0, s.line);
+    return;
+  }
+  if (k === "var") {
+    for (var d of s.decls) {
+      if (d.init === null) { emit(F, OP_NULL, 0, s.line); }
+      else { genExpr(G, F, d.init); }
+      var slot = declareVar(F, d.name, s.kind);
+      emit(F, OP_STORE, slot, s.line);
+      emit(F, OP_POP, 0, s.line);
+    }
+    return;
+  }
+  if (k === "block") {
+    pushScope(F);
+    genStatements(G, F, s.body);
+    popScope(F);
+    return;
+  }
+  if (k === "if") {
+    genExpr(G, F, s.cond);
+    var jf = emit(F, OP_JF, 0, s.line);
+    pushScope(F);
+    genStatement(G, F, s.then);
+    popScope(F);
+    if (s.els === null) {
+      patch(F, jf, here(F));
+    } else {
+      var jend = emit(F, OP_JMP, 0, s.line);
+      patch(F, jf, here(F));
+      pushScope(F);
+      genStatement(G, F, s.els);
+      popScope(F);
+      patch(F, jend, here(F));
+    }
+    return;
+  }
+  if (k === "while") {
+    var top = here(F);
+    genExpr(G, F, s.cond);
+    var out = emit(F, OP_JF, 0, s.line);
+    var loop = {brk: [], cont: []};
+    F.loops.push(loop);
+    pushScope(F);
+    genStatement(G, F, s.body);
+    popScope(F);
+    F.loops.pop();
+    emit(F, OP_JMP, top, s.line);
+    patch(F, out, here(F));
+    for (var b of loop.brk) { patch(F, b, here(F)); }
+    for (var c of loop.cont) { patch(F, c, top); }
+    return;
+  }
+  if (k === "for") {
+    pushScope(F);
+    if (s.init !== null) { genStatement(G, F, s.init); }
+    var ftop = here(F);
+    var fout = -1;
+    if (s.cond !== null) {
+      genExpr(G, F, s.cond);
+      fout = emit(F, OP_JF, 0, s.line);
+    }
+    var floop = {brk: [], cont: []};
+    F.loops.push(floop);
+    pushScope(F);
+    genStatement(G, F, s.body);
+    popScope(F);
+    F.loops.pop();
+    var fcont = here(F);
+    if (s.step !== null) { genStatement(G, F, {t: "expr", e: s.step, line: s.line}); }
+    emit(F, OP_JMP, ftop, s.line);
+    if (fout >= 0) { patch(F, fout, here(F)); }
+    for (var fb of floop.brk) { patch(F, fb, here(F)); }
+    for (var fc of floop.cont) { patch(F, fc, fcont); }
+    popScope(F);
+    return;
+  }
+  if (k === "forof") {
+    pushScope(F);
+    var aslot = declareLocal(F, " seq" + F.nlocals);
+    var islot = declareLocal(F, " idx" + F.nlocals);
+    genExpr(G, F, s.seq);
+    emit(F, OP_STORE, aslot, s.line);
+    emit(F, OP_POP, 0, s.line);
+    emit(F, OP_CONST, constIndex(G, 0), s.line);
+    emit(F, OP_STORE, islot, s.line);
+    emit(F, OP_POP, 0, s.line);
+    var vslot = declareVar(F, s.name, s.kind);
+    var otop = here(F);
+    emit(F, OP_LOAD, islot, s.line);
+    emit(F, OP_LOAD, aslot, s.line);
+    emit(F, OP_GETP, constIndex(G, "length"), s.line);
+    emit(F, OP_LT, 0, s.line);
+    var oout = emit(F, OP_JF, 0, s.line);
+    emit(F, OP_LOAD, aslot, s.line);
+    emit(F, OP_LOAD, islot, s.line);
+    emit(F, OP_GETI, 0, s.line);
+    emit(F, OP_STORE, vslot, s.line);
+    emit(F, OP_POP, 0, s.line);
+    var oloop = {brk: [], cont: []};
+    F.loops.push(oloop);
+    pushScope(F);
+    genStatement(G, F, s.body);
+    popScope(F);
+    F.loops.pop();
+    var ocont = here(F);
+    emit(F, OP_LOAD, islot, s.line);
+    emit(F, OP_CONST, constIndex(G, 1), s.line);
+    emit(F, OP_ADD, 0, s.line);
+    emit(F, OP_STORE, islot, s.line);
+    emit(F, OP_POP, 0, s.line);
+    emit(F, OP_JMP, otop, s.line);
+    patch(F, oout, here(F));
+    for (var ob of oloop.brk) { patch(F, ob, here(F)); }
+    for (var oc of oloop.cont) { patch(F, oc, ocont); }
+    popScope(F);
+    return;
+  }
+  if (k === "break" || k === "continue") {
+    if (F.loops.length === 0) { compileError(G.path, s.line, "break/continue 不在循环里"); }
+    var cur = F.loops[F.loops.length - 1];
+    var j = emit(F, OP_JMP, 0, s.line);
+    if (k === "break") { cur.brk.push(j); } else { cur.cont.push(j); }
+    return;
+  }
+  if (k === "return") {
+    if (s.e === null) { emit(F, OP_NULL, 0, s.line); }
+    else { genExpr(G, F, s.e); }
+    emit(F, OP_RET, 0, s.line);
+    return;
+  }
+  if (k === "empty" || k === "import") { return; }
+  if (k === "func") { compileError(G.path, s.line, "函数只能在最外层声明"); }
+  compileError(G.path, s.line, "不支持的语句 " + k);
+}
+
+function binaryOp(op) {
+  if (op === "+") { return OP_ADD; }
+  if (op === "-") { return OP_SUB; }
+  if (op === "*") { return OP_MUL; }
+  if (op === "/") { return OP_DIV; }
+  if (op === "%") { return OP_MOD; }
+  if (op === "==" || op === "===") { return OP_EQ; }
+  if (op === "!=" || op === "!==") { return OP_NE; }
+  if (op === "<") { return OP_LT; }
+  if (op === ">") { return OP_GT; }
+  if (op === "<=") { return OP_LE; }
+  if (op === ">=") { return OP_GE; }
+  if (op === "&") { return OP_BAND; }
+  if (op === "|") { return OP_BOR; }
+  if (op === "^") { return OP_BXOR; }
+  if (op === "<<") { return OP_SHL; }
+  if (op === ">>") { return OP_SHR; }
+  if (op === ">>>") { return OP_USHR; }
+  return 0;
+}
+
+function isNamespace(G, F, e) {
+  if (e.t !== "id") { return false; }
+  var n = e.name;
+  if (!(n === "Math" || n === "JSON" || n === "Object" || n === "String" || n === "Array" || n === "Number")) { return false; }
+  return findLocal(F, n) < 0 && !has(G.globals, "$" + n);
+}
+
+function genArgs(G, F, args) {
+  for (var a of args) { genExpr(G, F, a); }
+  if (args.length > 200) { compileError(G.path, 0, "参数过多"); }
+}
+
+function genBuiltin(G, F, name, args, line) {
+  genArgs(G, F, args);
+  emit(F, OP_BUILTIN, constIndex(G, name) * 256 + args.length, line);
+}
+
+function genExpr(G, F, e) {
+  var k = e.t;
+  if (k === "num") { emit(F, OP_CONST, constIndex(G, e.v), e.line); return; }
+  if (k === "str") { emit(F, OP_CONST, constIndex(G, e.v), e.line); return; }
+  if (k === "bool") { emit(F, e.v ? OP_TRUE : OP_FALSE, 0, e.line); return; }
+  if (k === "null") { emit(F, OP_NULL, 0, e.line); return; }
+  if (k === "id") {
+    var slot = findLocal(F, e.name);
+    if (slot >= 0) { emit(F, OP_LOAD, slot, e.line); return; }
+    if (has(G.globals, "$" + e.name)) { emit(F, OP_GLOAD, G.globals["$" + e.name], e.line); return; }
+    if (has(G.funcMap, "$" + e.name)) { emit(F, OP_FNREF, G.funcMap["$" + e.name], e.line); return; }
+    compileError(G.path, e.line, "未定义的名称 " + e.name);
+  }
+  if (k === "func") {
+    var fi = G.funcs.length;
+    G.funcs.push(null);
+    compileFunctionBody(G, fi, "匿名@" + e.line, e);
+    emit(F, OP_FNREF, fi, e.line);
+    return;
+  }
+  if (k === "array") {
+    for (var it of e.items) { genExpr(G, F, it); }
+    emit(F, OP_NEWARR, e.items.length, e.line);
+    return;
+  }
+  if (k === "object") {
+    for (var p of e.props) { genExpr(G, F, p.k); genExpr(G, F, p.v); }
+    emit(F, OP_NEWOBJ, e.props.length, e.line);
+    return;
+  }
+  if (k === "member") {
+    if (isNamespace(G, F, e.obj)) {
+      if (e.obj.name === "Math" && e.name === "PI") { emit(F, OP_CONST, constIndex(G, 3.141592653589793), e.line); return; }
+      compileError(G.path, e.line, "只能调用 " + e.obj.name + " 中的函数");
+    }
+    genExpr(G, F, e.obj);
+    emit(F, OP_GETP, constIndex(G, e.name), e.line);
+    return;
+  }
+  if (k === "index") {
+    genExpr(G, F, e.obj);
+    genExpr(G, F, e.index);
+    emit(F, OP_GETI, 0, e.line);
+    return;
+  }
+  if (k === "call") { genCall(G, F, e); return; }
+  if (k === "unary") {
+    genExpr(G, F, e.a);
+    if (e.op === "!") { emit(F, OP_NOT, 0, e.line); }
+    else if (e.op === "-") { emit(F, OP_NEG, 0, e.line); }
+    else if (e.op === "~") { emit(F, OP_BNOT, 0, e.line); }
+    else if (e.op === "typeof") { emit(F, OP_TYPEOF, 0, e.line); }
+    else { emit(F, OP_CONST, constIndex(G, 0), e.line); emit(F, OP_ADD, 0, e.line); }
+    return;
+  }
+  if (k === "bin") {
+    if (e.op === "&&" || e.op === "||") {
+      genExpr(G, F, e.a);
+      var j = emit(F, e.op === "&&" ? OP_JFK : OP_JTK, 0, e.line);
+      genExpr(G, F, e.b);
+      patch(F, j, here(F));
+      return;
+    }
+    genExpr(G, F, e.a);
+    genExpr(G, F, e.b);
+    emit(F, binaryOp(e.op), 0, e.line);
+    return;
+  }
+  if (k === "cond") {
+    genExpr(G, F, e.c);
+    var jf = emit(F, OP_JF, 0, e.line);
+    genExpr(G, F, e.a);
+    var je = emit(F, OP_JMP, 0, e.line);
+    patch(F, jf, here(F));
+    genExpr(G, F, e.b);
+    patch(F, je, here(F));
+    return;
+  }
+  if (k === "assign") { genAssign(G, F, e); return; }
+  if (k === "postfix") {
+    var tg = e.target;
+    var delta = e.op === "++" ? OP_ADD : OP_SUB;
+    if (tg.t === "id" && findLocal(F, tg.name) >= 0) {
+      var s2 = findLocal(F, tg.name);
+      emit(F, OP_LOAD, s2, e.line);
+      emit(F, OP_DUP, 0, e.line);
+      emit(F, OP_CONST, constIndex(G, 1), e.line);
+      emit(F, delta, 0, e.line);
+      emit(F, OP_STORE, s2, e.line);
+      emit(F, OP_POP, 0, e.line);
+      return;
+    }
+    genAssign(G, F, {t: "assign", op: e.op === "++" ? "+=" : "-=", target: tg, value: {t: "num", v: 1, line: e.line}, line: e.line});
+    emit(F, OP_CONST, constIndex(G, 1), e.line);
+    emit(F, e.op === "++" ? OP_SUB : OP_ADD, 0, e.line);
+    return;
+  }
+  compileError(G.path, e.line, "不支持的表达式 " + k);
+}
+
+function genAssign(G, F, e) {
+  var tg = e.target;
+  var compound = e.op !== "=";
+  var op = compound ? binaryOp(e.op.slice(0, e.op.length - 1)) : 0;
+  if (tg.t === "id") {
+    var slot = findLocal(F, tg.name);
+    var isLocal = slot >= 0;
+    if (!isLocal) {
+      if (!has(G.globals, "$" + tg.name)) { compileError(G.path, e.line, "给未声明的变量赋值 " + tg.name); }
+      slot = G.globals["$" + tg.name];
+    }
+    if (compound) { emit(F, isLocal ? OP_LOAD : OP_GLOAD, slot, e.line); }
+    genExpr(G, F, e.value);
+    if (compound) { emit(F, op, 0, e.line); }
+    emit(F, isLocal ? OP_STORE : OP_GSTORE, slot, e.line);
+    return;
+  }
+  if (tg.t === "member") {
+    genExpr(G, F, tg.obj);
+    if (compound) {
+      emit(F, OP_DUP, 0, e.line);
+      emit(F, OP_GETP, constIndex(G, tg.name), e.line);
+    }
+    genExpr(G, F, e.value);
+    if (compound) { emit(F, op, 0, e.line); }
+    emit(F, OP_SETP, constIndex(G, tg.name), e.line);
+    return;
+  }
+  if (tg.t === "index") {
+    genExpr(G, F, tg.obj);
+    genExpr(G, F, tg.index);
+    if (compound) {
+      emit(F, OP_DUP2, 0, e.line);
+      emit(F, OP_GETI, 0, e.line);
+    }
+    genExpr(G, F, e.value);
+    if (compound) { emit(F, op, 0, e.line); }
+    emit(F, OP_SETI, 0, e.line);
+    return;
+  }
+  compileError(G.path, e.line, "赋值目标无效");
+}
+
+function genCall(G, F, e) {
+  var c = e.callee;
+  if (c.t === "id" && findLocal(F, c.name) < 0 && !has(G.globals, "$" + c.name)) {
+    if (has(G.funcMap, "$" + c.name)) {
+      genArgs(G, F, e.args);
+      emit(F, OP_CALL, G.funcMap["$" + c.name] * 256 + e.args.length, e.line);
+      return;
+    }
+    if (BUILTIN_NAMES.indexOf(c.name) >= 0) { genBuiltin(G, F, c.name, e.args, e.line); return; }
+    compileError(G.path, e.line, "未定义的函数 " + c.name);
+  }
+  if (c.t === "member") {
+    if (isNamespace(G, F, c.obj)) {
+      genBuiltin(G, F, c.obj.name + "." + c.name, e.args, e.line);
+      return;
+    }
+    genExpr(G, F, c.obj);
+    genArgs(G, F, e.args);
+    emit(F, OP_METHOD, constIndex(G, c.name) * 256 + e.args.length, e.line);
+    return;
+  }
+  genExpr(G, F, c);
+  genArgs(G, F, e.args);
+  emit(F, OP_CALLV, e.args.length, e.line);
+}
+
+function compileFunctionBody(G, index, name, node) {
+  var F = newFunc(name, node.params);
+  genStatements(G, F, node.body);
+  emit(F, OP_NULL, 0, node.line);
+  emit(F, OP_RET, 0, node.line);
+  G.funcs[index] = {n: name, p: F.params, l: F.nlocals, c: F.code, L: F.lines};
+}
+
+// 递归载入 import 的文件，依赖在前
+function loadUnit(G, path, readFn, units) {
+  if (has(G.loaded, path)) { return; }
+  G.loaded[path] = true;
+  var src = readFn(path);
+  if (typeof src !== "string") { fail("编译错误: 找不到源文件 " + path); }
+  var ast = parseProgram(tokenize(src, path), path);
+  for (var s of ast) {
+    if (s.t === "import") { loadUnit(G, s.path, readFn, units); }
+  }
+  units.push({path: path, ast: ast});
+}
+
+function compileProgram(path, readFn) {
+  var G = {consts: [], constMap: {}, funcs: [null], funcMap: {}, globals: {}, nglobals: 0, loaded: {}, path: path};
+  var units = [];
+  loadUnit(G, path, readFn, units);
+  // 先登记所有函数和全局变量，允许前向引用
+  var decls = [];
+  for (var u of units) {
+    for (var s of u.ast) {
+      if (s.t === "func") {
+        if (has(G.funcMap, "$" + s.name)) { compileError(u.path, s.line, "函数重复定义 " + s.name); }
+        G.funcMap["$" + s.name] = G.funcs.length;
+        G.funcs.push(null);
+        decls.push({path: u.path, node: s, index: G.funcs.length - 1});
+      } else if (s.t === "var") {
+        for (var d of s.decls) {
+          if (!has(G.globals, "$" + d.name)) {
+            G.globals["$" + d.name] = G.nglobals;
+            G.nglobals = G.nglobals + 1;
+          }
+        }
+      }
+    }
+  }
+  for (var dc of decls) {
+    G.path = dc.path;
+    compileFunctionBody(G, dc.index, dc.node.name, dc.node);
+  }
+  // 入口函数：初始化全局变量，再调用 main(args)
+  var E = newFunc("<入口>", ["args"]);
+  for (var u2 of units) {
+    G.path = u2.path;
+    for (var st of u2.ast) {
+      if (st.t === "var") {
+        for (var vd of st.decls) {
+          if (vd.init === null) { emit(E, OP_NULL, 0, st.line); }
+          else { genExpr(G, E, vd.init); }
+          emit(E, OP_GSTORE, G.globals["$" + vd.name], st.line);
+          emit(E, OP_POP, 0, st.line);
+        }
+      } else if (st.t !== "func" && st.t !== "import") {
+        genStatement(G, E, st);
+      }
+    }
+  }
+  if (has(G.funcMap, "$main")) {
+    emit(E, OP_LOAD, 0, 0);
+    emit(E, OP_CALL, G.funcMap["$main"] * 256 + 1, 0);
+  } else {
+    emit(E, OP_NULL, 0, 0);
+  }
+  emit(E, OP_RET, 0, 0);
+  G.funcs[0] = {n: "<入口>", p: 1, l: E.nlocals, c: E.code, L: E.lines};
+  return {v: 1, src: path, K: G.consts, F: G.funcs, G: G.nglobals};
+}
+
+function readSource(path) { return sys("fs.read", path); }
+
+function main(args) {
+  var bin = compileProgram(args.path, readSource);
+  sys("exit", bin);
+}

@@ -1,0 +1,162 @@
+// 子系统管理：直属子系统的创建、暂停、单步、倍率、重启、停止、快照、恢复与分叉。
+import "/System/lib/app.ns";
+
+var KIDS = [];
+var SNAPS = [];
+var SEL = "";
+var SNAPSEL = "";
+var LASTAT = 0;
+var MSG = "";
+var RATES = [0.25, 0.5, 1, 2, 4];
+var STATE = {"running": "运行中", "paused": "已暂停", "compiling": "编译中", "stopped": "已停止", "error": "内核错误"};
+
+function main(args) {
+  openWin("子系统管理", "systems", "systems", 660, 440);
+  refresh();
+  runLoop(onMessage, draw, 500, idle);
+}
+
+function idle() {
+  var t = sys("time").t;
+  if (t - LASTAT >= 500 || t < LASTAT) { refresh(); }
+}
+
+function refresh() {
+  LASTAT = sys("time").t;
+  KIDS = sys("child.list");
+  var list = sys("fs.list", "/Snapshots");
+  SNAPS = [];
+  if (list !== null) {
+    for (var e of list) { if (e.name.endsWith(".snap")) { SNAPS.push(e); } }
+  }
+  var found = false;
+  for (var c of KIDS) { if (c.key === SEL) { found = true; } }
+  if (!found) { SEL = KIDS.length > 0 ? KIDS[0].key : ""; }
+  DIRTY = true;
+}
+
+function kid(key) { for (var c of KIDS) { if (c.key === key) { return c; } } return null; }
+
+function report(r, ok) {
+  if (r === null || r === true || r.err === null) { if (ok !== null) { MSG = ok; toast("子系统", ok, "ok"); } }
+  else { MSG = "失败：" + r.err; toast("操作失败", r.err, "error"); }
+}
+
+function ctl(op, arg, text) {
+  if (SEL === "") { return; }
+  report(sys("child.ctl", SEL, op, arg), text);
+}
+
+function onMessage(m) {
+  if (m.from === 0) { if (m.data.type === "restored") { refresh(); } return; }
+  if (baseMessage(m, null)) { return; }
+  var d = m.data;
+  if (d.type === "dialog") { if (d.id === "close-child" && d.button === "ok") { ctl("close", null, "子系统已停止并移除"); refresh(); } return; }
+  if (d.type === "menu") { if (d.id.startsWith("rate:")) { ctl("rate", num(d.id.slice(5)), "倍率 " + d.id.slice(5) + "×"); refresh(); } return; }
+  if (d.type !== "pointer") { return; }
+  trackHover(d);
+  if (d.kind !== "down") { return; }
+  var h = hitTest(D, d.x, d.y);
+  if (h === null) { return; }
+  var id = h.id;
+  var c = kid(SEL);
+  if (id === "new") {
+    var r = sys("child.create");
+    if (r.err !== null) { report(r, null); } else { SEL = r.key; report(true, "已创建 " + r.name); }
+  }
+  else if (id.startsWith("sel:")) { SEL = id.slice(4); }
+  else if (id.startsWith("snap:")) { SNAPSEL = id.slice(5); }
+  else if (c !== null && id === "pause") { ctl("pause", null, c.name + " 已暂停"); }
+  else if (c !== null && id === "resume") { ctl("resume", null, c.name + " 继续运行"); }
+  else if (c !== null && id === "step") { ctl("step", null, c.name + " 单步一次"); }
+  else if (c !== null && id === "restart") { ctl("restart", null, c.name + " 正在重启"); }
+  else if (c !== null && id === "stop") { ctl("stop", null, c.name + " 已停止"); }
+  else if (c !== null && id === "start") { ctl("start", null, c.name + " 正在启动"); }
+  else if (c !== null && id === "close") {
+    showDialog(WIN, "close-child", "关闭子系统 " + c.name, "将停止整个子树（其中的全部程序与后代系统）。已保存的快照仍可重新打开。", null, okCancel("停止并移除", true));
+  }
+  else if (c !== null && id === "rate") {
+    var items = [];
+    for (var rt of RATES) { items.push({id: "rate:" + str(rt), label: str(rt) + "×", checked: rt === c.rate, testid: "system-rate-option"}); }
+    showMenu(WIN, h.x, h.y + h.h, items);
+  }
+  else if (c !== null && id === "snapshot") {
+    var s = sys("child.snapshot", c.key);
+    if (s.path !== null) { SNAPSEL = s.path; report(true, "快照已保存到 " + s.path); } else { report(s, null); }
+  }
+  else if (c !== null && id === "restore") {
+    if (SNAPSEL === "") { toast("恢复快照", "先在下方选择一个快照", "info"); }
+    else { report(sys("child.restore", c.key, SNAPSEL), c.name + " 已恢复到 " + baseName(SNAPSEL)); }
+  }
+  else if (id === "fork") {
+    var path = SNAPSEL;
+    if (path === "" && c !== null) { var s2 = sys("child.snapshot", c.key); if (s2.path !== null) { path = s2.path; } else { report(s2, null); } }
+    if (path !== "") { var f = sys("child.fork", path); if (f.name !== null) { SEL = f.key; report(true, "已分叉出 " + f.name); } else { report(f, null); } }
+  }
+  else if (c !== null && id === "kernel") { sys("spawn", "/System/apps/editor.ns", {open: "/System/kernels/" + c.name + ".ns"}); }
+  refresh();
+}
+
+function draw() {
+  var d = dNew();
+  dRect(d, 0, 0, W, H, THEME.paper, 0);
+  dText(d, 12, 20, "直属子系统", THEME.text, 14, 700);
+  dButton(d, "new", W - 128, 7, 116, 28, "新建子系统", {testid: "system-new", icon: "plus", primary: true, color: ACCENT, hover: HOVER});
+  var y = 44;
+  if (KIDS.length === 0) {
+    dRect(d, 12, y, W - 24, 64, "#ffffff", 8);
+    dText(d, W / 2, y + 32, "还没有子系统。新建后它会以独立桌面窗口打开，有自己的进程、时钟与文件。", THEME.dim, 12, 400, "center", W - 40);
+    y += 72;
+  }
+  for (var c of KIDS) {
+    var sel = c.key === SEL;
+    dRect(d, 12, y, W - 24, 38, sel ? alpha(ACCENT, 0.13) : "#ffffff", 8);
+    if (sel) { dStroke(d, 12, y, W - 24, 38, ACCENT, 8, 1.5); }
+    var dot = c.state === "running" ? THEME.good : (c.state === "paused" ? THEME.warn : (c.state === "error" ? THEME.bad : THEME.faint));
+    dCircle(d, 28, y + 19, 5, dot, null, 0);
+    dText(d, 42, y + 19, c.name, THEME.text, 13, 700);
+    dText(d, 130, y + 19, STATE[c.state], THEME.dim, 12);
+    dText(d, 220, y + 19, "倍率 " + str(c.rate) + "× · 步数 " + str(c.step) + " · 虚拟时间 " + clockText(c.vt), THEME.dim, 12, 400, "left", W - 360);
+    dText(d, W - 24, y + 19, "份额 " + fmtNum(c.cap) + "/步", THEME.dim, 12, 400, "right", 120);
+    dHit(d, "sel:" + c.key, 12, y, W - 24, 38, "system-item", c.name, {"data-target-system-id": c.name, "data-state": c.state, "aria-selected": sel ? "true" : "false"});
+    y += 44;
+  }
+  var k = kid(SEL);
+  if (k !== null) {
+    var a = {"data-target-system-id": k.name};
+    var x = 12;
+    var bw = 72;
+    var items = [["pause", "暂停", "pause", "system-pause", k.state !== "running"], ["resume", "继续", "play", "system-resume", k.state !== "paused"],
+      ["step", "单步", "step", "system-step", k.state !== "paused"], ["rate", str(k.rate) + "×", "speed", "system-rate", false],
+      ["restart", "重启", "restart", "system-restart", false], ["stop", "停止", "stop", "system-stop", k.state === "stopped"],
+      ["start", "启动", "play", "system-start", k.state !== "stopped"], ["kernel", "内核源文件", "kernel", "kernel-open", false],
+      ["snapshot", "快照", "snapshot", "system-snapshot", k.state !== "running" && k.state !== "paused"],
+      ["restore", "恢复快照", "restore", "system-restore", SNAPSEL === ""], ["fork", "分叉", "fork", "system-fork", false],
+      ["close", "关闭", "close", "system-close", false]];
+    for (var it of items) {
+      var wbtn = it[0] === "kernel" || it[0] === "restore" ? 100 : bw;
+      if (x + wbtn > W - 12) { x = 12; y += 32; }
+      dButton(d, it[0], x, y, wbtn, 28, it[1], {testid: it[3], icon: it[2], attrs: a, hover: HOVER, disabled: it[4], size: 12, danger: it[0] === "close"});
+      x += wbtn + 6;
+    }
+    y += 38;
+    if (k.error !== null) { dText(d, 12, y, "错误：" + k.error, THEME.bad, 12, 500, "left", W - 24, true); y += 20; }
+  }
+  dText(d, 12, y + 8, "已保存的快照（点选后可恢复到所选子系统，或分叉出新系统）", THEME.dim, 12, 600);
+  y += 20;
+  var list = SNAPS;
+  var start = Math.max(0, list.length - int((H - y - 28) / 24));
+  for (var i = start; i < list.length; i++) {
+    var e = list[i];
+    var on = e.path === SNAPSEL;
+    dRect(d, 12, y, W - 24, 22, on ? alpha(ACCENT, 0.18) : "#ffffff", 5);
+    dIcon(d, "snapshot", 18, y + 4, 14, THEME.dim);
+    dText(d, 38, y + 11, e.name, THEME.text, 12, on ? 600 : 400, "left", W - 220);
+    dText(d, W - 24, y + 11, fmtBytes(e.size) + " · " + clockText(e.mtime === null ? 0 : e.mtime), THEME.dim, 11, 400, "right", 170);
+    dHit(d, "snap:" + e.path, 12, y, W - 24, 22, "snapshot-item", e.name, {"data-file-path": e.path, "aria-selected": on ? "true" : "false"});
+    y += 24;
+  }
+  if (list.length === 0) { dText(d, 14, y + 10, "（还没有快照）", THEME.faint, 12); }
+  dText(d, 12, H - 10, MSG, THEME.dim, 11, 400, "left", W - 24);
+  return d;
+}

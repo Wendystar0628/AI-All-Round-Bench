@@ -1,0 +1,725 @@
+// 图表工作台：显式连接根系统电子表格。接收与取值在 chartfeed.ns，本进程负责版本、过渡与绘图。
+// 改写这里的绘图规则（buildModel、axisFor、drawBars、drawLines）并重启即按新规则工作。
+import "/System/lib/app.ns";
+
+var FEED = 0;
+var SOURCES = [];
+var SOURCE = null;       // {doc, title}
+var RFIELD = null;       // 区域输入框
+var FIELD = false;
+var LABELCOL = "";
+var SERIES = null;       // null：默认取标签列以外的数值列
+var CHART = "bar";
+var CONN = "idle";       // idle | connecting | connected | disconnected | closed | restored
+var SUBID = "";
+var DATA = null;         // {rows, range, title, version}
+var REV = 0;             // 已呈现的更新次数（只前进）
+var UPDATED = 0;
+var TARGET = {};         // "列:行" → 目标值
+var AXIS = null;         // {lo, hi, step}
+var ANIM = null;         // {from, start, dur, lo, hi}
+var MENU = null;
+var PENDING = null;
+var VIEWS = {};
+var SEL = "";
+var ERROR = "";
+var LAST_REPORT = "";
+var TRANSITION = 700;    // 过渡时长（虚拟毫秒）
+var PALETTE = ["#6c5ce7", "#0f9d78", "#e8821c", "#d9417a", "#1c7fd4", "#6e9419"];
+var PALETTE2 = ["#a597ff", "#4fd6b0", "#ffbd70", "#ff85b0", "#6bbcff", "#a8d04a"];
+
+function main(args) {
+  openWin("图表工作台", "charts", "charts", 760, 540);
+  RFIELD = newField("A1:D4");
+  AXIS = {lo: 0, hi: 10, step: 2};
+  FEED = sys("spawn", "/System/apps/chartfeed.ns", {owner: sys("self")});
+  DIRTY = true;
+  while (true) {
+    var m = nextMessage(DIRTY ? 0 : (ANIM !== null ? 33 : 1000));
+    var n = 0;
+    while (m !== null) {
+      onMessage(m);
+      n += 1;
+      m = null;
+      if (n < 40 && (len(BACKLOG) > 0 || sys("peek") > 0)) { m = nextMessage(0); }
+    }
+    if (ANIM !== null) { DIRTY = true; }
+    if (DIRTY) {
+      DIRTY = false;
+      redraw();
+      report();
+    }
+  }
+}
+
+// ———— 消息 ————
+function onMessage(m) {
+  var d = m.data;
+  if (m.from === 0) { kernelMessage(d); return; }
+  if (m.from === FEED) { feedMessage(d); return; }
+  if (baseMessage(m, closeAll)) { return; }
+  if (d.type === "pointer") { onPointer("w" + WIN, d); }
+  else if (d.type === "key" && d.kind === "keydown") { onKey(d); }
+  else if (d.type === "text" && FIELD) { fieldInsert(RFIELD, d.text); DIRTY = true; }
+}
+
+function kernelMessage(d) {
+  if (d.type === "view.add") { VIEWS[d.view] = {w: d.w, h: d.h, d: null}; DIRTY = true; }
+  else if (d.type === "view.resize") {
+    if (VIEWS[d.view] !== null) { VIEWS[d.view].w = d.w; VIEWS[d.view].h = d.h; DIRTY = true; }
+  } else if (d.type === "view.remove") {
+    remove(VIEWS, d.view);
+    if (MENU !== null && MENU.view === d.view) { MENU = null; }
+  } else if (d.type === "viewinput") {
+    if (VIEWS[d.view] === null) { return; }
+    var ev = d.ev;
+    if (ev.kind === "keydown") { onKey(ev); }
+    else if (ev.kind === "text") { if (FIELD) { fieldInsert(RFIELD, ev.text); DIRTY = true; } }
+    else { onPointer(d.view, ev); }
+  } else if (d.type === "restored") {
+    if (CONN === "connected" || CONN === "connecting") { CONN = "restored"; }
+    MENU = null;
+    LAST_REPORT = "";
+    DIRTY = true;
+  }
+}
+
+function feedMessage(d) {
+  if (d.op === "sources") { onSources(d.list, d.then); }
+  else if (d.op === "connected") {
+    CONN = "connected";
+    SUBID = d.sub;
+    ERROR = "";
+    applyData(d);
+    toast("已连接数据源", d.title + " · " + d.range, "ok");
+  } else if (d.op === "data") {
+    if (d.sub === SUBID && (CONN === "connected" || CONN === "restored")) { applyData(d); }
+  } else if (d.op === "closed") {
+    if (d.sub === SUBID) {
+      CONN = "closed";
+      SUBID = "";
+      SOURCE = null;
+      toast("数据源已关闭", "保留已接收的数据。重新打开工作簿后请再次选择并连接。", "error");
+    }
+  } else if (d.op === "restored") {
+    if (CONN === "connected") { CONN = "restored"; }
+    SUBID = "";
+  } else if (d.op === "error") {
+    CONN = DATA === null ? "idle" : "disconnected";
+    ERROR = d.error;
+    SOURCE = null;
+    toast("连接失败", d.error, "error");
+  }
+  DIRTY = true;
+}
+
+function onSources(list, then) {
+  SOURCES = list;
+  if (then === "connect") {
+    if (len(list) === 1) { SOURCE = list[0]; doConnect(); return; }
+    if (len(list) > 1) { openSourceMenu(); return; }
+    toast("没有打开的工作簿", "请先在根系统用电子表格打开工作簿", "info");
+    return;
+  }
+  openSourceMenu();
+}
+
+function applyData(d) {
+  var before = shownNow();
+  DATA = {rows: d.rows, range: d.range, title: d.title, version: d.version};
+  REV += 1;
+  UPDATED = sys("time").t;
+  retarget(before);
+}
+
+// ———— 取数规则 ————
+function parseCell(s) {
+  if (len(s) < 2 || len(s) > 4) { return null; }
+  var c = s.charCodeAt(0) - 65;
+  if (c < 0 || c > 25) { return null; }
+  var r = num(s.slice(1));
+  if (isNaN(r) || r < 1 || r > 200 || r !== Math.floor(r)) { return null; }
+  return {c: c, r: r - 1};
+}
+function parseRange(text) {
+  var parts = str(text).trim().toUpperCase().replaceAll("$", "").split(":");
+  if (len(parts) > 2) { return null; }
+  var a = parseCell(parts[0]);
+  var b = len(parts) === 2 ? parseCell(parts[1]) : a;
+  if (a === null || b === null) { return null; }
+  return {c1: Math.min(a.c, b.c), c2: Math.max(a.c, b.c), r1: Math.min(a.r, b.r), r2: Math.max(a.r, b.r)};
+}
+function colsOf(range) {
+  var p = parseRange(range);
+  var out = [];
+  if (p === null) { return out; }
+  for (var c = p.c1; c <= p.c2; c++) { out.push(chr(65 + c)); }
+  return out;
+}
+// 控件面向当前输入的区域；图形面向已接收数据的区域
+function labelColOf(cols) {
+  if (cols.indexOf(LABELCOL) >= 0) { return LABELCOL; }
+  return len(cols) > 0 ? cols[0] : "";
+}
+function numericCol(cols, col) {
+  var i = cols.indexOf(col);
+  for (var row of DATA.rows) { if (i < len(row) && row[i].n !== null) { return true; } }
+  return false;
+}
+function seriesColsOf(range) {
+  var cols = colsOf(range);
+  var label = labelColOf(cols);
+  var others = [];
+  for (var c of cols) { if (c !== label) { others.push(c); } }
+  if (len(others) === 0) { return cols; }
+  if (SERIES !== null) {
+    var chosen = [];
+    for (var c2 of others) { if (SERIES.indexOf(c2) >= 0) { chosen.push(c2); } }
+    if (len(chosen) > 0) { return chosen; }
+  }
+  if (DATA !== null && DATA.range === range) {
+    var nums = [];
+    for (var c3 of others) { if (numericCol(cols, c3)) { nums.push(c3); } }
+    if (len(nums) > 0) { return nums; }
+  }
+  return others;
+}
+
+// 首行的数值列全是文字时视为表头
+function buildModel() {
+  if (DATA === null) { return null; }
+  var cols = colsOf(DATA.range);
+  var li = cols.indexOf(labelColOf(cols));
+  var picked = seriesColsOf(DATA.range);
+  var rows = DATA.rows;
+  var header = len(rows) > 1;
+  for (var c of picked) {
+    var cell = rows[0][cols.indexOf(c)];
+    if (cell.n !== null || cell.t === "") { header = false; }
+  }
+  var first = header ? 1 : 0;
+  var cats = [];
+  for (var i = first; i < len(rows); i++) {
+    var t = rows[i][li].t;
+    cats.push(t === "" ? "第 " + (i + 1) + " 行" : t);
+  }
+  var series = [];
+  for (var col of picked) {
+    var k = cols.indexOf(col);
+    var vals = [];
+    var texts = [];
+    for (var j = first; j < len(rows); j++) { vals.push(rows[j][k].n); texts.push(rows[j][k].t); }
+    var name = header && rows[0][k].t !== "" ? rows[0][k].t : col + " 列";
+    series.push({col: col, name: name, vals: vals, texts: texts, color: PALETTE[cols.indexOf(col) % 6], light: PALETTE2[cols.indexOf(col) % 6]});
+  }
+  var xname = header && rows[0][li].t !== "" ? rows[0][li].t : labelColOf(cols) + " 列";
+  return {cats: cats, series: series, xname: xname};
+}
+
+// ———— 过渡（使用本系统的虚拟时间） ————
+function niceStep(raw) {
+  if (raw <= 0) { return 1; }
+  var mag = 1;
+  while (mag * 10 <= raw) { mag *= 10; }
+  while (mag > raw) { mag /= 10; }
+  var f = raw / mag;
+  if (f <= 1) { return mag; }
+  if (f <= 2) { return 2 * mag; }
+  if (f <= 5) { return 5 * mag; }
+  return 10 * mag;
+}
+function axisFor(vals) {
+  var lo = 0;
+  var hi = 0;
+  for (var k of keys(vals)) { lo = Math.min(lo, vals[k]); hi = Math.max(hi, vals[k]); }
+  if (hi === lo) { hi = lo + 1; }
+  var step = niceStep((hi - lo) * 1.12 / 5);
+  return {lo: Math.floor(lo * 1.1 / step) * step, hi: Math.ceil(hi * 1.1 / step) * step, step: step};
+}
+function progress() {
+  if (ANIM === null) { return 1; }
+  return clamp((sys("time").t - ANIM.start) / ANIM.dur, 0, 1);
+}
+function ease(k) { return 1 - (1 - k) * (1 - k) * (1 - k); }
+function mix(a, b, k) { return a + (b - a) * k; }
+// 当前画面上的值与坐标范围
+function shownNow() {
+  var k = ease(progress());
+  var vals = {};
+  for (var key of keys(TARGET)) {
+    vals[key] = ANIM === null ? TARGET[key] : mix(has(ANIM.from, key) ? ANIM.from[key] : 0, TARGET[key], k);
+  }
+  var lo = ANIM === null ? AXIS.lo : mix(ANIM.lo, AXIS.lo, k);
+  var hi = ANIM === null ? AXIS.hi : mix(ANIM.hi, AXIS.hi, k);
+  return {vals: vals, lo: lo, hi: hi};
+}
+function retarget(before) {
+  var model = buildModel();
+  var next = {};
+  if (model !== null) {
+    for (var s of model.series) {
+      for (var i = 0; i < len(model.cats); i++) { next[s.col + ":" + i] = s.vals[i] === null ? 0 : s.vals[i]; }
+    }
+  }
+  TARGET = next;
+  AXIS = axisFor(next);
+  ANIM = {from: before.vals, start: sys("time").t, dur: TRANSITION, lo: before.lo, hi: before.hi};
+}
+
+// ———— 操作 ————
+function doConnect() {
+  var p = parseRange(RFIELD.text);
+  if (p === null) { ERROR = "区域写法无效，例如 A1:D4"; toast("无法连接", ERROR, "error"); return; }
+  if (SOURCE === null) { sys("send", FEED, {op: "sources", then: "connect"}); return; }
+  CONN = "connecting";
+  SUBID = "";
+  ERROR = "";
+  sys("send", FEED, {op: "connect", doc: SOURCE.doc, range: RFIELD.text.trim().toUpperCase()});
+}
+function doDisconnect() {
+  if (CONN !== "connected" && CONN !== "connecting" && CONN !== "restored") { return; }
+  sys("send", FEED, {op: "disconnect"});
+  CONN = "disconnected";
+  SUBID = "";
+}
+function setType(t) {
+  if (t === CHART) { return; }
+  CHART = t;
+  if (DATA !== null) { var before = shownNow(); retarget(before); }
+}
+
+function openSourceMenu() {
+  if (PENDING === null) { return; }
+  var items = [];
+  for (var s of SOURCES) {
+    items.push({id: "m:src:" + s.doc, label: s.title + (s.dirty === true ? "（未保存）" : ""), value: s.title, testid: "chart-option", checked: SOURCE !== null && SOURCE.doc === s.doc});
+  }
+  if (len(items) === 0) { items.push({id: "m:none", label: "根系统没有打开的工作簿", value: "", testid: "chart-option", checked: false}); }
+  MENU = {view: PENDING.view, x: PENDING.x, y: PENDING.y, w: 260, items: items};
+}
+function openColumnMenu(view, h, multi) {
+  var cols = colsOf(RFIELD.text);
+  var label = labelColOf(cols);
+  var picked = seriesColsOf(RFIELD.text.trim().toUpperCase());
+  var header = null;
+  if (DATA !== null && DATA.range === RFIELD.text.trim().toUpperCase()) { header = DATA.rows[0]; }
+  var items = [];
+  for (var i = 0; i < len(cols); i++) {
+    var c = cols[i];
+    if (multi && c === label && len(cols) > 1) { continue; }
+    var text = c + " 列";
+    if (header !== null && header[i].t !== "" && header[i].n === null) { text += " · " + header[i].t; }
+    items.push({id: (multi ? "m:ser:" : "m:lab:") + c, label: text, value: c, testid: "chart-option", checked: multi ? picked.indexOf(c) >= 0 : c === label});
+  }
+  if (len(items) === 0) { items.push({id: "m:none", label: "请先填写有效区域", value: "", testid: "chart-option", checked: false}); }
+  MENU = {view: view, x: h.x, y: h.y + h.h + 2, w: 190, items: items};
+}
+function toggleSeries(col) {
+  var picked = seriesColsOf(RFIELD.text.trim().toUpperCase());
+  var next = [];
+  for (var c of picked) { if (c !== col) { next.push(c); } }
+  if (picked.indexOf(col) < 0) { next.push(col); }
+  if (len(next) === 0) { toast("数值列", "至少保留一个数值列", "info"); return; }
+  var before = shownNow();
+  SERIES = next;
+  if (DATA !== null) { retarget(before); }
+}
+function pickLabel(col) {
+  var before = shownNow();
+  LABELCOL = col;
+  SEL = "";
+  if (DATA !== null) { retarget(before); }
+}
+
+function menuChoose(id) {
+  var view = MENU.view;
+  var x = MENU.x;
+  var y = MENU.y;
+  if (id.indexOf("m:src:") === 0) {
+    var doc = id.slice(6);
+    for (var s of SOURCES) { if (s.doc === doc) { SOURCE = s; } }
+    MENU = null;
+  } else if (id.indexOf("m:lab:") === 0) { pickLabel(id.slice(6)); MENU = null; }
+  else if (id.indexOf("m:ser:") === 0) {
+    toggleSeries(id.slice(6));
+    var h = {x: x, y: y - 2, h: 0};
+    openColumnMenu(view, h, true);
+  } else if (id.indexOf("m:proj:") === 0) {
+    MENU = null;
+    projectTo(int(num(id.slice(7))));
+  } else { MENU = null; }
+}
+
+// ———— 投送 ————
+function projectMenu(view, h) {
+  var info = sys("up", "sysinfo", null);
+  if (info === null || info.err !== null || len(info.targets) === 0) { toast("投送", "没有可投送的祖先桌面", "info"); return; }
+  var items = [];
+  for (var tg of info.targets) {
+    items.push({id: "m:proj:" + tg.up, label: "投送到 " + (tg.name === "outer" ? "根桌面 (outer)" : tg.name), value: tg.name, testid: "project-target", target: tg.name, checked: false});
+  }
+  MENU = {view: view, x: h.x, y: h.y + h.h + 2, w: 210, items: items};
+}
+function projectTo(up) {
+  var r = sys("up", "project.open", {up: up, win: WIN, title: "图表工作台", app: "charts", systemName: SYSNAME});
+  if (r === null || r.err !== null) { toast("投送失败", r === null ? "无回应" : r.err, "error"); }
+}
+
+// ———— 输入 ————
+function layoutOf(view) {
+  if (view === "w" + WIN) { return D; }
+  var v = VIEWS[view];
+  return v === null ? null : v.d;
+}
+function onPointer(view, ev) {
+  var layout = layoutOf(view);
+  var h = layout === null ? null : hitTest(layout, ev.x, ev.y);
+  var id = h === null ? "" : h.id;
+  if (ev.kind === "move" || ev.kind === "leave") {
+    var hv = ev.kind === "leave" || id === "" ? "" : view + "|" + id;
+    if (hv !== HOVER) { HOVER = hv; DIRTY = true; }
+    return;
+  }
+  if (ev.kind !== "down" || ev.button === 2) { return; }
+  DIRTY = true;
+  if (MENU !== null) {
+    if (id.indexOf("m:") === 0 && MENU.view === view) { menuChoose(id); }
+    else { MENU = null; }
+    return;
+  }
+  FIELD = id === "range";
+  if (id === "range") { fieldClick(RFIELD, ev.x - h.x - 8); }
+  else if (id === "source") { PENDING = {view: view, x: h.x, y: h.y + h.h + 2}; sys("send", FEED, {op: "sources", then: "menu"}); }
+  else if (id === "label") { openColumnMenu(view, h, false); }
+  else if (id === "series") { openColumnMenu(view, h, true); }
+  else if (id === "connect") { PENDING = {view: view, x: 12, y: 44}; doConnect(); }
+  else if (id === "disconnect") { doDisconnect(); }
+  else if (id === "type") { setType(CHART === "bar" ? "line" : "bar"); }
+  else if (id === "project") { projectMenu(view, h); }
+  else if (id.indexOf("pt:") === 0) { SEL = id.slice(3); }
+  else { SEL = ""; }
+}
+
+function onKey(ev) {
+  var k = ev.key;
+  if (FIELD) {
+    if (k === "Enter") { FIELD = false; doConnect(); }
+    else if (k === "Escape") { FIELD = false; }
+    else { fieldKey(RFIELD, ev); }
+    DIRTY = true;
+    return;
+  }
+  if (k === "Escape") { MENU = null; SEL = ""; }
+  else if (k === "t" || k === "T") { setType(CHART === "bar" ? "line" : "bar"); }
+  else if (k === "ArrowRight") { moveSel(1); }
+  else if (k === "ArrowLeft") { moveSel(-1); }
+  DIRTY = true;
+}
+function moveSel(step) {
+  var model = buildModel();
+  if (model === null || len(model.cats) === 0) { return; }
+  var ids = [];
+  for (var i = 0; i < len(model.cats); i++) { for (var s of model.series) { ids.push(s.col + ":" + i); } }
+  var at = ids.indexOf(SEL);
+  if (at < 0) { at = step > 0 ? -1 : 0; }
+  SEL = ids[(at + step + len(ids)) % len(ids)];
+}
+
+function closeAll() {
+  if (FEED > 0) { sys("kill", FEED); }
+  sys("up.async", "bench.report", {windowId: WIN, gone: true});
+  closeWindow(WIN);
+  sys("exit");
+}
+
+function report() {
+  var info = {windowId: WIN, kind: "charts", sourceTitle: DATA !== null ? DATA.title : (SOURCE === null ? null : SOURCE.title),
+    range: DATA !== null ? DATA.range : RFIELD.text, chartType: CHART, connectionState: CONN};
+  var s = JSON.stringify(info);
+  if (s === LAST_REPORT) { return; }
+  LAST_REPORT = s;
+  sys("up.async", "bench.report", info);
+}
+
+// ———— 绘制 ————
+function redraw() {
+  D = drawView("w" + WIN, W, H);
+  present(WIN, D);
+  for (var v of keys(VIEWS)) {
+    var info = VIEWS[v];
+    info.d = drawView(v, info.w, info.h);
+    sys("present", v, info.d.c);
+  }
+  if (ANIM !== null && progress() >= 1) { ANIM = null; }
+}
+
+function hoverIn(view) {
+  var p = view + "|";
+  return HOVER.indexOf(p) === 0 ? HOVER.slice(len(p)) : "";
+}
+
+function drawView(view, w, h) {
+  var d = dNew();
+  dRect(d, 0, 0, w, h, THEME.paper, 0);
+  var y = drawControls(d, view, w);
+  drawChart(d, view, 12, y, w - 24, h - y - 12);
+  if (MENU !== null && MENU.view === view) { drawMenu(d, view, w, h); }
+  return d;
+}
+
+function control(d, view, id, x, y, w, label, o) {
+  o.hover = hoverIn(view);
+  dButton(d, id, x, y, w, 30, label, o);
+}
+
+function drawControls(d, view, w) {
+  var range = RFIELD.text.trim().toUpperCase();
+  var cols = colsOf(range);
+  var picked = seriesColsOf(range);
+  var live = CONN === "connected" || CONN === "connecting" || CONN === "restored";
+  var items = [["source", 200], ["range", 144], ["label", 104], ["series", 150], ["connect", 76], ["disconnect", 70], ["type", 100], ["project", 72]];
+  var x = 12;
+  var y = 10;
+  for (var it of items) {
+    var id = it[0];
+    var iw = it[1];
+    if (x + iw > w - 12 && x > 12) { x = 12; y += 38; }
+    if (id === "source") {
+      var title = SOURCE !== null ? SOURCE.title : "选择工作簿";
+      control(d, view, id, x, y, iw, title + "  ▾", {testid: "chart-source", icon: "charts", label: "数据源", attrs: {"data-value": SOURCE === null ? "" : SOURCE.title}});
+    } else if (id === "range") {
+      dText(d, x, y + 15, "区域", THEME.dim, 12, 600);
+      fieldDraw(d, RFIELD, x + 32, y, iw - 32, 30, FIELD, "range", "chart-range", "如 A1:D4", ACCENT);
+    } else if (id === "label") {
+      var lc = labelColOf(cols);
+      control(d, view, id, x, y, iw, "标签 " + lc + "  ▾", {testid: "chart-label-column", label: "标签列", attrs: {"data-value": lc}});
+    } else if (id === "series") {
+      var ps = [];
+      for (var c of picked) { ps.push(c); }
+      control(d, view, id, x, y, iw, "数值 " + ps.join("、") + "  ▾", {testid: "chart-series", label: "数值列", attrs: {"data-value": ps.join(",")}});
+    } else if (id === "connect") {
+      control(d, view, id, x, y, iw, live && CONN !== "restored" ? "重连" : "连接", {testid: "chart-connect", primary: true, color: ACCENT, label: "连接数据源"});
+    } else if (id === "disconnect") {
+      control(d, view, id, x, y, iw, "断开", {testid: "chart-disconnect", disabled: !live, label: "断开连接"});
+    } else if (id === "type") {
+      control(d, view, id, x, y, iw, CHART === "bar" ? "柱状图" : "折线图", {testid: "chart-type", icon: CHART === "bar" ? "charts" : "speed", label: "切换图表类型", attrs: {"data-value": CHART}});
+    } else {
+      control(d, view, id, x, y, iw, "投送", {testid: "window-project", icon: "cast", label: "投送到祖先桌面"});
+    }
+    x += iw + 8;
+  }
+  y += 40;
+  var color = THEME.faint;
+  var text = "未连接 · 选择根系统中已打开的工作簿与区域，再点“连接”";
+  if (CONN === "connecting") { color = THEME.warn; text = "正在连接…"; }
+  else if (CONN === "connected") { color = THEME.good; text = "已连接 · 版本 " + REV + " · 更新于 " + clockText(UPDATED) + "（本系统时间）"; }
+  else if (CONN === "disconnected") { color = THEME.faint; text = "已断开 · 保留最后的数据，图表不再变化"; }
+  else if (CONN === "closed") { color = THEME.bad; text = "数据源已关闭 · 保留已接收数据；重新打开工作簿后请再次连接"; }
+  else if (CONN === "restored") { color = THEME.warn; text = "已恢复，待重新连接 · 当前使用快照中的缓存数据"; }
+  if (ERROR !== "" && CONN !== "connected") { color = THEME.bad; text = ERROR; }
+  else if (DATA !== null && DATA.range !== range) { text += " · 区域已修改，重新连接后生效"; }
+  dCircle(d, 18, y + 6, 4.5, color, null, 1);
+  dText(d, 28, y + 6, text, CONN === "restored" || CONN === "closed" ? color : THEME.dim, 12, 500, "left", w - 40);
+  dHit(d, "status", 12, y - 4, w - 24, 20, "chart-status", text, {"data-value": CONN, "data-version": str(REV)});
+  return y + 20;
+}
+
+function drawChart(d, view, x, y, w, h) {
+  if (w < 120 || h < 100) { return; }
+  dShadow(d, x, y, w, h, 10, 14, "rgba(30,34,70,0.10)");
+  dRect(d, x, y, w, h, "#ffffff", 10);
+  var model = buildModel();
+  if (model === null) { drawEmpty(d, x, y, w, h); return; }
+
+  dText(d, x + 16, y + 20, DATA.title + " · " + DATA.range, THEME.text, 15, 700, "left", w * 0.55);
+  // 图例（右上）
+  var lx = x + w - 14;
+  for (var i = len(model.series) - 1; i >= 0; i--) {
+    var s = model.series[i];
+    var tw = text_width(s.name, 12, 0);
+    lx -= tw;
+    dText(d, lx, y + 20, s.name, THEME.dim, 12, 500);
+    lx -= 16;
+    dRect(d, lx, y + 15, 10, 10, s.color, 3);
+    lx -= 16;
+  }
+  var names = [];
+  for (var s2 of model.series) { names.push(s2.name); }
+  dText(d, x + 16, y + 42, "数值轴：" + names.join("、"), THEME.faint, 11, 500, "left", w - 32);
+
+  var shown = shownNow();
+  var left = x + 58;
+  var right = x + w - 18;
+  var top = y + 62;
+  var bottom = y + h - 50;
+  if (bottom - top < 30) { return; }
+  var lo = shown.lo;
+  var hi = shown.hi;
+  if (hi - lo < 1e-9) { hi = lo + 1; }
+  var sc = (bottom - top) / (hi - lo);
+
+  // 网格与刻度
+  var step = AXIS.step;
+  var guard = 0;
+  var tick = Math.ceil(lo / step) * step;
+  while (tick <= hi + step * 1e-6 && guard < 40) {
+    var ty = bottom - (tick - lo) * sc;
+    dLine(d, left, ty, right, ty, Math.abs(tick) < step * 1e-6 ? "#9aa0b8" : "#eceef5", 1);
+    dText(d, left - 8, ty, fmtTick(tick, step), THEME.dim, 11, 400, "right");
+    tick += step;
+    guard += 1;
+  }
+  dLine(d, left, top, left, bottom, "#9aa0b8", 1);
+
+  var n = len(model.cats);
+  if (n === 0 || len(model.series) === 0) { dText(d, x + w / 2, (top + bottom) / 2, "所选区域没有数据行", THEME.faint, 13, 500, "center"); return; }
+  var band = (right - left) / n;
+  var every = Math.max(1, Math.ceil(56 / band));
+  for (var c = 0; c < n; c++) {
+    if (c % every === 0) { dText(d, left + band * (c + 0.5), bottom + 14, model.cats[c], THEME.text, 12, 500, "center", band * every - 4); }
+  }
+  dText(d, (left + right) / 2, bottom + 34, model.xname, THEME.faint, 11, 600, "center");
+
+  var hov = hoverIn(view);
+  var zero = bottom - (clamp(0, lo, hi) - lo) * sc;
+  var marks = [];
+  if (CHART === "bar") { drawBars(d, model, shown, left, band, bottom, lo, sc, zero, hov, marks); }
+  else { drawLines(d, model, shown, left, band, bottom, lo, sc, hov, marks); }
+
+  // 悬停提示与选中信息
+  var hid = hov.indexOf("pt:") === 0 ? hov.slice(3) : "";
+  var sel = null;
+  var tip = null;
+  for (var mk of marks) { if (mk.key === SEL) { sel = mk; } if (mk.key === hid) { tip = mk; } }
+  if (sel !== null) {
+    var st = "选中：" + sel.cat + " · " + sel.name + " = " + sel.text;
+    var sw = text_width(st, 12, 0) + 20;
+    dRect(d, x + 14, y + h - 22, sw, 18, alpha(sel.color, 0.14), 9);
+    dText(d, x + 24, y + h - 13, st, sel.color, 12, 600);
+    dHit(d, "selected", x + 14, y + h - 22, sw, 18, "chart-selection", st, {"data-value": sel.text});
+  }
+  if (tip !== null) {
+    var a = tip.cat + " · " + tip.name;
+    var bw = Math.max(text_width(a, 12, 0), text_width(tip.text, 16, 0)) + 24;
+    var bx = clamp(tip.x - bw / 2, x + 4, x + w - bw - 4);
+    var by = tip.y - 60;
+    if (by < y + 4) { by = tip.y + 14; }
+    dShadow(d, bx, by, bw, 46, 7, 12, "rgba(20,24,60,0.3)");
+    dRect(d, bx, by, bw, 46, "#232842", 7);
+    dText(d, bx + 12, by + 14, a, "#b9bfe0", 12, 500);
+    dText(d, bx + 12, by + 32, tip.text, "#ffffff", 16, 700);
+  }
+}
+
+function fmtTick(v, step) {
+  if (Math.abs(v) < step * 1e-6) { return "0"; }
+  if (step >= 1) { return fmtShort(Math.round(v)); }
+  return str(Math.round(v * 1000) / 1000);
+}
+function fmtShort(v) {
+  if (Math.abs(v) >= 1000000) { return str(Math.round(v / 100000) / 10) + "M"; }
+  if (Math.abs(v) >= 10000) { return str(Math.round(v / 100) / 10) + "k"; }
+  return str(v);
+}
+
+function drawBars(d, model, shown, left, band, bottom, lo, sc, zero, hov, marks) {
+  var m = len(model.series);
+  var group = band * 0.72;
+  var bw = group / m;
+  for (var j = 0; j < m; j++) {
+    var s = model.series[j];
+    for (var i = 0; i < len(model.cats); i++) {
+      var key = s.col + ":" + i;
+      var v = has(shown.vals, key) ? shown.vals[key] : 0;
+      var vy = bottom - (v - lo) * sc;
+      var bx = left + band * i + (band - group) / 2 + bw * j + 1;
+      var width = Math.max(2, bw - 3);
+      var top = Math.min(vy, zero);
+      var hh = Math.max(1, Math.abs(vy - zero));
+      var on = hov === "pt:" + key || SEL === key;
+      dGrad(d, bx, top, width, hh, s.light, s.color, false, Math.min(5, width / 3));
+      if (on) { dStroke(d, bx - 1.5, top - 1.5, width + 3, hh + 3, s.color, 6, 2); }
+      var text = s.texts[i] === "" ? "（空）" : s.texts[i];
+      var label = s.vals[i] === null ? text : fmtShort(Math.round(v * 100) / 100);
+      if (width >= 18) { dText(d, bx + width / 2, v >= 0 ? top - 8 : top + hh + 8, label, THEME.text, 11, 600, "center", width + 14); }
+      marks.push({key: key, x: bx + width / 2, y: top, cat: model.cats[i], name: s.name, text: text, color: s.color});
+      var hy = Math.min(top, zero - 10);
+      dHit(d, "pt:" + key, bx, hy, width, Math.max(hh, 10), "chart-point", model.cats[i] + " " + s.name + " " + text,
+        {"data-value": text, "data-series": s.col, "data-category": model.cats[i]});
+    }
+  }
+}
+
+function drawLines(d, model, shown, left, band, bottom, lo, sc, hov, marks) {
+  for (var j = 0; j < len(model.series); j++) {
+    var s = model.series[j];
+    var pts = [];
+    var flat = [];
+    for (var i = 0; i < len(model.cats); i++) {
+      var key = s.col + ":" + i;
+      var v = has(shown.vals, key) ? shown.vals[key] : 0;
+      var x0 = left + band * (i + 0.5);
+      var y0 = bottom - (v - lo) * sc;
+      pts.push([x0, y0]);
+      flat.push(x0);
+      flat.push(y0);
+    }
+    if (len(pts) > 1) {
+      var area = [pts[0][0], bottom];
+      for (var f of flat) { area.push(f); }
+      area.push(pts[len(pts) - 1][0]);
+      area.push(bottom);
+      dPoly(d, area, alpha(s.color, 0.09), null, 1, true);
+      dPoly(d, flat, null, s.color, 2.6, false);
+    }
+    for (var k = 0; k < len(pts); k++) {
+      var key2 = s.col + ":" + k;
+      var on = hov === "pt:" + key2 || SEL === key2;
+      var px = pts[k][0];
+      var py = pts[k][1];
+      dCircle(d, px, py, on ? 7 : 4.5, "#ffffff", s.color, on ? 3 : 2.4);
+      var text = s.texts[k] === "" ? "（空）" : s.texts[k];
+      var val = has(shown.vals, key2) ? shown.vals[key2] : 0;
+      var label = s.vals[k] === null ? text : fmtShort(Math.round(val * 100) / 100);
+      if (band >= 36) { dText(d, px, py - 13, label, s.color, 11, 700, "center"); }
+      marks.push({key: key2, x: px, y: py, cat: model.cats[k], name: s.name, text: text, color: s.color});
+      dHit(d, "pt:" + key2, px - 9, py - 9, 18, 18, "chart-point", model.cats[k] + " " + s.name + " " + text,
+        {"data-value": text, "data-series": s.col, "data-category": model.cats[k]});
+    }
+  }
+}
+
+function drawEmpty(d, x, y, w, h) {
+  var cx = x + w / 2;
+  var cy = y + h / 2 - 26;
+  var heights = [34, 58, 44, 76, 62];
+  for (var i = 0; i < 5; i++) {
+    dRect(d, cx - 70 + i * 30, cy - heights[i] + 24, 20, heights[i], alpha(PALETTE[i], 0.22), 5);
+  }
+  dLine(d, cx - 84, cy + 25, cx + 84, cy + 25, "#c6cade", 2);
+  dText(d, cx, cy + 50, "还没有数据", THEME.text, 15, 700, "center");
+  dText(d, cx, cy + 74, "1. 在根系统用电子表格打开工作簿　2. 选择数据源、区域和列　3. 点击“连接”", THEME.dim, 12, 500, "center", w - 30);
+  dText(d, cx, cy + 94, "表格每次提交并重算后，这里跟随更新", THEME.faint, 12, 400, "center", w - 30);
+}
+
+function drawMenu(d, view, w, h) {
+  var n = len(MENU.items);
+  var mw = Math.min(MENU.w, w - 8);
+  var mh = n * 30 + 8;
+  var mx = clamp(MENU.x, 4, Math.max(4, w - mw - 4));
+  var my = clamp(MENU.y, 4, Math.max(4, h - mh - 4));
+  dShadow(d, mx, my, mw, mh, 8, 18, "rgba(20,24,60,0.28)");
+  dRect(d, mx, my, mw, mh, "#ffffff", 8);
+  dStroke(d, mx, my, mw, mh, THEME.line, 8, 1);
+  var hov = hoverIn(view);
+  var y = my + 4;
+  for (var it of MENU.items) {
+    if (hov === it.id) { dRect(d, mx + 4, y, mw - 8, 30, THEME.sel, 5); }
+    if (it.checked === true) { dIcon(d, "check", mx + 12, y + 8, 14, ACCENT); }
+    dText(d, mx + 34, y + 15, it.label, THEME.text, 13, 500, "left", mw - 44);
+    var attrs = {"data-value": it.value, "aria-checked": it.checked === true ? "true" : "false"};
+    if (has(it, "target")) { attrs["data-target-system-id"] = it.target; }
+    dHit(d, it.id, mx + 4, y, mw - 8, 30, it.testid, it.label, attrs);
+    y += 30;
+  }
+}

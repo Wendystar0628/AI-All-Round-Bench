@@ -1,0 +1,19 @@
+// 预置程序：接收。按到达顺序打印消息；收到 text 为“结束”的消息后退出。
+function main(args) {
+  sys("log", "进程 " + sys("self") + " 开始等待消息");
+  var got = 0;
+  while (true) {
+    var m = sys("recv");
+    if (m === null) { continue; }
+    var d = m.data;
+    if (d !== null && d.text === "结束") { break; }
+    got += 1;
+    if (d !== null && d.n !== null) {
+      sys("log", "收到第 " + d.n + " 条（来自进程 " + m.from + "，附带 " + len(d.trail) + " 项）");
+    } else {
+      sys("log", "收到消息：" + JSON.stringify(d));
+    }
+  }
+  sys("log", "共收到 " + got + " 条，退出");
+  return got;
+}

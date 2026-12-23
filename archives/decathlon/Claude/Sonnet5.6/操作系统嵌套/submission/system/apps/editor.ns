@@ -1,0 +1,800 @@
+// 子系统编辑器：多行代码编辑、语法着色、撤销重做、查找、编译检查、运行输出、
+// 安装新编译器、重启对应子系统；只读模式下按文档排版显示（使用说明）。
+import "/System/lib/app.ns";
+
+var PATH = null;
+var LINES = [""];
+var CUR = {l: 0, c: 0};
+var ANCH = null;          // 选区另一端
+var SCX = 0;
+var SCY = 0;
+var DIRTYFLAG = false;
+var UNDO = [];
+var REDO = [];
+var LASTOP = "";
+var LASTOPT = 0;
+var READONLY = false;
+var DOCVIEW = false;
+var DOCROWS = null;
+var DOCW = -1;
+var DOCTOC = [];
+var FINDING = false;
+var FIND = null;
+var SELECTING = false;
+var OUTPUT = [];
+var OUTOPEN = false;
+var OUTSCROLL = 0;
+var COMPILING = 0;        // 编译检查进程
+var RUNNING = 0;          // 运行中的进程
+var INSTALLING = 0;
+var CLOSING = false;
+var STATUS = "";
+var LH = 18;
+var FS = 13;
+var TOP = 38;
+var GUTTER = 48;
+var FOCUSED = true;
+
+var KEYWORDS = {"var": 1, "let": 1, "const": 1, "function": 1, "return": 1, "if": 1, "else": 1, "while": 1, "for": 1,
+  "of": 1, "break": 1, "continue": 1, "true": 1, "false": 1, "null": 1, "typeof": 1, "import": 1};
+
+function main(args) {
+  if (args !== null && args.readonly === true) { READONLY = true; }
+  var path = args !== null ? args.open : null;
+  if (path !== null) { loadFile(path); }
+  if (PATH !== null) {
+    var e = extName(PATH);
+    DOCVIEW = READONLY && (e === "txt" || e === "md");
+  }
+  var docw = DOCVIEW ? 760 : 700;
+  openWin(titleText(), "editor", "editor", docw, 500);
+  FIND = newField("");
+  runLoop(onMessage, draw, 1000, null);
+}
+
+function titleText() {
+  if (DOCVIEW) { return "使用说明"; }
+  var n = PATH === null ? "未命名" : baseName(PATH);
+  return n + (DIRTYFLAG ? " •" : "") + " - 编辑器";
+}
+
+function loadFile(path) {
+  var text = sys("fs.read", path);
+  if (text === null) {
+    PATH = path;
+    LINES = [""];
+    STATUS = "新文件（尚未保存）";
+    return;
+  }
+  PATH = path;
+  LINES = text.replaceAll("\r\n", "\n").split("\n");
+  CUR = {l: 0, c: 0};
+  ANCH = null;
+  SCX = 0;
+  SCY = 0;
+  DIRTYFLAG = false;
+  UNDO = [];
+  REDO = [];
+  STATUS = "已打开";
+}
+
+function setDirty(v) {
+  if (v !== DIRTYFLAG) {
+    DIRTYFLAG = v;
+    setTitle(WIN, titleText());
+  }
+}
+
+// ———— 保存 ————
+function save() {
+  if (READONLY) { toast("只读文档", "这个文档不能修改", "info"); return false; }
+  if (PATH === null) {
+    showDialog(WIN, "saveas", "保存文件", "输入保存路径", "/Documents/未命名.txt", okCancel("保存", false));
+    return false;
+  }
+  var r = sys("fs.write", PATH, LINES.join("\n"));
+  if (r === true) {
+    setDirty(false);
+    setTitle(WIN, titleText());
+    STATUS = "已保存 " + PATH;
+    toast("已保存", PATH, "ok");
+    return true;
+  }
+  STATUS = "保存失败：" + r.err;
+  toast("保存失败", r.err, "error");
+  return false;
+}
+
+// ———— 撤销与编辑 ————
+function snapshot(op) {
+  var now = sys("time").t;
+  if (op === "type" && LASTOP === "type" && now - LASTOPT < 900) { LASTOPT = now; return; }
+  UNDO.push({lines: LINES.slice(0), cur: {l: CUR.l, c: CUR.c}});
+  if (UNDO.length > 80) { UNDO.shift(); }
+  REDO = [];
+  LASTOP = op;
+  LASTOPT = now;
+}
+function undo() {
+  if (UNDO.length === 0) { return; }
+  REDO.push({lines: LINES.slice(0), cur: {l: CUR.l, c: CUR.c}});
+  var s = UNDO.pop();
+  LINES = s.lines;
+  CUR = s.cur;
+  ANCH = null;
+  LASTOP = "";
+  setDirty(true);
+}
+function redo() {
+  if (REDO.length === 0) { return; }
+  UNDO.push({lines: LINES.slice(0), cur: {l: CUR.l, c: CUR.c}});
+  var s = REDO.pop();
+  LINES = s.lines;
+  CUR = s.cur;
+  ANCH = null;
+  LASTOP = "";
+  setDirty(true);
+}
+
+function selRange() {
+  if (ANCH === null || (ANCH.l === CUR.l && ANCH.c === CUR.c)) { return null; }
+  var a = ANCH;
+  var b = CUR;
+  if (a.l > b.l || (a.l === b.l && a.c > b.c)) { a = CUR; b = ANCH; }
+  return {a: a, b: b};
+}
+function selectedText() {
+  var r = selRange();
+  if (r === null) { return ""; }
+  if (r.a.l === r.b.l) { return LINES[r.a.l].slice(r.a.c, r.b.c); }
+  var out = [LINES[r.a.l].slice(r.a.c)];
+  for (var i = r.a.l + 1; i < r.b.l; i++) { out.push(LINES[i]); }
+  out.push(LINES[r.b.l].slice(0, r.b.c));
+  return out.join("\n");
+}
+function deleteSelection() {
+  var r = selRange();
+  if (r === null) { return false; }
+  var head = LINES[r.a.l].slice(0, r.a.c);
+  var tail = LINES[r.b.l].slice(r.b.c);
+  LINES.splice(r.a.l, r.b.l - r.a.l + 1, head + tail);
+  CUR = {l: r.a.l, c: r.a.c};
+  ANCH = null;
+  return true;
+}
+function insertText(s) {
+  deleteSelection();
+  var parts = s.replaceAll("\r\n", "\n").split("\n");
+  var line = LINES[CUR.l];
+  var head = line.slice(0, CUR.c);
+  var tail = line.slice(CUR.c);
+  if (parts.length === 1) {
+    LINES[CUR.l] = head + parts[0] + tail;
+    CUR = {l: CUR.l, c: CUR.c + len(parts[0])};
+    return;
+  }
+  LINES[CUR.l] = head + parts[0];
+  var last = parts.length - 1;
+  for (var i = 1; i < last; i++) { LINES.splice(CUR.l + i, 0, parts[i]); }
+  LINES.splice(CUR.l + last, 0, parts[last] + tail);
+  CUR = {l: CUR.l + last, c: len(parts[last])};
+}
+
+function indentOf(line) {
+  var n = 0;
+  while (n < len(line) && line.charAt(n) === " ") { n += 1; }
+  return n;
+}
+
+function isWordChar(ch) {
+  if (ch === "") { return false; }
+  var c = ch.charCodeAt(0);
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c > 127;
+}
+function wordLeft(line, c) {
+  var i = c;
+  while (i > 0 && !isWordChar(line.charAt(i - 1))) { i -= 1; }
+  while (i > 0 && isWordChar(line.charAt(i - 1))) { i -= 1; }
+  return i;
+}
+function wordRight(line, c) {
+  var i = c;
+  while (i < len(line) && !isWordChar(line.charAt(i))) { i += 1; }
+  while (i < len(line) && isWordChar(line.charAt(i))) { i += 1; }
+  return i;
+}
+
+function moveTo(l, c, extend) {
+  l = clamp(l, 0, LINES.length - 1);
+  c = clamp(c, 0, len(LINES[l]));
+  if (extend) { if (ANCH === null) { ANCH = {l: CUR.l, c: CUR.c}; } }
+  else { ANCH = null; }
+  CUR = {l: l, c: c};
+}
+
+function visibleRows() { return Math.max(1, int(Math.floor((H - TOP - 20 - outHeight()) / LH))); }
+function outHeight() { return OUTOPEN ? Math.min(150, int(H * 0.34)) : 0; }
+
+function ensureVisible() {
+  var rows = visibleRows();
+  if (CUR.l < SCY) { SCY = CUR.l; }
+  if (CUR.l >= SCY + rows) { SCY = CUR.l - rows + 1; }
+  var x = text_width(LINES[CUR.l].slice(0, CUR.c), FS, 1);
+  var vw = W - GUTTER - 24;
+  if (x - SCX > vw) { SCX = x - vw + 40; }
+  if (x - SCX < 0) { SCX = Math.max(0, x - 40); }
+}
+
+function colAt(line, x) {
+  var n = len(line);
+  var lo = 0;
+  var hi = n;
+  while (lo < hi) {
+    var mid = int((lo + hi + 1) / 2);
+    if (text_width(line.slice(0, mid), FS, 1) <= x + 3) { lo = mid; } else { hi = mid - 1; }
+  }
+  return lo;
+}
+
+// ———— 键盘 ————
+function onKey(ev) {
+  var k = ev.key;
+  if (DOCVIEW) {
+    if (k === "ArrowDown") { SCY += 1; } else if (k === "ArrowUp") { SCY -= 1; }
+    else if (k === "PageDown") { SCY += 14; } else if (k === "PageUp") { SCY -= 14; }
+    else if (k === "Home") { SCY = 0; } else if (k === "End") { SCY = 100000; }
+    DIRTY = true;
+    return;
+  }
+  if (FINDING) {
+    if (k === "Escape") { FINDING = false; }
+    else if (k === "Enter") { findNext(ev.shift === true); }
+    else if (ev.ctrl === true && (k === "f" || k === "F")) { findNext(false); }
+    else { fieldKey(FIND, ev); }
+    DIRTY = true;
+    return;
+  }
+  var line = LINES[CUR.l];
+  var ctrl = ev.ctrl === true;
+  var shift = ev.shift === true;
+  var lower = k.toLowerCase();
+  if (ctrl && lower === "s") { save(); }
+  else if (ctrl && lower === "f") { FINDING = true; var s = selectedText(); if (s !== "" && s.indexOf("\n") < 0) { fieldSet(FIND, s); } FIND.sel = 0; FIND.cur = len(FIND.text); }
+  else if (ctrl && lower === "a") { ANCH = {l: 0, c: 0}; CUR = {l: LINES.length - 1, c: len(LINES[LINES.length - 1])}; }
+  else if (ctrl && (lower === "c" || lower === "x")) {
+    var t = selectedText();
+    if (t === "") { t = line + "\n"; if (lower === "x" && !READONLY) { snapshot("cut"); LINES.splice(CUR.l, 1); if (LINES.length === 0) { LINES = [""]; } moveTo(CUR.l, 0, false); setDirty(true); } }
+    else if (lower === "x" && !READONLY) { snapshot("cut"); deleteSelection(); setDirty(true); }
+    sys("clip.set", t);
+  }
+  else if (ctrl && lower === "v") { if (!READONLY) { snapshot("paste"); insertText(str(sys("clip.get"))); setDirty(true); } }
+  else if (ctrl && lower === "z" && !shift) { undo(); }
+  else if (ctrl && (lower === "y" || (lower === "z" && shift))) { redo(); }
+  else if (k === "ArrowLeft") {
+    if (!shift && selRange() !== null) { var r0 = selRange(); moveTo(r0.a.l, r0.a.c, false); }
+    else if (CUR.c > 0) { moveTo(CUR.l, ctrl ? wordLeft(line, CUR.c) : CUR.c - 1, shift); }
+    else if (CUR.l > 0) { moveTo(CUR.l - 1, len(LINES[CUR.l - 1]), shift); }
+  }
+  else if (k === "ArrowRight") {
+    if (!shift && selRange() !== null) { var r1 = selRange(); moveTo(r1.b.l, r1.b.c, false); }
+    else if (CUR.c < len(line)) { moveTo(CUR.l, ctrl ? wordRight(line, CUR.c) : CUR.c + 1, shift); }
+    else if (CUR.l < LINES.length - 1) { moveTo(CUR.l + 1, 0, shift); }
+  }
+  else if (k === "ArrowUp") { moveTo(CUR.l - 1, CUR.c, shift); }
+  else if (k === "ArrowDown") { moveTo(CUR.l + 1, CUR.c, shift); }
+  else if (k === "PageUp") { moveTo(CUR.l - visibleRows(), CUR.c, shift); }
+  else if (k === "PageDown") { moveTo(CUR.l + visibleRows(), CUR.c, shift); }
+  else if (k === "Home") {
+    if (ctrl) { moveTo(0, 0, shift); }
+    else { var ind = indentOf(line); moveTo(CUR.l, CUR.c === ind ? 0 : ind, shift); }
+  }
+  else if (k === "End") { if (ctrl) { moveTo(LINES.length - 1, 1000000, shift); } else { moveTo(CUR.l, len(line), shift); } }
+  else if (READONLY) { return; }
+  else if (k === "Enter") {
+    snapshot("enter");
+    var pad = indentOf(line);
+    var before = line.slice(0, CUR.c).trim();
+    if (before.endsWith("{")) { pad += 2; }
+    insertText("\n" + " ".repeat(Math.min(pad, CUR.c)));
+    if (before.endsWith("{") && LINES[CUR.l].slice(CUR.c).startsWith("}")) {
+      var at = {l: CUR.l, c: CUR.c};
+      insertText("\n" + " ".repeat(Math.max(0, pad - 2)));
+      CUR = at;
+    }
+    setDirty(true);
+  }
+  else if (k === "Backspace") {
+    if (selRange() !== null) { snapshot("delete"); deleteSelection(); setDirty(true); }
+    else if (CUR.c > 0) {
+      snapshot("type");
+      var to = ctrl ? wordLeft(line, CUR.c) : CUR.c - 1;
+      LINES[CUR.l] = line.slice(0, to) + line.slice(CUR.c);
+      CUR = {l: CUR.l, c: to};
+      setDirty(true);
+    } else if (CUR.l > 0) {
+      snapshot("join");
+      var prevLen = len(LINES[CUR.l - 1]);
+      LINES[CUR.l - 1] = LINES[CUR.l - 1] + line;
+      LINES.splice(CUR.l, 1);
+      CUR = {l: CUR.l - 1, c: prevLen};
+      setDirty(true);
+    }
+  }
+  else if (k === "Delete") {
+    if (selRange() !== null) { snapshot("delete"); deleteSelection(); setDirty(true); }
+    else if (CUR.c < len(line)) {
+      snapshot("type");
+      var to2 = ctrl ? wordRight(line, CUR.c) : CUR.c + 1;
+      LINES[CUR.l] = line.slice(0, CUR.c) + line.slice(to2);
+      setDirty(true);
+    } else if (CUR.l < LINES.length - 1) {
+      snapshot("join");
+      LINES[CUR.l] = line + LINES[CUR.l + 1];
+      LINES.splice(CUR.l + 1, 1);
+      setDirty(true);
+    }
+  }
+  else if (k === "Tab") {
+    snapshot("indent");
+    var r = selRange();
+    if (r !== null && r.a.l !== r.b.l) {
+      for (var i = r.a.l; i <= r.b.l; i++) {
+        if (shift) { LINES[i] = LINES[i].slice(Math.min(2, indentOf(LINES[i]))); }
+        else { LINES[i] = "  " + LINES[i]; }
+      }
+      ANCH = {l: r.a.l, c: 0};
+      CUR = {l: r.b.l, c: len(LINES[r.b.l])};
+    } else if (shift) {
+      var cut = Math.min(2, indentOf(line));
+      LINES[CUR.l] = line.slice(cut);
+      moveTo(CUR.l, CUR.c - cut, false);
+    } else {
+      insertText("  ");
+    }
+    setDirty(true);
+  }
+  else { return; }
+  ensureVisible();
+  DIRTY = true;
+}
+
+function onText(t) {
+  if (FINDING) { fieldInsert(FIND, t.replaceAll("\n", "")); DIRTY = true; return; }
+  if (READONLY || DOCVIEW) { return; }
+  snapshot("type");
+  if (t === "}" && LINES[CUR.l].slice(0, CUR.c).trim() === "" && CUR.c >= 2) {
+    LINES[CUR.l] = LINES[CUR.l].slice(0, CUR.c - 2) + LINES[CUR.l].slice(CUR.c);
+    CUR = {l: CUR.l, c: CUR.c - 2};
+  }
+  insertText(t);
+  setDirty(true);
+  ensureVisible();
+  DIRTY = true;
+}
+
+function findNext(backward) {
+  var q = FIND.text;
+  if (q === "") { return; }
+  var low = q.toLowerCase();
+  var n = LINES.length;
+  for (var step = 0; step <= n; step++) {
+    var l = backward ? (CUR.l - step + n) % n : (CUR.l + step) % n;
+    var text = LINES[l].toLowerCase();
+    var at = -1;
+    if (step === 0 && !backward) { at = text.indexOf(low, CUR.c); }
+    else if (step === 0) { var head = text.slice(0, Math.max(0, CUR.c - 1)); at = head.lastIndexOf(low); }
+    else if (backward) { at = text.lastIndexOf(low); }
+    else { at = text.indexOf(low); }
+    if (at >= 0) {
+      ANCH = {l: l, c: at};
+      CUR = {l: l, c: at + len(q)};
+      SCY = Math.max(0, l - int(visibleRows() / 3));
+      ensureVisible();
+      STATUS = "找到第 " + (l + 1) + " 行";
+      return;
+    }
+  }
+  STATUS = "没有找到“" + q + "”";
+}
+
+// ———— 编译、运行、安装 ————
+function say(line) {
+  OUTPUT.push(line);
+  if (OUTPUT.length > 200) { OUTPUT.shift(); }
+  OUTOPEN = true;
+  OUTSCROLL = 0;
+  DIRTY = true;
+}
+function compileCheck() {
+  if (PATH === null || (DIRTYFLAG && !save())) { toast("请先保存", "编译检查针对已保存的文件", "info"); return; }
+  var r = sys("compile", PATH);
+  if (type(r) !== "number") { say("编译失败：" + r.err); return; }
+  COMPILING = r;
+  say("正在编译 " + PATH + " …");
+}
+function runProgram() {
+  if (PATH === null || (DIRTYFLAG && !save())) { toast("请先保存", "运行的是已保存的文件", "info"); return; }
+  if (RUNNING !== 0) { sys("kill", RUNNING); say("已结束上一次运行 (pid " + RUNNING + ")"); RUNNING = 0; return; }
+  var r = sys("spawn", PATH, null, true);
+  if (type(r) !== "number") { say("无法运行：" + r.err); return; }
+  RUNNING = r;
+  say("运行 " + baseName(PATH) + " (pid " + r + ")");
+}
+function installCompiler() {
+  if (DIRTYFLAG && !save()) { return; }
+  var r = sys("compiler.install");
+  if (type(r) !== "number") { say("无法编译编译器：" + r.err); return; }
+  INSTALLING = r;
+  say("用当前编译器编译 " + PATH + "，再用新编译器编译自身 …");
+}
+function kernelOwner() {
+  if (PATH === null || !PATH.startsWith("/System/kernels/")) { return null; }
+  var name = baseName(PATH).replace(".ns", "");
+  var list = sys("child.list");
+  for (var c of list) { if (c.name === name) { return c; } }
+  return null;
+}
+function restartChild() {
+  if (DIRTYFLAG && !save()) { return; }
+  var c = kernelOwner();
+  if (c === null) { say("找不到对应的子系统"); return; }
+  var r = sys("child.ctl", c.key, "restart");
+  if (r === null || r === true || r.err === null) { say("已重启子系统 " + c.name + "，修改后的内核开始生效"); }
+  else { say("重启失败：" + r.err); }
+}
+
+function onMessage(m) {
+  var d = m.data;
+  if (m.from === 0) {
+    if (d.type === "exit") {
+      if (d.pid === COMPILING) {
+        COMPILING = 0;
+        if (d.error === null) { say("编译通过：没有错误"); toast("编译通过", baseName(PATH), "ok"); }
+        else { say("编译错误：" + d.error); jumpToError(d.error); }
+      } else if (d.pid === RUNNING) {
+        RUNNING = 0;
+        say(d.error === null ? "进程结束" : "运行错误：" + d.error);
+      }
+      return;
+    }
+    if (d.type === "out") { if (d.pid === RUNNING || d.pid === COMPILING) { say(d.line); } return; }
+    if (d.type === "installed") {
+      INSTALLING = 0;
+      if (d.ok === true) { say("新编译器已安装，之后启动的程序都用它编译"); toast("编译器已安装", "后续启动生效", "ok"); }
+      else { say("安装失败：" + d.error + "（仍使用原编译器）"); }
+      return;
+    }
+    if (d.type === "restored") { DIRTY = true; return; }
+    return;
+  }
+  if (baseMessage(m, requestClose)) { if (d.type === "resize") { DOCROWS = null; ensureVisible(); } return; }
+  var t = d.type;
+  if (t === "focus") { FOCUSED = true; DIRTY = true; }
+  else if (t === "key") { if (d.kind === "keydown") { onKey(d); } }
+  else if (t === "text") { onText(d.text); }
+  else if (t === "pointer") { onPointer(d); }
+  else if (t === "dialog") { onDialog(d); }
+}
+
+function jumpToError(msg) {
+  var i = msg.indexOf("第");
+  var j = msg.indexOf("行");
+  if (i >= 0 && j > i) {
+    var n = int(num(msg.slice(i + 1, j).trim()));
+    if (n > 0 && n <= LINES.length) { moveTo(n - 1, 0, false); SCY = Math.max(0, n - 5); }
+  }
+}
+
+function requestClose() {
+  if (!DIRTYFLAG) { closeWindow(WIN); sys("exit"); }
+  CLOSING = true;
+  showDialog(WIN, "close", "保存更改？", (PATH === null ? "未命名文件" : baseName(PATH)) + " 有未保存的修改。", null,
+    [{id: "discard", label: "不保存", danger: true}, {id: "cancel", label: "取消"}, {id: "ok", label: "保存", primary: true}]);
+}
+function onDialog(d) {
+  if (d.id === "close") {
+    CLOSING = false;
+    if (d.button === "discard") { closeWindow(WIN); sys("exit"); }
+    if (d.button === "ok" && save()) { closeWindow(WIN); sys("exit"); }
+    if (d.button === "ok" && PATH === null) { CLOSING = true; }
+    return;
+  }
+  if (d.id === "saveas" && d.button === "ok" && d.value !== "") {
+    var path = d.value.startsWith("/") ? d.value : "/Documents/" + d.value;
+    PATH = path;
+    if (save() && CLOSING) { closeWindow(WIN); sys("exit"); }
+    setTitle(WIN, titleText());
+    DIRTY = true;
+    return;
+  }
+  if (d.id === "open" && d.button === "ok" && d.value !== "") {
+    var p2 = d.value.startsWith("/") ? d.value : "/Documents/" + d.value;
+    if (sys("fs.stat", p2) === null) { toast("找不到文件", p2, "error"); return; }
+    loadFile(p2);
+    setTitle(WIN, titleText());
+    DIRTY = true;
+  }
+}
+
+function posAt(x, y) {
+  var l = SCY + int(Math.floor((y - TOP) / LH));
+  l = clamp(l, 0, LINES.length - 1);
+  return {l: l, c: colAt(LINES[l], x - GUTTER - 6 + SCX)};
+}
+
+function onPointer(ev) {
+  trackHover(ev);
+  if (ev.kind === "wheel") {
+    if (OUTOPEN && ev.y > H - 18 - outHeight()) { OUTSCROLL = clamp(OUTSCROLL - int(ev.dy / 30), 0, Math.max(0, OUTPUT.length - 4)); }
+    else if (DOCVIEW) { SCY = Math.max(0, SCY + int(ev.dy / 30)); }
+    else if (ev.shift === true) { SCX = Math.max(0, SCX + ev.dy); }
+    else { SCY = clamp(SCY + int(ev.dy / 30), 0, Math.max(0, LINES.length - 3)); }
+    DIRTY = true;
+    return;
+  }
+  if (ev.kind === "up") { SELECTING = false; return; }
+  if (ev.kind === "move") {
+    if (SELECTING && ev.buttons > 0) {
+      var p = posAt(ev.x, ev.y);
+      CUR = p;
+      ensureVisible();
+      DIRTY = true;
+    }
+    return;
+  }
+  if (ev.kind !== "down") { return; }
+  var h = hitTest(D, ev.x, ev.y);
+  var id = h === null ? "" : h.id;
+  if (id === "save") { save(); }
+  else if (id === "open") { showDialog(WIN, "open", "打开文件", "输入文件路径", PATH === null ? "/Documents/" : parentPath(PATH) + "/", okCancel("打开", false)); }
+  else if (id === "compile") { compileCheck(); }
+  else if (id === "run") { runProgram(); }
+  else if (id === "install") { installCompiler(); }
+  else if (id === "restart") { restartChild(); }
+  else if (id === "undo") { undo(); ensureVisible(); }
+  else if (id === "redo") { redo(); ensureVisible(); }
+  else if (id === "closeout") { OUTOPEN = false; }
+  else if (id === "findbox") { fieldClick(FIND, ev.x - h.x - 8); }
+  else if (id === "findnext") { findNext(false); }
+  else if (id === "findclose") { FINDING = false; }
+  else if (id.startsWith("toc:")) { SCY = int(num(id.slice(4))); }
+  else if (id === "text") {
+    FINDING = false;
+    var at = posAt(ev.x, ev.y);
+    if (ev.count === 2) {
+      var line = LINES[at.l];
+      var a = at.c;
+      var b = at.c;
+      while (a > 0 && isWordChar(line.charAt(a - 1))) { a -= 1; }
+      while (b < len(line) && isWordChar(line.charAt(b))) { b += 1; }
+      ANCH = {l: at.l, c: a};
+      CUR = {l: at.l, c: b};
+    } else if (ev.count >= 3) {
+      ANCH = {l: at.l, c: 0};
+      CUR = {l: at.l, c: len(LINES[at.l])};
+    } else {
+      if (ev.shift === true) { moveTo(at.l, at.c, true); }
+      else { CUR = at; ANCH = {l: at.l, c: at.c}; }
+      SELECTING = true;
+    }
+  }
+  DIRTY = true;
+}
+
+// ———— 绘制 ————
+function colorizeLine(d, line, x, y) {
+  var n = len(line);
+  var i = 0;
+  var plainStart = 0;
+  while (i < n) {
+    var ch = line.charAt(i);
+    var color = null;
+    var j = i;
+    if (ch === "/" && i + 1 < n && line.charAt(i + 1) === "/") { color = "#6d8f6a"; j = n; }
+    else if (ch === "\"" || ch === "'") {
+      j = i + 1;
+      while (j < n && line.charAt(j) !== ch) { if (line.charAt(j) === "\\") { j += 1; } j += 1; }
+      j = Math.min(n, j + 1);
+      color = "#b0572c";
+    } else if (isWordChar(ch)) {
+      j = i + 1;
+      while (j < n && isWordChar(line.charAt(j))) { j += 1; }
+      var word = line.slice(i, j);
+      if (has(KEYWORDS, word)) { color = "#7a3fc4"; }
+      else if (ch >= "0" && ch <= "9") { color = "#1c6fa8"; }
+      else if (j < n && line.charAt(j) === "(") { color = "#1f7f6a"; }
+      else { i = j; continue; }
+    } else { i += 1; continue; }
+    if (i > plainStart) { dText(d, x + text_width(line.slice(0, plainStart), FS, 1), y, line.slice(plainStart, i), "#2a2f45", FS, 400, "left", 0, true); }
+    dText(d, x + text_width(line.slice(0, i), FS, 1), y, line.slice(i, j), color, FS, 400, "left", 0, true);
+    i = j;
+    plainStart = j;
+  }
+  if (plainStart < n) { dText(d, x + text_width(line.slice(0, plainStart), FS, 1), y, line.slice(plainStart), "#2a2f45", FS, 400, "left", 0, true); }
+}
+
+function toolbar(d) {
+  dRect(d, 0, 0, W, TOP - 2, "#f0f1f7", 0);
+  dLine(d, 0, TOP - 2, W, TOP - 2, THEME.line, 1);
+  var x = 8;
+  dButton(d, "save", x, 6, 64, 26, "保存", {testid: "editor-save", icon: "save", primary: DIRTYFLAG, color: ACCENT, hover: HOVER, disabled: READONLY});
+  x += 70;
+  dButton(d, "open", x, 6, 30, 26, "", {icon: "open", testid: "editor-open", label: "打开文件", hover: HOVER});
+  x += 34;
+  dButton(d, "undo", x, 6, 30, 26, "↶", {size: 16, testid: "editor-undo", label: "撤销", hover: HOVER, disabled: UNDO.length === 0});
+  x += 32;
+  dButton(d, "redo", x, 6, 30, 26, "↷", {size: 16, testid: "editor-redo", label: "重做", hover: HOVER, disabled: REDO.length === 0});
+  x += 38;
+  var ext = PATH === null ? "" : extName(PATH);
+  if (ext === "ns") {
+    dButton(d, "compile", x, 6, 88, 26, "编译检查", {testid: "editor-compile", icon: "check", hover: HOVER, disabled: COMPILING !== 0});
+    x += 94;
+    dButton(d, "run", x, 6, 66, 26, RUNNING === 0 ? "运行" : "停止", {testid: "editor-run", icon: RUNNING === 0 ? "run" : "stop", hover: HOVER});
+    x += 72;
+  }
+  if (PATH === "/System/compiler.ns") {
+    dButton(d, "install", x, 6, 108, 26, "安装编译器", {testid: "editor-install", icon: "kernel", hover: HOVER, disabled: INSTALLING !== 0});
+    x += 114;
+  }
+  if (PATH !== null && PATH.startsWith("/System/kernels/")) {
+    dButton(d, "restart", x, 6, 108, 26, "重启子系统", {testid: "editor-restart", icon: "restart", hover: HOVER, attrs: {"data-target-system-id": baseName(PATH).replace(".ns", "")}});
+    x += 114;
+  }
+  var name = PATH === null ? "未命名" : PATH;
+  dText(d, W - 10, 19, name + (DIRTYFLAG ? "  （未保存）" : ""), DIRTYFLAG ? THEME.warn : THEME.dim, 12, 500, "right", Math.max(60, W - x - 20));
+  d.c.push(["h", "editor-filename", Math.max(x, W - 300), 6, Math.min(300, W - x), 26, "文件名", {"data-value": name, "data-passive": "true"}]);
+}
+
+function draw() {
+  var d = dNew();
+  dRect(d, 0, 0, W, H, "#ffffff", 0);
+  if (DOCVIEW) { drawDoc(d); return d; }
+  toolbar(d);
+  var areaH = H - TOP - 20 - outHeight();
+  var rows = int(Math.ceil(areaH / LH));
+  dRect(d, 0, TOP - 1, GUTTER - 4, areaH + 1, "#f6f7fb", 0);
+  var r = selRange();
+  var maxSC = Math.max(0, LINES.length - 1);
+  SCY = clamp(SCY, 0, maxSC);
+  dClip(d, 0, TOP, GUTTER - 4, areaH);
+  for (var i = 0; i < rows; i++) {
+    var l = SCY + i;
+    if (l >= LINES.length) { break; }
+    dText(d, GUTTER - 10, TOP + i * LH + LH / 2, str(l + 1), l === CUR.l ? ACCENT : THEME.faint, 11, 400, "right", 0, true);
+  }
+  dUnclip(d);
+  dClip(d, GUTTER - 4, TOP, W - GUTTER + 4, areaH);
+  var tx = GUTTER + 6 - SCX;
+  for (var i2 = 0; i2 < rows; i2++) {
+    var l2 = SCY + i2;
+    if (l2 >= LINES.length) { break; }
+    var y = TOP + i2 * LH;
+    var line = LINES[l2];
+    if (l2 === CUR.l && r === null) { dRect(d, GUTTER - 4, y, W - GUTTER + 4, LH, "#f3f1fd", 0); }
+    if (r !== null && l2 >= r.a.l && l2 <= r.b.l) {
+      var from = l2 === r.a.l ? r.a.c : 0;
+      var to = l2 === r.b.l ? r.b.c : len(line);
+      var xa = tx + text_width(line.slice(0, from), FS, 1);
+      var xb = tx + text_width(line.slice(0, to), FS, 1) + (l2 < r.b.l ? 7 : 0);
+      dRect(d, xa, y + 1, xb - xa, LH - 2, "#d3ccfb", 2);
+    }
+    if (PATH !== null && extName(PATH) === "ns") { colorizeLine(d, line, tx, y + LH / 2); }
+    else { dText(d, tx, y + LH / 2, line, "#2a2f45", FS, 400, "left", 0, true); }
+    if (l2 === CUR.l && !READONLY) { dRect(d, tx + text_width(line.slice(0, CUR.c), FS, 1) - 0.5, y + 2, 1.6, LH - 4, ACCENT, 0); }
+  }
+  dUnclip(d);
+  dScrollbar(d, W - 10, TOP, areaH, LINES.length * LH, areaH, SCY * LH);
+  var attrs = {role: "textbox", "aria-multiline": "true", "data-lines": str(LINES.length), "data-line": str(CUR.l + 1), "data-col": str(CUR.c + 1)};
+  if (LINES.length < 120) { attrs["data-value"] = LINES.join("\n"); }
+  dHit(d, "text", GUTTER - 4, TOP, W - GUTTER - 6, areaH, "editor-text", "文本内容", attrs);
+  if (FINDING) {
+    var fx = W - 290;
+    dShadow(d, fx, TOP + 4, 270, 34, 8, 12, "rgba(30,30,70,0.25)");
+    dRect(d, fx, TOP + 4, 270, 34, "#ffffff", 8);
+    fieldDraw(d, FIND, fx + 6, TOP + 8, 176, 26, true, "findbox", "editor-find", "查找…", ACCENT);
+    dButton(d, "findnext", fx + 188, TOP + 8, 46, 26, "下一个", {testid: "editor-find-next", size: 12, hover: HOVER});
+    dButton(d, "findclose", fx + 238, TOP + 8, 26, 26, "", {icon: "close", testid: "editor-find-close", label: "关闭查找", hover: HOVER});
+  }
+  if (OUTOPEN) {
+    var oh = outHeight();
+    var oy = H - 20 - oh;
+    dRect(d, 0, oy, W, oh, "#1d2133", 0);
+    dText(d, 10, oy + 13, "输出", "#aeb4d0", 12, 600, "left", 0);
+    dButton(d, "closeout", W - 28, oy + 3, 22, 20, "", {icon: "close", dark: true, testid: "editor-output-close", label: "关闭输出", hover: HOVER});
+    var lines = int((oh - 30) / 16);
+    var start = Math.max(0, OUTPUT.length - lines - OUTSCROLL);
+    dClip(d, 0, oy + 24, W, oh - 24);
+    for (var k = 0; k < lines && start + k < OUTPUT.length; k++) {
+      var s = OUTPUT[start + k];
+      var col = s.indexOf("错误") >= 0 || s.indexOf("失败") >= 0 ? "#ff9d9d" : "#dfe3f5";
+      dText(d, 10, oy + 34 + k * 16, s, col, 12, 400, "left", W - 20, true);
+    }
+    dUnclip(d);
+    d.c.push(["h", "editor-output", 0, oy + 24, W, oh - 24, "输出内容", {"data-passive": "true", "data-value": OUTPUT.slice(Math.max(0, OUTPUT.length - 30)).join("\n")}]);
+  }
+  dRect(d, 0, H - 20, W, 20, "#eef0f7", 0);
+  var st = "第 " + (CUR.l + 1) + " 行，第 " + (CUR.c + 1) + " 列 · 共 " + LINES.length + " 行";
+  if (r !== null) { st += " · 选中 " + len(selectedText()) + " 字"; }
+  dText(d, 10, H - 10, st, THEME.dim, 11);
+  dText(d, W - 10, H - 10, STATUS, THEME.dim, 11, 400, "right", W / 2);
+  return d;
+}
+
+// ———— 文档视图 ————
+function wrapText(s, size, maxw) {
+  var out = [];
+  if (s === "") { return [""]; }
+  var start = 0;
+  var n = len(s);
+  while (start < n) {
+    var lo = start + 1;
+    var hi = n;
+    while (lo < hi) {
+      var mid = int((lo + hi + 1) / 2);
+      if (text_width(s.slice(start, mid), size, 0) <= maxw) { lo = mid; } else { hi = mid - 1; }
+    }
+    var end = lo;
+    if (end < n) {
+      var sp = s.slice(start, end).lastIndexOf(" ");
+      if (sp > (end - start) / 2) { end = start + sp + 1; }
+    }
+    out.push(s.slice(start, end));
+    start = end;
+  }
+  return out;
+}
+function buildDoc(width) {
+  DOCROWS = [];
+  DOCTOC = [];
+  DOCW = width;
+  var code = false;
+  for (var line of LINES) {
+    if (line.startsWith("```")) { code = !code; DOCROWS.push({s: "", k: "gap"}); continue; }
+    if (code) { DOCROWS.push({s: line, k: "code"}); continue; }
+    if (line.startsWith("## ")) { DOCTOC.push({s: line.slice(3), row: DOCROWS.length}); DOCROWS.push({s: line.slice(3), k: "h2"}); continue; }
+    if (line.startsWith("# ")) { DOCROWS.push({s: line.slice(2), k: "h1"}); continue; }
+    if (line.startsWith("### ")) { DOCROWS.push({s: line.slice(4), k: "h3"}); continue; }
+    var bullet = line.startsWith("- ");
+    var text = bullet ? line.slice(2) : line;
+    text = text.replaceAll("`", "").replaceAll("**", "");
+    var parts = wrapText(text, 13, bullet ? width - 18 : width);
+    for (var i = 0; i < parts.length; i++) { DOCROWS.push({s: parts[i], k: bullet ? (i === 0 ? "li" : "li2") : "p"}); }
+  }
+}
+function drawDoc(d) {
+  var side = W > 620 ? 170 : 0;
+  var width = W - side - 48;
+  if (DOCROWS === null || DOCW !== width) { buildDoc(width); }
+  var rows = int((H - 16) / 20);
+  SCY = clamp(SCY, 0, Math.max(0, DOCROWS.length - rows + 2));
+  if (side > 0) {
+    dRect(d, 0, 0, side, H, "#f4f5fb", 0);
+    dText(d, 14, 18, "目录", THEME.dim, 12, 600, "left", 0);
+    for (var t = 0; t < DOCTOC.length; t++) {
+      var ty = 34 + t * 22;
+      if (ty > H - 16) { break; }
+      var on = SCY >= DOCTOC[t].row && (t + 1 >= DOCTOC.length || SCY < DOCTOC[t + 1].row);
+      if (on) { dRect(d, 6, ty, side - 12, 20, alpha(ACCENT, 0.14), 4); }
+      dText(d, 14, ty + 10, DOCTOC[t].s, on ? ACCENT : THEME.text, 12, on ? 600 : 400, "left", side - 26);
+      dHit(d, "toc:" + DOCTOC[t].row, 6, ty, side - 12, 20, "help-toc", DOCTOC[t].s, null);
+    }
+  }
+  var x = side + 24;
+  dClip(d, side, 0, W - side, H);
+  for (var i = 0; i < rows + 1; i++) {
+    var r = SCY + i;
+    if (r >= DOCROWS.length) { break; }
+    var row = DOCROWS[r];
+    var y = 8 + i * 20 + 10;
+    if (row.k === "h1") { dText(d, x, y, row.s, "#20243a", 19, 700, "left", width); }
+    else if (row.k === "h2") { dRect(d, x - 10, y - 8, 4, 16, ACCENT, 2); dText(d, x, y, row.s, "#20243a", 15, 700, "left", width); }
+    else if (row.k === "h3") { dText(d, x, y, row.s, ACCENT, 13, 700, "left", width); }
+    else if (row.k === "code") { dRect(d, x - 4, y - 10, width + 8, 20, "#f1f2f8", 0); dText(d, x + 4, y, row.s, "#3a3f63", 12, 400, "left", width, true); }
+    else if (row.k === "li") { dCircle(d, x + 4, y, 2.4, ACCENT, null, 0); dText(d, x + 14, y, row.s, THEME.text, 13); }
+    else if (row.k === "li2") { dText(d, x + 14, y, row.s, THEME.text, 13); }
+    else { dText(d, x, y, row.s, THEME.text, 13); }
+  }
+  dUnclip(d);
+  dScrollbar(d, W - 10, 4, H - 8, DOCROWS.length * 20, H - 16, SCY * 20);
+  d.c.push(["h", "help-content", side, 0, W - side - 12, H, "说明内容", {"data-passive": "true"}]);
+}

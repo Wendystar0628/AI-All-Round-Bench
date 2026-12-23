@@ -1,0 +1,514 @@
+// 飞行状态演化：直升机是不稳定的刚体，按固定步长积分。纯函数，不做系统调用。
+// 默认演出、排演、记录回放与续演都用这一套规则；几何与部件全部来自场景资源。
+// 坐标：Y 向上；机体坐标 x 向前、y 向上、z 向右。
+var FS_DT = 1 / 60;
+var FS_G = 9.8;
+var FS_AI = 5.5;    // 姿态不稳定系数（倒立摆）
+var FS_BC = 7.5;    // 周期变距的控制力矩系数
+var FS_DAMP = 0.55;
+
+function fsClamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+// ———— 场景中的碰撞世界 ————
+function fsWorld(scene) {
+  var terrain = null;
+  for (var k of keys(scene.geometries)) {
+    if (scene.geometries[k].type === "terrain") { terrain = scene.geometries[k]; }
+  }
+  var cols = [];
+  for (var n of scene.nodes) {
+    if (!has(n, "collide") || n.collide !== true) { continue; }
+    var g = scene.geometries[n.geometry];
+    var p = has(n, "position") ? n.position : [0, 0, 0];
+    var ry = has(n, "rotation") ? n.rotation[1] : 0;
+    if (g.type === "box") {
+      var hx = g.size[0] / 2;
+      var hy = g.size[1] / 2;
+      var hz = g.size[2] / 2;
+      cols.push({type: "box", x: p[0], y: p[1], z: p[2], hx: hx, hy: hy, hz: hz, cs: Math.cos(ry), sn: Math.sin(ry), r: Math.hypot(hx, hz), id: n.id});
+    } else if (g.type === "cylinder" || g.type === "cone") {
+      var r = has(g, "radius") ? g.radius : Math.max(g.radiusTop, g.radiusBottom);
+      cols.push({type: "cyl", x: p[0], y: p[1], z: p[2], hy: g.height / 2, r: r, id: n.id});
+    }
+  }
+  return {terrain: terrain, colliders: cols, vehicle: scene.vehicle, pads: scene.pads, near: cols};
+}
+
+function fsGround(w, x, z) {
+  var t = w.terrain;
+  if (t === null) { return 0; }
+  var n = t.res;
+  var h = t.heights;
+  var fx = fsClamp((x + t.size / 2) / t.size * n, 0, n - 0.001);
+  var fz = fsClamp((z + t.size / 2) / t.size * n, 0, n - 0.001);
+  var i = Math.floor(fx);
+  var j = Math.floor(fz);
+  var u = fx - i;
+  var v = fz - j;
+  var row = n + 1;
+  var a = h[j * row + i] * (1 - u) + h[j * row + i + 1] * u;
+  var b = h[(j + 1) * row + i] * (1 - u) + h[(j + 1) * row + i + 1] * u;
+  return a * (1 - v) + b * v;
+}
+
+// 一点与世界的接触：返回 {pen, nx, ny, nz} 或 null
+function fsContact(w, x, y, z) {
+  var g = fsGround(w, x, z);
+  var best = null;
+  if (y < g) { best = {pen: g - y, nx: 0, ny: 1, nz: 0, on: "ground"}; }
+  for (var c of w.near) {
+    var dx = x - c.x;
+    var dz = z - c.z;
+    if (Math.abs(dx) > c.r || Math.abs(dz) > c.r) { continue; }
+    if (y > c.y + c.hy || y < c.y - c.hy) { continue; }
+    if (c.type === "cyl") {
+      var d = Math.hypot(dx, dz);
+      if (d >= c.r) { continue; }
+      var top = c.y + c.hy - y;
+      var side = c.r - d;
+      if (top < side) { if (best === null || top > best.pen) { best = {pen: top, nx: 0, ny: 1, nz: 0, on: c.id}; } }
+      else if (d > 0.001) { best = {pen: side, nx: dx / d, ny: 0, nz: dz / d, on: c.id}; }
+    } else {
+      var lx = dx * c.cs - dz * c.sn;
+      var lz = dx * c.sn + dz * c.cs;
+      var ex = c.hx - Math.abs(lx);
+      var ez = c.hz - Math.abs(lz);
+      if (ex <= 0 || ez <= 0) { continue; }
+      var ey = c.y + c.hy - y;
+      if (ey <= ex && ey <= ez) { best = {pen: ey, nx: 0, ny: 1, nz: 0, on: c.id}; }
+      else if (ex <= ez) {
+        var s = lx > 0 ? 1 : -1;
+        best = {pen: ex, nx: s * c.cs, ny: 0, nz: -s * c.sn, on: c.id};
+      } else {
+        var s2 = lz > 0 ? 1 : -1;
+        best = {pen: ez, nx: s2 * c.sn, ny: 0, nz: s2 * c.cs, on: c.id};
+      }
+    }
+  }
+  return best;
+}
+
+// 某处可停靠表面的高度（地面或建筑顶面）
+function fsSurface(w, x, y, z) {
+  var g = fsGround(w, x, z);
+  for (var c of w.colliders) {
+    var dx = x - c.x;
+    var dz = z - c.z;
+    if (Math.abs(dx) > c.r || Math.abs(dz) > c.r) { continue; }
+    var inside = false;
+    if (c.type === "cyl") { inside = Math.hypot(dx, dz) < c.r; }
+    else {
+      var lx = dx * c.cs - dz * c.sn;
+      var lz = dx * c.sn + dz * c.cs;
+      inside = Math.abs(lx) < c.hx && Math.abs(lz) < c.hz;
+    }
+    var top = c.y + c.hy;
+    if (inside && top > g && y >= top - 0.6) { g = top; }
+  }
+  return g;
+}
+
+// ———— 四元数 [x,y,z,w] ————
+function qRot(q, x, y, z) {
+  var tx = 2 * (q[1] * z - q[2] * y);
+  var ty = 2 * (q[2] * x - q[0] * z);
+  var tz = 2 * (q[0] * y - q[1] * x);
+  return [x + q[3] * tx + q[1] * tz - q[2] * ty, y + q[3] * ty + q[2] * tx - q[0] * tz, z + q[3] * tz + q[0] * ty - q[1] * tx];
+}
+function qInvRot(q, x, y, z) { return qRot([-q[0], -q[1], -q[2], q[3]], x, y, z); }
+function qMul(a, b) {
+  return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+}
+function qNorm(q) {
+  var l = Math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+  return [q[0] / l, q[1] / l, q[2] / l, q[3] / l];
+}
+function qYaw(a) { return [0, Math.sin(a / 2), 0, Math.cos(a / 2)]; }
+// 姿态角：pitch 抬头为正，roll 右倾为正，yaw 绕 Y 轴
+function fsAttitude(q) {
+  var f = qRot(q, 1, 0, 0);
+  var u = qRot(q, 0, 1, 0);
+  var r = qRot(q, 0, 0, 1);
+  return {pitch: Math.asin(fsClamp(f[1], -1, 1)), roll: Math.atan2(-r[1], u[1]), yaw: Math.atan2(-f[2], f[0]), up: u};
+}
+function fsWrap(a) {
+  while (a > Math.PI) { a -= 2 * Math.PI; }
+  while (a < -Math.PI) { a += 2 * Math.PI; }
+  return a;
+}
+
+// ———— 初始状态 ————
+function fsInit(w, spec) {
+  var pad = w.pads[spec.pad];
+  var yaw = spec.yaw;
+  var rest = w.vehicle.restHeight;
+  var x = pad.pos[0];
+  var z = pad.pos[2];
+  var q = qYaw(yaw);
+  return {k: 0, t: 0, x: x, y: fsSurface(w, x, pad.pos[1] + 0.5, z) + rest, z: z, vx: 0, vy: 0, vz: 0,
+    q: q, wx: 0, wy: 0, wz: 0, omega: 0, rotorAng: 0.6, tailAng: 0.2, engine: false, c: 0, a: 0, b: 0, d: 0,
+    windX: spec.wind[0], windZ: spec.wind[1], target: {mode: "hover", heading: yaw, alt: 6, speed: 6, pad: spec.pad, x: x, z: z},
+    faultKind: "", faultAt: -1, failAt: -1, failed: false, tailFail: false, engineFail: false, hydFail: false,
+    crashed: false, crashAt: -1, landed: true, damaged: {}, debris: [], events: [], trail: [], agl: 0, seed: spec.seed};
+}
+
+function fsEvent(s, type, x, y, z, speed, part) {
+  if (s.events.length >= 80) { return; }
+  s.events.push({type: type, t: s.t, pos: [x, y, z], speed: speed, part: part});
+}
+
+// ———— 外部输入 ————
+function fsInput(s, type, value) {
+  if (type === "wind") { s.windX = value[0]; s.windZ = value[1]; }
+  else if (type === "target") {
+    var tg = clone(s.target);
+    for (var k of keys(value)) { tg[k] = value[k]; }
+    if (value.mode === "hover" && !has(value, "x")) { tg.x = s.x; tg.z = s.z; }
+    s.target = tg;
+  }
+  else if (type === "engine") { s.engine = value === true; }
+  else if (type === "fault" && s.faultAt < 0 && !s.crashed) {
+    s.faultKind = value;
+    s.faultAt = s.t;
+    s.failAt = s.t + 1.2;
+    fsEvent(s, "fault", s.x, s.y, s.z, 0, value);
+  }
+}
+
+// ———— 碎片 ————
+function fsSpawnDebris(w, s, part, vx, vy, vz) {
+  if (has(s.damaged, part.name) && s.damaged[part.name] === 2) { return; }
+  s.damaged[part.name] = 2;
+  var local = part.pos;
+  var lq = part.parent === "rotor" ? qYaw(s.rotorAng) : [0, 0, 0, 1];
+  var lp = local;
+  if (part.parent === "rotor") {
+    var o = qRot(lq, local[0], local[1], local[2]);
+    var hub = w.vehicle.hub;
+    lp = [hub[0] + o[0], hub[1] + o[1], hub[2] + o[2]];
+  }
+  var r = qRot(s.q, lp[0], lp[1], lp[2]);
+  var wo = qRot(s.q, s.wx, s.wy, s.wz);
+  var q = qNorm(qMul(qMul(s.q, lq), part.q));
+  var jit = fsHash(s.seed, len(s.debris) + 3);
+  var jit2 = fsHash(s.seed + 5, len(s.debris) + 9);
+  s.debris.push({node: part.node, name: part.name, x: s.x + r[0], y: s.y + r[1], z: s.z + r[2],
+    vx: s.vx + wo[1] * r[2] - wo[2] * r[1] + vx + (jit - 0.5) * 2.5,
+    vy: s.vy + wo[2] * r[0] - wo[0] * r[2] + vy + jit2 * 2,
+    vz: s.vz + wo[0] * r[1] - wo[1] * r[0] + vz + (jit2 - 0.5) * 2.5,
+    q: q, wx: (jit - 0.5) * 14, wy: (jit2 - 0.5) * 14, wz: (jit + jit2 - 1) * 9, half: part.half, axis: part.axis, rest: false});
+  fsEvent(s, "detach", s.x + r[0], s.y + r[1], s.z + r[2], 0, part.name);
+}
+
+function fsHash(a, b) {
+  var h = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+  return h - Math.floor(h);
+}
+
+function fsDebrisStep(w, s, dt) {
+  for (var d of s.debris) {
+    if (d.rest) { continue; }
+    d.vy -= FS_G * dt;
+    d.vx *= 1 - 0.12 * dt;
+    d.vz *= 1 - 0.12 * dt;
+    d.x += d.vx * dt;
+    d.y += d.vy * dt;
+    d.z += d.vz * dt;
+    var hw = dt / 2;
+    d.q = qNorm(qMul([d.wx * hw, d.wy * hw, d.wz * hw, 1], d.q));
+    var g = fsSurface(w, d.x, d.y + 0.3, d.z);
+    var side = fsContact(w, d.x, d.y, d.z);
+    if (side !== null && side.ny === 0) {
+      d.x += side.nx * side.pen;
+      d.z += side.nz * side.pen;
+      var vn = d.vx * side.nx + d.vz * side.nz;
+      if (vn < 0) { d.vx -= 1.4 * vn * side.nx; d.vz -= 1.4 * vn * side.nz; }
+    }
+    if (d.y - d.half <= g) {
+      d.y = g + d.half;
+      if (d.vy < -2.2) { d.vy = -d.vy * 0.28; fsEvent(s, "bounce", d.x, g, d.z, -d.vy, d.name); }
+      else { d.vy = 0; }
+      d.vx *= 1 - 3.2 * dt;
+      d.vz *= 1 - 3.2 * dt;
+      d.wx *= 1 - 5 * dt;
+      d.wy *= 1 - 3 * dt;
+      d.wz *= 1 - 5 * dt;
+      // 让最薄的方向贴向地面
+      var n = qRot(d.q, d.axis[0], d.axis[1], d.axis[2]);
+      var sign = n[1] < 0 ? -1 : 1;
+      var cx = -n[2] * sign;
+      var cz = n[0] * sign;
+      d.q = qNorm(qMul([cx * dt * 3, 0, cz * dt * 3, 1], d.q));
+      if (Math.abs(d.vx) + Math.abs(d.vz) + Math.abs(d.vy) < 0.35 && Math.abs(n[1]) > 0.985) { d.rest = true; }
+    }
+  }
+}
+
+// ———— 坠毁 ————
+function fsCrash(w, s, x, y, z, speed, on) {
+  if (s.crashed) { return; }
+  s.crashed = true;
+  s.crashAt = s.t;
+  s.engine = false;
+  fsEvent(s, "crash", x, y, z, speed, on);
+  for (var part of w.vehicle.parts) {
+    if (part.onCrash !== true) { continue; }
+    var dirx = 0;
+    var dirz = 0;
+    if (part.parent === "rotor") {
+      var o = qRot(qMul(s.q, qYaw(s.rotorAng)), part.pos[0], 0, part.pos[2]);
+      var l = Math.hypot(o[0], o[2]) + 0.001;
+      var tang = 9 * s.omega;
+      dirx = o[0] / l * 2 - o[2] / l * tang;
+      dirz = o[2] / l * 2 + o[0] / l * tang;
+    }
+    fsSpawnDebris(w, s, part, dirx, 2 + 2 * s.omega, dirz);
+  }
+}
+
+function fsDamage(w, s, partName, x, y, z, speed) {
+  if (has(s.damaged, partName)) { return; }
+  s.damaged[partName] = 1;
+  fsEvent(s, "damage", x, y, z, speed, partName);
+  for (var part of w.vehicle.parts) {
+    if (part.name === partName && part.breakAt > 0 && speed > part.breakAt) { fsSpawnDebris(w, s, part, 0, 1.5, 0); }
+  }
+}
+
+// ———— 一步积分 ————
+function fsStep(w, s) {
+  var dt = FS_DT;
+  s.k += 1;
+  s.t = s.k * dt;
+  var t = s.t;
+  if (s.faultAt >= 0 && !s.failed && t >= s.failAt) {
+    s.failed = true;
+    if (s.faultKind === "tail") { s.tailFail = true; fsEvent(s, "fail", s.x, s.y, s.z, 0, "尾桨失效"); s.damaged["tailrotor"] = 1; }
+    else if (s.faultKind === "engine") { s.engineFail = true; fsEvent(s, "fail", s.x, s.y, s.z, 0, "发动机失效"); s.damaged["engine"] = 1; }
+    else { s.hydFail = true; fsEvent(s, "fail", s.x, s.y, s.z, 0, "液压失效"); }
+  }
+  // 旋翼转速
+  var target = s.engine && !s.crashed ? 1 : 0;
+  if (s.engineFail && target > 0.45) { target = 0.45; }
+  var tau = s.crashed ? 0.6 : (target > s.omega ? 0.8 : 2.4);
+  s.omega += (target - s.omega) * dt / tau;
+  if (s.omega < 0.001) { s.omega = 0; }
+  s.rotorAng += s.omega * 37 * dt;
+  s.tailAng += s.omega * (s.tailFail ? 11 : 83) * dt;
+
+  var att = fsAttitude(s.q);
+  var up = att.up;
+  var ground = fsGround(w, s.x, s.z);
+  s.agl = s.y - ground - w.vehicle.restHeight;
+  var om2 = s.omega * s.omega;
+  var lift = has(s.damaged, "blade1") && s.damaged["blade1"] === 2 ? 0.05 : 1;
+  var thrust = FS_G * om2 * (0.3 + 1.4 * s.c) * lift;
+  if (s.crashed) { thrust = 0; }
+  if (s.agl < 2.5 && s.agl > -1) { thrust *= 1 + 0.07 * (1 - s.agl / 2.5); }
+  // 风与确定性的阵风
+  var gx = Math.sin(t * 1.3 + 0.4) * 0.6 + Math.sin(t * 3.1) * 0.4;
+  var gz = Math.sin(t * 1.7 + 2.1) * 0.6 + Math.sin(t * 2.6 + 1) * 0.4;
+  var strength = Math.hypot(s.windX, s.windZ);
+  var turb = 0.25 + strength * 0.12;
+  var wx = s.windX + gx * turb;
+  var wz = s.windZ + gz * turb;
+  var drag = s.crashed ? 0.1 : 0.22;
+  var ax = thrust * up[0] - drag * (s.vx - (s.crashed ? 0 : wx));
+  var ay = thrust * up[1] - FS_G - 0.35 * s.vy;
+  var az = thrust * up[2] - drag * (s.vz - (s.crashed ? 0 : wz));
+  // 姿态力矩
+  var auth = om2 * (s.hydFail ? 0.22 : 1);
+  var unstable = s.crashed ? 0 : om2;
+  var gustR = (gz * turb + wz * 0.06) * 0.9 * unstable;
+  var gustP = (gx * turb - wx * 0.06) * 0.9 * unstable;
+  var dwx = FS_AI * Math.sin(att.roll) * unstable + FS_BC * s.b * auth - FS_DAMP * s.wx * (s.crashed ? 0.3 : 1) + gustR;
+  var dwz = FS_AI * Math.sin(att.pitch) * unstable + FS_BC * s.a * auth - FS_DAMP * s.wz * (s.crashed ? 0.3 : 1) + gustP;
+  var dwy = 4.2 * s.d * auth - 1.6 * s.wy;
+  if (s.tailFail && !s.crashed) {
+    dwy = (3.0 + 2.6 * s.c) * om2 - 0.55 * s.wy;
+    dwx += 2.6 * Math.sin(t * 7.3) * om2;
+    dwz += 2.2 * Math.cos(t * 6.1) * om2;
+  }
+  if (s.faultAt >= 0 && !s.failed) {
+    dwx += 0.9 * Math.sin(t * 27) * om2;
+    dwz += 0.7 * Math.sin(t * 31) * om2;
+  }
+  if (s.crashed) { dwy = -0.3 * s.wy; }
+  s.vx += ax * dt;
+  s.vy += ay * dt;
+  s.vz += az * dt;
+  s.x += s.vx * dt;
+  s.y += s.vy * dt;
+  s.z += s.vz * dt;
+  s.wx += dwx * dt;
+  s.wy += dwy * dt;
+  s.wz += dwz * dt;
+  var hw = dt / 2;
+  s.q = qNorm(qMul(s.q, [s.wx * hw, s.wy * hw, s.wz * hw, 1]));
+
+  fsContacts(w, s, dt);
+  if (!s.crashed && s.omega > 0.3 && s.k % 2 === 0) { fsRotorStrike(w, s); }
+  if (s.debris.length > 0) { fsDebrisStep(w, s, dt); }
+  if (s.k % 12 === 0) {
+    s.trail.push([t, s.x, s.y, s.z, att.yaw, s.agl, s.omega]);
+    if (s.trail.length > 30) { s.trail.shift(); }
+  }
+}
+
+function fsContacts(w, s, dt) {
+  // 只检查附近的建筑与障碍
+  if (s.k % 15 === 1 || w.near === null) {
+    var near = [];
+    for (var c of w.colliders) {
+      if (Math.hypot(s.x - c.x, s.z - c.z) < c.r + 16) { near.push(c); }
+    }
+    w.near = near;
+  }
+  var veh = w.vehicle;
+  var touching = 0;
+  if (w.near.length === 0 && s.y - fsGround(w, s.x, s.z) > veh.radius) { s.landed = false; return; }
+  var iz = 1 / veh.inertia[2];
+  var ix = 1 / veh.inertia[0];
+  var iy = 1 / veh.inertia[1];
+  var maxImpact = 0;
+  for (var pt of veh.contacts) {
+    if (pt.part !== "body" && has(s.damaged, pt.part) && s.damaged[pt.part] === 2) { continue; }
+    var r = qRot(s.q, pt.p[0], pt.p[1], pt.p[2]);
+    var px = s.x + r[0];
+    var py = s.y + r[1];
+    var pz = s.z + r[2];
+    var hit = fsContact(w, px, py, pz);
+    if (hit === null) { continue; }
+    touching += 1;
+    var wo = qRot(s.q, s.wx, s.wy, s.wz);
+    var vx = s.vx + wo[1] * r[2] - wo[2] * r[1];
+    var vy = s.vy + wo[2] * r[0] - wo[0] * r[2];
+    var vz = s.vz + wo[0] * r[1] - wo[1] * r[0];
+    var nx = hit.nx;
+    var ny = hit.ny;
+    var nz = hit.nz;
+    var vn = vx * nx + vy * ny + vz * nz;
+    if (vn < 0) {
+      var speed = -vn;
+      if (speed > maxImpact) { maxImpact = speed; }
+      if (speed > pt.damage) {
+        fsDamage(w, s, pt.part === "body" ? pt.name : pt.part, px, py, pz, speed);
+      }
+      if (speed > pt.crash) { fsCrash(w, s, px, py, pz, speed, hit.on); }
+      // 法向冲量（含转动）
+      var rb = qInvRot(s.q, r[0], r[1], r[2]);
+      var nb = qInvRot(s.q, nx, ny, nz);
+      var cx = rb[1] * nb[2] - rb[2] * nb[1];
+      var cy = rb[2] * nb[0] - rb[0] * nb[2];
+      var cz = rb[0] * nb[1] - rb[1] * nb[0];
+      var k = 1 + cx * cx * ix + cy * cy * iy + cz * cz * iz;
+      var e = speed > 2.5 ? 0.22 : 0;
+      var j = (1 + e) * speed / k;
+      s.vx += j * nx;
+      s.vy += j * ny;
+      s.vz += j * nz;
+      s.wx += cx * j * ix;
+      s.wy += cy * j * iy;
+      s.wz += cz * j * iz;
+      // 切向摩擦
+      var tx = vx - vn * nx;
+      var ty = vy - vn * ny;
+      var tz = vz - vn * nz;
+      var vt = Math.sqrt(tx * tx + ty * ty + tz * tz);
+      if (vt > 0.0001) {
+        var mu = s.crashed ? 0.55 : 0.85;
+        var jt = Math.min(vt / (k + 0.6), mu * Math.max(j, FS_G * dt / 2));
+        var ux = -tx / vt;
+        var uy = -ty / vt;
+        var uz = -tz / vt;
+        var ub = qInvRot(s.q, ux, uy, uz);
+        s.vx += jt * ux;
+        s.vy += jt * uy;
+        s.vz += jt * uz;
+        s.wx += (rb[1] * ub[2] - rb[2] * ub[1]) * jt * ix * 0.6;
+        s.wy += (rb[2] * ub[0] - rb[0] * ub[2]) * jt * iy * 0.6;
+        s.wz += (rb[0] * ub[1] - rb[1] * ub[0]) * jt * iz * 0.6;
+      }
+    }
+    s.x += nx * hit.pen * 0.35;
+    s.y += ny * hit.pen * 0.35;
+    s.z += nz * hit.pen * 0.35;
+  }
+  if (touching > 0 && s.crashed) {
+    s.wx *= 1 - 2.2 * dt;
+    s.wy *= 1 - 2.2 * dt;
+    s.wz *= 1 - 2.2 * dt;
+    s.vx *= 1 - 1.2 * dt;
+    s.vz *= 1 - 1.2 * dt;
+  }
+  if (touching > 0 && !s.crashed) {
+    var att = fsAttitude(s.q);
+    if (Math.abs(att.roll) > 1.15 || Math.abs(att.pitch) > 1.15) { fsCrash(w, s, s.x, s.y, s.z, 2, "ground"); }
+  }
+  var wasLanded = s.landed;
+  s.landed = touching >= 2 && Math.abs(s.vy) < 0.35 && Math.hypot(s.vx, s.vz) < 0.6 && !s.crashed;
+  if (s.landed && !wasLanded && s.t > 1.5) {
+    var pad = -1;
+    for (var i = 0; i < w.pads.length; i++) {
+      if (Math.hypot(s.x - w.pads[i].pos[0], s.z - w.pads[i].pos[2]) < w.pads[i].r) { pad = i; }
+    }
+    fsEvent(s, "landed", s.x, s.y, s.z, 0, pad);
+  }
+}
+
+function fsRotorStrike(w, s) {
+  var veh = w.vehicle;
+  if (w.near.length === 0 && s.y - fsGround(w, s.x, s.z) > veh.rotorRadius + 1) { return; }
+  for (var i = 0; i < 8; i++) {
+    var a = s.rotorAng + i * Math.PI / 4;
+    var r = qRot(s.q, veh.hub[0] + Math.cos(a) * veh.rotorRadius, veh.hub[1], veh.hub[2] - Math.sin(a) * veh.rotorRadius);
+    var hit = fsContact(w, s.x + r[0], s.y + r[1], s.z + r[2]);
+    if (hit !== null && hit.pen > 0.02) {
+      fsEvent(s, "strike", s.x + r[0], s.y + r[1], s.z + r[2], 8, "rotor");
+      s.damaged["rotor"] = 1;
+      fsCrash(w, s, s.x + r[0], s.y + r[1], s.z + r[2], 8, hit.on);
+      s.vx += hit.nx * 2;
+      s.vz += hit.nz * 2;
+      s.wx += 2.5;
+      s.wy += 3.5;
+      return;
+    }
+  }
+}
+
+// ———— 传感器与画面位姿 ————
+function fsSensors(w, s) {
+  var att = fsAttitude(s.q);
+  return {t: s.t, x: s.x, y: s.y, z: s.z, vx: s.vx, vy: s.vy, vz: s.vz, pitch: att.pitch, roll: att.roll, yaw: att.yaw,
+    pitchRate: s.wz, rollRate: s.wx, yawRate: s.wy, rotor: s.omega, agl: s.agl, engine: s.engine, landed: s.landed,
+    crashed: s.crashed, target: s.target, pads: w.pads, wind: [s.windX, s.windZ]};
+}
+
+function fsRound(v) { return Math.round(v * 10000) / 10000; }
+
+function fsPose(w, s) {
+  var veh = w.vehicle;
+  var nodes = {};
+  nodes[veh.root] = {p: [fsRound(s.x), fsRound(s.y), fsRound(s.z)], q: [fsRound(s.q[0]), fsRound(s.q[1]), fsRound(s.q[2]), fsRound(s.q[3])]};
+  nodes[veh.rotor] = {r: [0, fsRound(s.rotorAng % (Math.PI * 2)), 0]};
+  nodes[veh.tail] = {r: [0, 0, fsRound(s.tailAng % (Math.PI * 2))]};
+  for (var d of s.debris) {
+    nodes[d.node] = {world: true, p: [fsRound(d.x), fsRound(d.y), fsRound(d.z)], q: [fsRound(d.q[0]), fsRound(d.q[1]), fsRound(d.q[2]), fsRound(d.q[3])]};
+  }
+  for (var part of veh.parts) {
+    if (has(s.damaged, part.name) && has(part, "swap")) {
+      nodes[part.swap[0]] = {hidden: true};
+      nodes[part.swap[1]] = {hidden: false};
+    }
+  }
+  if (s.crashed) {
+    for (var id of veh.burnt) { nodes[id] = {hidden: false}; }
+  }
+  var spin = {};
+  spin[veh.rotor] = fsRound(s.omega * 37);
+  spin[veh.tail] = fsRound(s.omega * 60);
+  return {nodes: nodes, spin: spin};
+}

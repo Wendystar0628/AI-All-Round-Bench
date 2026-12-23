@@ -1,0 +1,40 @@
+// One hand-drawn line-icon family (24×24, 1.8 stroke) for the whole interface.
+const P = {
+  compute: '<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1" class="f"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>',
+  intel: '<path d="M2.5 12s3.5-6.5 9.5-6.5S21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="1" class="f"/>',
+  integrity: '<path d="M12 2.8l8 3v5.6c0 4.8-3.200 8.400-8 9.800-4.800-1.400-8-5-8-9.800V5.800z"/><path d="M8.4 12l2.500 2.500 4.800-5"/>',
+  wave: '<path d="M2 12h3l2-6 3 13 3-16 3 14 2-5h4"/>',
+  pause: '<rect x="6" y="5" width="4" height="14" rx="1" class="f"/><rect x="14" y="5" width="4" height="14" rx="1" class="f"/>',
+  play: '<path d="M7 4.800l12 7.200-12 7.200z" class="f"/>',
+  menu: '<path d="M4 6.500h16M4 12h16M4 17.500h16"/>',
+  soundOn: '<path d="M4 9.500h3.500L13 5v14l-5.500-4.500H4z"/><path d="M16 8.500a5 5 0 010 7M18.500 6a8.500 8.500 0 010 12"/>',
+  soundOff: '<path d="M4 9.500h3.500L13 5v14l-5.500-4.500H4z"/><path d="M16.500 9.500l5 5M21.500 9.500l-5 5"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  check: '<path d="M4.500 12.500l5 5 10-11"/>',
+  back: '<path d="M10 5l-7 7 7 7M3.500 12H21"/>',
+  restart: '<path d="M4.500 12a7.500 7.500 0 1013-5.100"/><path d="M18.500 2.500v4.800h-4.800"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.300 9.300a2.800 2.800 0 115 1.700c-.900 1-2.300 1.400-2.300 3"/><circle cx="12" cy="17.300" r=".6" class="f"/>',
+  book: '<path d="M12 6c-2-1.600-4.800-2-8.500-1.500v14c3.700-.5 6.500-.1 8.500 1.500 2-1.600 4.800-2 8.500-1.500v-14C16.800 4 14 4.400 12 6zM12 6v14"/>',
+  upgrade: '<path d="M6 12.500L12 7l6 5.500M6 18l6-5.500 6 5.500"/>',
+  skill: '<path d="M13.500 2.500L5 13.500h6l-1 8 8.500-11h-6z"/>',
+  remove: '<path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 13h9l1-13M10 10.500v6M14 10.500v6"/>',
+  isolator: '<path d="M7 3h10v5H7zM9 8v4M15 8v4"/><rect x="5" y="12" width="14" height="9" rx="2"/><path d="M9 16.500h6"/>',
+  downgrade: '<path d="M4 5h16M4 5v14h16V5"/><path d="M12 8v8M8.500 12.500L12 16l3.500-3.500"/>',
+  backup: '<ellipse cx="12" cy="6" rx="7.500" ry="3"/><path d="M4.500 6v12c0 1.700 3.400 3 7.500 3s7.500-1.300 7.500-3V6"/><path d="M12 11.500v6M9 14.500h6"/>',
+  lock: '<rect x="5" y="11" width="14" height="9.500" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>',
+  route: '<circle cx="5.500" cy="18.500" r="2.300"/><circle cx="18.500" cy="5.500" r="2.300"/><path d="M7.800 18.500H15a3.300 3.300 0 000-6.500H9a3.300 3.300 0 010-6.500h7.200"/>',
+  warning: '<path d="M12 3.500l9.500 16.500h-19z"/><path d="M12 10v4.500"/><circle cx="12" cy="17.300" r=".6" class="f"/>',
+  camera: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7l1.500-3h5L16 7"/><circle cx="12" cy="13.500" r="3.500"/>',
+  film: '<rect x="3" y="4.500" width="18" height="15" rx="2"/><path d="M10 9l5 3-5 3z" class="f"/>',
+  mouse: '<rect x="6.500" y="3" width="11" height="18" rx="5.500"/><path d="M12 3v6M6.500 10h11"/>',
+  node: '<circle cx="12" cy="12" r="8.500"/><path d="M7.500 9.800h8l-2.500-2.500M16.500 14.200h-8l2.500 2.500"/>',
+  target: '<circle cx="12" cy="12" r="6.500"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/>',
+  heart: '<path d="M3 12h4l2-4 3.500 9 2.500-7 1.500 2H21"/>',
+  arrow: '<path d="M4 12h15M13 6l6 6-6 6"/>',
+  log: '<path d="M5 4h14v16H5zM8.500 8.500h7M8.500 12h7M8.500 15.500h4"/>',
+  eye: '<path d="M2.500 12s3.500-6.500 9.500-6.500S21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/>',
+};
+
+export function icon(name, cls = '') {
+  return `<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || ''}</svg>`;
+}

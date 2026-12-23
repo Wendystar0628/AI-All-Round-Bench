@@ -1,0 +1,1298 @@
+// ============================================================
+//  子系统窗口管理器（NovaScript 程序，由内核启动）。
+//  窗口层叠次序、焦点分配、命中判断、输入分发、桌面与任务栏都由本程序决定。
+//  在本系统中修改 /System/wm.ns 并重启子系统，即按新规则工作。
+// ============================================================
+import "/System/lib/ui.ns";
+
+var TITLE_H = 30;
+var TOOL_H = 32;
+var TASK_H = 40;
+var MIN_W = 260;
+var MIN_H = 160;
+
+var W = 960;
+var H = 600;
+var NAME = "inner";
+var LEVEL = 1;
+var ACCENT = "#7656e8";
+var NOW = 0;
+
+var WINS = [];          // 从底到顶的层叠次序
+var NEXT_WIN = 1;
+var FOCUS = 0;          // 当前焦点窗口，0 表示桌面
+var CASCADE = 0;
+var ICON_SEL = {};
+var DESK_ITEMS = [];
+var START_OPEN = false;
+var NOTES_OPEN = false;
+var MENU = null;
+var DIALOG = null;
+var TOASTS = [];
+var NOTES = [];
+var UNREAD = 0;
+var DRAG = null;
+var CAPTURE = null;     // {win}
+var HOVER = "";
+var HOVER_WIN = 0;
+var DIRTY = {};
+var SURF = {};          // surface id → 最近一次绘制列表（用于命中判断）
+var LAYOUT_DIRTY = true;
+var CHILD_STATE = {};
+var DND_TEXT = "";
+var LAST_CLOCK = "";
+
+var APPS = [
+  {id: "files", name: "文件管理器", icon: "files", path: "/System/apps/files.ns", pinned: true},
+  {id: "editor", name: "编辑器", icon: "editor", path: "/System/apps/editor.ns", pinned: true},
+  {id: "tasks", name: "进程管理器", icon: "tasks", path: "/System/apps/tasks.ns", pinned: true},
+  {id: "systems", name: "子系统管理", icon: "systems", path: "/System/apps/systems.ns", pinned: true},
+  {id: "player", name: "场景播放器", icon: "player", path: "/System/apps/player.ns", pinned: true},
+  {id: "charts", name: "图表工作台", icon: "charts", path: "/System/apps/charts.ns", pinned: true},
+  {id: "help", name: "使用说明", icon: "help", path: "/System/apps/editor.ns", pinned: false}
+];
+
+function main(args) {
+  W = args.w;
+  H = args.h;
+  NAME = args.name;
+  LEVEL = args.level;
+  ACCENT = levelColor(LEVEL);
+  NOW = sys("time").t;
+  sys("fs.watch");
+  loadDeskItems();
+  syncChildren(sys("child.list"));
+  markAll();
+  flush();
+  sys("spawn", "/System/apps/player.ns", {auto: true});
+  while (true) {
+    var m = sys("recv", 1000);
+    NOW = sys("time").t;
+    while (m !== null) {
+      handle(m);
+      if (sys("peek") > 0) { m = sys("recv", 0); } else { m = null; }
+    }
+    tick();
+    flush();
+  }
+}
+
+function markAll() {
+  DIRTY["desk"] = true;
+  DIRTY["task"] = true;
+  for (var w of WINS) { DIRTY["f" + w.id] = true; }
+  DIRTY["pop"] = true;
+  LAYOUT_DIRTY = true;
+}
+
+function tick() {
+  var t = clockText(NOW);
+  if (t !== LAST_CLOCK) { LAST_CLOCK = t; DIRTY["task"] = true; }
+  if (TOASTS.length > 0 && TOASTS[0].until < NOW) {
+    TOASTS.shift();
+    DIRTY["pop"] = true;
+    LAYOUT_DIRTY = true;
+  }
+}
+
+// ———————————————— 消息 ————————————————
+function handle(m) {
+  var d = m.data;
+  if (m.from === 0) { kernelMessage(d); return; }
+  appMessage(m.from, d);
+}
+
+function kernelMessage(d) {
+  var t = d.type;
+  if (t === "input") { onInput(d.ev); }
+  else if (t === "screen") { resizeScreen(d.w, d.h); }
+  else if (t === "children") { syncChildren(d.list); }
+  else if (t === "notify") { addNote(d.title, d.text, d.level); }
+  else if (t === "proc.exit") { procExit(d); }
+  else if (t === "fs") { if (d.path.indexOf("/Desktop") === 0) { loadDeskItems(); DIRTY["desk"] = true; } }
+  else if (t === "proj.open") { openProjection(d); }
+  else if (t === "proj.closed") { var w = winByView(d.view); if (w !== null) { removeWindow(w); addNote("投送结束", w.title + " 的来源已结束", "info"); } }
+  else if (t === "proj.focus") { var w2 = winByView(d.view); if (w2 !== null) { restoreWindow(w2); } }
+  else if (t === "proj.state") { var w3 = winByView(d.view); if (w3 !== null) { w3.paused = d.paused; DIRTY["f" + w3.id] = true; DIRTY["o" + w3.id] = true; LAYOUT_DIRTY = true; } }
+  else if (t === "sysname") { NAME = d.name; markAll(); }
+  else if (t === "restored") { markAll(); }
+  else if (t === "minimizeChild") { var w4 = winByKey(d.key); if (w4 !== null) { minimizeWindow(w4); } }
+}
+
+function appMessage(pid, d) {
+  var op = d.op;
+  if (op === "open") { openWindow(pid, d); return; }
+  if (op === "title") { var w = winById(d.win); if (w !== null) { w.title = d.title; DIRTY["f" + w.id] = true; DIRTY["task"] = true; LAYOUT_DIRTY = true; } return; }
+  if (op === "close") { var w2 = winById(d.win); if (w2 !== null && w2.pid === pid) { removeWindow(w2); } return; }
+  if (op === "focus") { var w3 = winById(d.win); if (w3 !== null) { restoreWindow(w3); } return; }
+  if (op === "menu") {
+    var w4 = winById(d.win);
+    if (w4 !== null) { openMenu(w4.x + 1 + d.x, w4.y + contentTop(w4) + d.y, d.items, pid, d.win); }
+    return;
+  }
+  if (op === "dialog") {
+    DIALOG = {pid: pid, win: d.win, id: d.id, title: d.title, text: d.text, field: d.input === null ? null : newField(d.input), buttons: d.buttons};
+    var w5 = winById(d.win);
+    if (w5 !== null) { restoreWindow(w5); }
+    DIRTY["pop"] = true; LAYOUT_DIRTY = true;
+    return;
+  }
+  if (op === "toast") { addNote(d.title, d.text, d.level); return; }
+  if (op === "dnd") { CAPTURE = null; DRAG = null; return; }
+}
+
+function procExit(d) {
+  var doomed = [];
+  for (var w of WINS) { if (w.pid === d.pid && w.kind === "app") { doomed.push(w); } }
+  for (var x of doomed) { removeWindow(x); }
+  if (d.error !== null) { addNote("应用异常: " + d.name, d.error, "error"); }
+}
+
+function addNote(title, text, level) {
+  var n = {title: title, text: text === null ? "" : text, level: level, at: NOW, until: NOW + 4500};
+  TOASTS.push(n);
+  if (TOASTS.length > 3) { TOASTS.shift(); }
+  NOTES.unshift(n);
+  if (NOTES.length > 30) { NOTES.pop(); }
+  UNREAD += 1;
+  DIRTY["pop"] = true; DIRTY["task"] = true; LAYOUT_DIRTY = true;
+}
+
+// ———————————————— 窗口 ————————————————
+function winById(id) { for (var w of WINS) { if (w.id === id) { return w; } } return null; }
+function winByKey(key) { for (var w of WINS) { if (w.kind === "system" && w.key === key) { return w; } } return null; }
+function winByView(view) { for (var w of WINS) { if (w.kind === "projection" && w.view === view) { return w; } } return null; }
+
+function newWindow(kind, pid, app, title, icon, x, y, w, h) {
+  var id = NEXT_WIN;
+  NEXT_WIN += 1;
+  var win = {id: id, kind: kind, pid: pid, app: app, title: title, icon: icon, x: x, y: y, w: w, h: h,
+    state: "normal", restore: null, cw: 0, ch: 0, paused: false, closing: false};
+  WINS.push(win);
+  return win;
+}
+
+function placeSize(w, h) {
+  w = Math.min(w, W - 8);
+  h = Math.min(h, H - TASK_H - 6);
+  CASCADE = (CASCADE + 1) % 8;
+  var x = Math.min(92 + CASCADE * 26, Math.max(0, W - w - 4));
+  var y = Math.min(10 + CASCADE * 24, Math.max(0, H - TASK_H - h - 2));
+  return {x: x, y: y, w: w, h: h};
+}
+
+function openWindow(pid, d) {
+  var g = placeSize(d.w, d.h);
+  if (d.app === "player") {
+    g.w = Math.min(Math.max(int(W * 0.78), 400), W - 90);
+    g.h = Math.min(int((H - TASK_H) * 0.94), H - TASK_H - 6);
+    g.x = W - g.w - 6;
+    g.y = 6;
+  }
+  var win = newWindow("app", pid, d.app, d.title, d.icon, g.x, g.y, g.w, g.h);
+  contentSize(win);
+  focusWindow(win);
+  sys("send", pid, {type: "opened", win: win.id, w: win.cw, h: win.ch, level: LEVEL, sysname: NAME});
+}
+
+function syncChildren(list) {
+  var live = {};
+  for (var c of list) {
+    live[c.key] = true;
+    var win = winByKey(c.key);
+    if (win === null) {
+      var cw = Math.min(W - 16, Math.max(int(W * 0.74), 420));
+      var ch = Math.min(H - TASK_H - 8, Math.max(int((H - TASK_H) * 0.9), 300));
+      win = newWindow("system", 0, "system", c.name, "systems", Math.max(0, W - cw - 8), 8, cw, ch);
+      win.key = c.key;
+      win.sysname = c.name;
+      win.snapshots = [];
+      contentSize(win);
+      sys("child.screen", c.key, win.cw, win.ch);
+      focusWindow(win);
+    }
+    win.title = c.name + " · 子系统";
+    win.sysname = c.name;
+    win.cstate = c.state;
+    win.rate = c.rate;
+    win.error = c.error;
+    DIRTY["f" + win.id] = true;
+    DIRTY["o" + win.id] = true;
+  }
+  var gone = [];
+  for (var w of WINS) { if (w.kind === "system" && !has(live, w.key)) { gone.push(w); } }
+  for (var g of gone) { removeWindow(g); }
+  DIRTY["task"] = true;
+  LAYOUT_DIRTY = true;
+}
+
+function openProjection(d) {
+  var g = placeSize(int(W * 0.6), int((H - TASK_H) * 0.66));
+  var win = newWindow("projection", 0, "projection", d.title, d.app === "charts" ? "charts" : "player", g.x, g.y, g.w, g.h);
+  win.view = d.view;
+  win.sourceSystem = d.sourceSystem;
+  win.sourceApp = d.app;
+  win.sourceWin = d.win;
+  win.paused = d.paused === true;
+  contentSize(win);
+  focusWindow(win);
+  sys("proj.ready", win.view, win.cw, win.ch);
+}
+
+function contentTop(w) { return w.kind === "system" ? TITLE_H + TOOL_H : TITLE_H; }
+
+// 按窗口矩形计算内容区大小；变化时通知应用或子系统
+function contentSize(win) {
+  var cw = win.w - 2;
+  var ch = win.h - contentTop(win) - 1;
+  var changed = cw !== win.cw || ch !== win.ch;
+  win.cw = cw;
+  win.ch = ch;
+  return changed;
+}
+
+function applyGeometry(win) {
+  if (win.state === "max") { win.x = 0; win.y = 0; win.w = W; win.h = H - TASK_H; }
+  else if (win.state === "left") { win.x = 0; win.y = 0; win.w = int(W / 2); win.h = H - TASK_H; }
+  else if (win.state === "right") { win.x = int(W / 2); win.y = 0; win.w = W - int(W / 2); win.h = H - TASK_H; }
+  if (contentSize(win)) {
+    if (win.kind === "app") { sys("send", win.pid, {type: "resize", win: win.id, w: win.cw, h: win.ch}); }
+    else if (win.kind === "system") { sys("child.screen", win.key, win.cw, win.ch); }
+    else { sys("proj.ready", win.view, win.cw, win.ch); }
+  }
+  DIRTY["f" + win.id] = true;
+  DIRTY["o" + win.id] = true;
+  DIRTY["pop"] = true;
+  LAYOUT_DIRTY = true;
+}
+
+function removeWindow(win) {
+  var i = WINS.indexOf(win);
+  if (i < 0) { return; }
+  WINS.splice(i, 1);
+  sys("layout.drop", "f" + win.id);
+  if (DIALOG !== null && DIALOG.win === win.id) { DIALOG = null; DIRTY["pop"] = true; }
+  if (MENU !== null && MENU.win === win.id) { MENU = null; DIRTY["pop"] = true; }
+  if (CAPTURE !== null && CAPTURE.win === win.id) { CAPTURE = null; }
+  if (FOCUS === win.id) { focusTopmost(); }
+  DIRTY["task"] = true;
+  LAYOUT_DIRTY = true;
+}
+
+// ———————————————— 层叠与焦点规则 ————————————————
+// 把窗口提到最前（层叠规则）
+function raise(win) {
+  var i = WINS.indexOf(win);
+  if (i >= 0 && i < WINS.length - 1) {
+    WINS.splice(i, 1);
+    WINS.push(win);
+    LAYOUT_DIRTY = true;
+  }
+}
+// 焦点规则：获得焦点的窗口提到最前；原焦点窗口失焦
+function focusWindow(win) {
+  var old = winById(FOCUS);
+  raise(win);
+  if (FOCUS === win.id) { return; }
+  FOCUS = win.id;
+  if (old !== null) {
+    DIRTY["f" + old.id] = true;
+    if (old.kind === "app") { sys("send", old.pid, {type: "blur", win: old.id}); }
+  }
+  if (win.kind === "app") { sys("send", win.pid, {type: "focus", win: win.id}); }
+  DIRTY["f" + win.id] = true;
+  DIRTY["task"] = true;
+  LAYOUT_DIRTY = true;
+}
+function focusDesktop() {
+  var old = winById(FOCUS);
+  if (old !== null) {
+    DIRTY["f" + old.id] = true;
+    if (old.kind === "app") { sys("send", old.pid, {type: "blur", win: old.id}); }
+  }
+  FOCUS = 0;
+  DIRTY["task"] = true;
+  LAYOUT_DIRTY = true;
+}
+function focusTopmost() {
+  FOCUS = 0;
+  for (var i = WINS.length - 1; i >= 0; i--) {
+    if (WINS[i].state !== "min") { focusWindow(WINS[i]); return; }
+  }
+  DIRTY["task"] = true;
+}
+function minimizeWindow(win) {
+  if (win.state !== "min") { win.before = win.state; win.state = "min"; }
+  if (FOCUS === win.id) { focusTopmost(); }
+  DIRTY["task"] = true;
+  LAYOUT_DIRTY = true;
+}
+function restoreWindow(win) {
+  if (win.state === "min") { win.state = win.before; DIRTY["f" + win.id] = true; DIRTY["o" + win.id] = true; }
+  focusWindow(win);
+  LAYOUT_DIRTY = true;
+  DIRTY["task"] = true;
+}
+function toggleMax(win) {
+  if (win.state === "max") { unsnap(win); }
+  else {
+    if (win.state === "normal") { win.restore = {x: win.x, y: win.y, w: win.w, h: win.h}; }
+    win.state = "max";
+    applyGeometry(win);
+  }
+}
+function snapWindow(win, side) {
+  if (win.state === "normal") { win.restore = {x: win.x, y: win.y, w: win.w, h: win.h}; }
+  win.state = side;
+  applyGeometry(win);
+}
+function unsnap(win) {
+  win.state = "normal";
+  var r = win.restore;
+  if (r !== null) { win.x = r.x; win.y = r.y; win.w = r.w; win.h = r.h; }
+  applyGeometry(win);
+}
+// 命中判断规则：从最上层往下找第一个包含该点的可见窗口
+function topWindowAt(x, y) {
+  for (var i = WINS.length - 1; i >= 0; i--) {
+    var w = WINS[i];
+    if (w.state !== "min" && x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h) { return w; }
+  }
+  return null;
+}
+function resizeEdge(win, x, y) {
+  if (win.state !== "normal") { return ""; }
+  var lx = x - win.x;
+  var ly = y - win.y;
+  if (lx >= win.w - 14 && ly >= win.h - 14) { return "se"; }
+  var e = "";
+  if (ly >= win.h - 5) { e = "s"; }
+  if (lx < 5 && ly > TITLE_H) { e = e + "w"; }
+  if (lx >= win.w - 5 && ly > TITLE_H) { e = e + "e"; }
+  return e;
+}
+
+function resizeScreen(w, h) {
+  if (w === W && h === H) { return; }
+  W = w;
+  H = h;
+  for (var win of WINS) {
+    if (win.state === "normal" || (win.state === "min" && win.before === "normal")) {
+      win.w = Math.max(Math.min(win.w, W), Math.min(MIN_W, W));
+      win.h = Math.max(Math.min(win.h, H - TASK_H), Math.min(MIN_H, H - TASK_H));
+      win.x = clamp(win.x, 0, Math.max(0, W - win.w));
+      win.y = clamp(win.y, 0, Math.max(0, H - TASK_H - 30));
+    }
+    applyGeometry(win);
+  }
+  markAll();
+}
+
+// ———————————————— 输入分发 ————————————————
+function onInput(ev) {
+  var k = ev.kind;
+  if (ev.dnd !== null) { onDnd(ev); return; }
+  if (k === "down") { onDown(ev); }
+  else if (k === "move") { onMove(ev); }
+  else if (k === "up") { onUp(ev); }
+  else if (k === "wheel") { onWheel(ev); }
+  else if (k === "keydown") { onKey(ev); }
+  else if (k === "text") { onText(ev); }
+}
+
+function sendToWindow(win, ev) {
+  var lx = ev.x - win.x - 1;
+  var ly = ev.y - win.y - contentTop(win);
+  var e = {kind: ev.kind, x: lx, y: ly, button: ev.button, buttons: ev.buttons, count: ev.count,
+    dy: ev.dy, shift: ev.shift, ctrl: ev.ctrl, alt: ev.alt, key: ev.key, code: ev.code, text: ev.text};
+  if (win.kind === "app") {
+    e.type = ev.kind === "keydown" ? "key" : (ev.kind === "text" ? "text" : "pointer");
+    e.win = win.id;
+    sys("send", win.pid, e);
+  } else if (win.kind === "system") {
+    if (e.kind === "leave") { return; }
+    sys("child.input", win.key, e);
+  } else {
+    if (win.paused) { return; }
+    sys("proj.input", win.view, e);
+  }
+}
+
+function onDown(ev) {
+  var x = ev.x;
+  var y = ev.y;
+  if (DRAG !== null) { return; }
+  // 模态对话框
+  if (DIALOG !== null && DIALOG.box !== null) {
+    var h0 = hitTest(SURF["pop"], x, y);
+    if (h0 !== null && h0.id.indexOf("dlg") === 0) { dialogHit(h0, x); return; }
+    var tw = topWindowAt(x, y);
+    if (tw !== null && tw.id === DIALOG.win) { return; }
+  }
+  if (MENU !== null) {
+    var h1 = hitTest(SURF["pop"], x, y);
+    var chosen = MENU;
+    MENU = null;
+    DIRTY["pop"] = true; LAYOUT_DIRTY = true;
+    if (h1 !== null && h1.id.indexOf("menu:") === 0) { menuChoose(chosen, h1.id.slice(5)); return; }
+  }
+  if (START_OPEN || NOTES_OPEN) {
+    var h2 = hitTest(SURF["pop"], x, y);
+    if (h2 !== null) { popupHit(h2); return; }
+    var th = y >= H - TASK_H ? hitTest(SURF["task"], x, y - (H - TASK_H)) : null;
+    START_OPEN = START_OPEN && th !== null && th.id === "start";
+    NOTES_OPEN = NOTES_OPEN && th !== null && th.id === "notes";
+    DIRTY["pop"] = true; LAYOUT_DIRTY = true;
+  }
+  if (TOASTS.length > 0) {
+    var h3 = hitTest(SURF["pop"], x, y);
+    if (h3 !== null && h3.id.indexOf("toast") === 0) { TOASTS = []; DIRTY["pop"] = true; LAYOUT_DIRTY = true; return; }
+  }
+  if (y >= H - TASK_H) { taskbarHit(hitTest(SURF["task"], x, y - (H - TASK_H)), ev); return; }
+  var win = topWindowAt(x, y);
+  if (win === null) { desktopDown(ev); return; }
+  focusWindow(win);
+  var lx = x - win.x;
+  var ly = y - win.y;
+  var edge = resizeEdge(win, x, y);
+  if (edge !== "" && ev.button === 0) {
+    DRAG = {type: "resize", win: win.id, sx: x, sy: y, ox: win.x, oy: win.y, ow: win.w, oh: win.h, edge: edge};
+    return;
+  }
+  if (ly < contentTop(win)) {
+    var fh = hitTest(SURF["f" + win.id], lx, ly);
+    if (fh !== null && fh.id !== "title") { frameHit(win, fh.id, x, y); return; }
+    if (ly < TITLE_H && ev.button === 0) {
+      if (ev.count >= 2) { toggleMax(win); return; }
+      DRAG = {type: "move", win: win.id, sx: x, sy: y, ox: win.x, oy: win.y, moved: false};
+    }
+    return;
+  }
+  if (win.kind === "system" && win.cstate !== "running") {
+    var oh = hitTest(SURF["o" + win.id], x - win.x - 1, y - win.y - contentTop(win));
+    if (oh !== null) { frameHit(win, oh.id, x, y); return; }
+    return;
+  }
+  CAPTURE = {win: win.id};
+  sendToWindow(win, ev);
+}
+
+function onMove(ev) {
+  var x = ev.x;
+  var y = ev.y;
+  if (DRAG !== null) { dragMove(x, y); return; }
+  if (CAPTURE !== null) {
+    var c = winById(CAPTURE.win);
+    if (c !== null) { sendToWindow(c, ev); }
+    return;
+  }
+  var hov = "";
+  var popped = hitTest(SURF["pop"], x, y);
+  if (popped !== null && (MENU !== null || START_OPEN || NOTES_OPEN || DIALOG !== null)) { hov = popped.id; }
+  var win = null;
+  if (hov === "") {
+    if (y >= H - TASK_H) {
+      var th = hitTest(SURF["task"], x, y - (H - TASK_H));
+      if (th !== null) { hov = th.id; }
+    } else {
+      win = topWindowAt(x, y);
+      if (win !== null && y - win.y < contentTop(win)) {
+        var fh = hitTest(SURF["f" + win.id], x - win.x, y - win.y);
+        if (fh !== null) { hov = "w" + win.id + ":" + fh.id; }
+      }
+    }
+  }
+  if (hov !== HOVER) {
+    var oldW = HOVER.indexOf("w") === 0 ? int(num(HOVER.slice(1, HOVER.indexOf(":")))) : 0;
+    HOVER = hov;
+    if (oldW > 0) { DIRTY["f" + oldW] = true; }
+    if (win !== null) { DIRTY["f" + win.id] = true; }
+    DIRTY["pop"] = true;
+    DIRTY["task"] = true;
+  }
+  var inContent = win !== null && y - win.y >= contentTop(win) && DIALOG === null && MENU === null;
+  var hw = inContent ? win.id : 0;
+  if (hw !== HOVER_WIN) {
+    var prev = winById(HOVER_WIN);
+    if (prev !== null && prev.kind === "app") { sys("send", prev.pid, {type: "pointer", kind: "leave", win: prev.id, x: -1, y: -1}); }
+    HOVER_WIN = hw;
+  }
+  if (inContent) { sendToWindow(win, ev); }
+}
+
+function onUp(ev) {
+  if (DRAG !== null) { dragEnd(ev.x, ev.y); return; }
+  if (CAPTURE !== null) {
+    var c = winById(CAPTURE.win);
+    CAPTURE = null;
+    if (c !== null) { sendToWindow(c, ev); }
+  }
+}
+
+function onWheel(ev) {
+  if (ev.y >= H - TASK_H) { return; }
+  var win = topWindowAt(ev.x, ev.y);
+  if (win !== null && ev.y - win.y >= contentTop(win)) { sendToWindow(win, ev); }
+}
+
+function onKey(ev) {
+  if (ev.key === "Escape" && (MENU !== null || START_OPEN || NOTES_OPEN)) {
+    MENU = null; START_OPEN = false; NOTES_OPEN = false;
+    DIRTY["pop"] = true; LAYOUT_DIRTY = true;
+    return;
+  }
+  if (DIALOG !== null && FOCUS === DIALOG.win) { dialogKey(ev); return; }
+  var win = winById(FOCUS);
+  if (win === null) { desktopKey(ev); return; }
+  sendToWindow(win, ev);
+}
+
+function onText(ev) {
+  if (DIALOG !== null && FOCUS === DIALOG.win) {
+    if (DIALOG.field !== null) { fieldInsert(DIALOG.field, ev.text); DIRTY["pop"] = true; }
+    return;
+  }
+  var win = winById(FOCUS);
+  if (win !== null) { sendToWindow(win, ev); }
+}
+
+function dragMove(x, y) {
+  var w = winById(DRAG.win);
+  if (DRAG.type === "icon") { DRAG.cx = x; DRAG.cy = y; return; }
+  if (w === null) { DRAG = null; return; }
+  var dx = x - DRAG.sx;
+  var dy = y - DRAG.sy;
+  if (DRAG.type === "move") {
+    if (!DRAG.moved && Math.abs(dx) + Math.abs(dy) < 4) { return; }
+    if (!DRAG.moved && w.state !== "normal") {
+      // 从最大化/半屏拖出时恢复原大小，指针保持在标题栏上
+      var r = w.restore;
+      var frac = (DRAG.sx - w.x) / w.w;
+      w.state = "normal";
+      if (r !== null) { w.w = r.w; w.h = r.h; }
+      w.x = int(x - w.w * frac);
+      w.y = Math.max(0, y - 14);
+      DRAG.ox = w.x - dx;
+      DRAG.oy = w.y - dy;
+      applyGeometry(w);
+    }
+    DRAG.moved = true;
+    w.x = clamp(DRAG.ox + dx, 80 - w.w, W - 60);
+    w.y = clamp(DRAG.oy + dy, 0, H - TASK_H - TITLE_H);
+    LAYOUT_DIRTY = true;
+    return;
+  }
+  var e = DRAG.edge;
+  var nx = DRAG.ox;
+  var nw = DRAG.ow;
+  var nh = DRAG.oh;
+  if (e.indexOf("e") >= 0) { nw = DRAG.ow + dx; }
+  if (e.indexOf("s") >= 0) { nh = DRAG.oh + dy; }
+  if (e.indexOf("w") >= 0) { nw = DRAG.ow - dx; nx = DRAG.ox + dx; }
+  nw = clamp(nw, MIN_W, W);
+  nh = clamp(nh, MIN_H, H - TASK_H);
+  if (e.indexOf("w") >= 0) { nx = DRAG.ox + DRAG.ow - nw; }
+  w.x = nx;
+  w.w = nw;
+  w.h = nh;
+  applyGeometry(w);
+}
+
+function dragEnd(x, y) {
+  var d = DRAG;
+  DRAG = null;
+  if (d.type === "icon") { return; }
+  var w = winById(d.win);
+  if (w === null || d.type !== "move" || !d.moved) { return; }
+  var sx = w.x;
+  var sy = w.y;
+  if (x <= 6) { w.x = d.ox; w.y = d.oy; snapWindow(w, "left"); }
+  else if (x >= W - 7) { w.x = d.ox; w.y = d.oy; snapWindow(w, "right"); }
+  else if (y <= 3) { w.x = d.ox; w.y = d.oy; toggleMax(w); }
+  else { w.x = sx; w.y = sy; LAYOUT_DIRTY = true; }
+}
+
+function frameHit(win, id, x, y) {
+  if (id === "min") { minimizeWindow(win); return; }
+  if (id === "max") { toggleMax(win); return; }
+  if (id === "close") { closeRequest(win); return; }
+  if (win.kind !== "system") { return; }
+  var key = win.key;
+  var r = null;
+  if (id === "pause" || id === "resume" || id === "step" || id === "restart" || id === "stop" || id === "start") {
+    r = sys("child.ctl", key, id);
+    if (id === "restart") { addNote(win.sysname + " 正在重启", "重新载入内核源文件", "info"); }
+  } else if (id === "rate") {
+    var items = [];
+    for (var v of [0.25, 0.5, 1, 2, 4, 8]) { items.push({id: "rate:" + str(v), label: str(v) + " ×", testid: "system-rate-option", checked: win.rate === v}); }
+    openMenu(x, y, items, 0, win.id);
+    return;
+  } else if (id === "snapshot") {
+    r = sys("child.snapshot", key);
+    if (r !== null && r.path !== null) { addNote("快照已保存", r.path, "ok"); }
+  } else if (id === "restore" || id === "fork") {
+    var list = [];
+    if (id === "fork") { list.push({id: "forkNow", label: "从当前状态分叉"}); }
+    for (var f of sys("fs.list", "/Snapshots")) {
+      list.push({id: (id === "fork" ? "fork:" : "restore:") + f.path, label: (id === "fork" ? "从 " : "恢复 ") + f.name, testid: "system-snapshot-item"});
+    }
+    if (list.length === 0) { list.push({id: "none", label: "还没有快照", disabled: true}); }
+    openMenu(x, y, list, 0, win.id);
+    return;
+  } else if (id === "kernel") {
+    sys("spawn", "/System/apps/editor.ns", {open: "/System/kernels/" + win.sysname + ".ns"});
+    return;
+  }
+  if (r !== null && r !== true && r.err !== null) { addNote("操作失败", r.err, "error"); }
+}
+
+function closeRequest(win) {
+  if (win.kind === "projection") {
+    sys("proj.close", win.view);
+    removeWindow(win);
+    return;
+  }
+  if (win.kind === "system") {
+    DIALOG = {pid: 0, win: win.id, id: "close-system", title: "关闭子系统 " + win.sysname,
+      text: "将停止整个子树（其中的全部程序与后代系统）。已保存的快照仍可重新打开。", field: null,
+      buttons: [{id: "cancel", label: "取消"}, {id: "ok", label: "停止并关闭", danger: true}]};
+    DIRTY["pop"] = true; LAYOUT_DIRTY = true;
+    return;
+  }
+  if (win.closing) { sys("kill", win.pid); removeWindow(win); return; }
+  win.closing = true;
+  sys("send", win.pid, {type: "close", win: win.id});
+}
+
+function menuChoose(menu, id) {
+  if (menu.pid > 0) { sys("send", menu.pid, {type: "menu", win: menu.win, id: id}); return; }
+  var win = winById(menu.win);
+  if (id.indexOf("rate:") === 0 && win !== null) { sys("child.ctl", win.key, "rate", num(id.slice(5))); return; }
+  if (id.indexOf("restore:") === 0 && win !== null) {
+    var r = sys("child.restore", win.key, id.slice(8));
+    if (r === true) { addNote("已恢复快照", id.slice(8), "ok"); } else { addNote("恢复失败", r.err, "error"); }
+    return;
+  }
+  if (id.indexOf("fork:") === 0) { doFork(id.slice(5)); return; }
+  if (id === "forkNow" && win !== null) {
+    var s = sys("child.snapshot", win.key);
+    if (s.path !== null) { doFork(s.path); } else { addNote("分叉失败", s.err, "error"); }
+    return;
+  }
+  if (id.indexOf("desk:") === 0) { desktopMenu(id.slice(5)); }
+}
+
+function doFork(path) {
+  var r = sys("child.fork", path);
+  if (r.name !== null) { addNote("已分叉", "新子系统 " + r.name, "ok"); }
+  else { addNote("分叉失败", r.err, "error"); }
+}
+
+function openMenu(x, y, items, pid, win) {
+  MENU = {x: x, y: y, items: items, pid: pid, win: win};
+  START_OPEN = false;
+  NOTES_OPEN = false;
+  DIRTY["pop"] = true;
+  LAYOUT_DIRTY = true;
+}
+
+// ———— 对话框 ————
+function dialogHit(h, x) {
+  if (h.id === "dlg:field") { fieldClick(DIALOG.field, x - h.x - 8); DIRTY["pop"] = true; return; }
+  if (h.id.indexOf("dlg:b:") === 0) { dialogClose(h.id.slice(6)); }
+}
+function dialogKey(ev) {
+  if (ev.key === "Escape") { dialogClose("cancel"); return; }
+  if (ev.key === "Enter") { dialogClose(DIALOG.buttons[DIALOG.buttons.length - 1].id); return; }
+  if (DIALOG.field !== null && fieldKey(DIALOG.field, ev)) { DIRTY["pop"] = true; }
+}
+function dialogClose(button) {
+  var d = DIALOG;
+  DIALOG = null;
+  DIRTY["pop"] = true;
+  LAYOUT_DIRTY = true;
+  if (d.pid > 0) {
+    sys("send", d.pid, {type: "dialog", win: d.win, id: d.id, button: button, value: d.field === null ? null : d.field.text});
+    var w = winById(d.win);
+    if (w !== null) { w.closing = false; }
+    return;
+  }
+  if (d.id === "close-system" && button === "ok") {
+    var win = winById(d.win);
+    if (win !== null) { sys("child.ctl", win.key, "close"); }
+  }
+  if (d.id === "drop-conflict" && button === "ok") { writeDropped(d.files); }
+}
+
+// ———— 任务栏与弹出层 ————
+function taskbarHit(h, ev) {
+  if (h === null) { return; }
+  if (h.id === "start") { START_OPEN = !START_OPEN; NOTES_OPEN = false; DIRTY["pop"] = true; LAYOUT_DIRTY = true; return; }
+  if (h.id === "notes") { NOTES_OPEN = !NOTES_OPEN; START_OPEN = false; UNREAD = 0; DIRTY["pop"] = true; DIRTY["task"] = true; LAYOUT_DIRTY = true; return; }
+  if (h.id === "up") { sys("up.async", "window.minimize", null); return; }
+  if (h.id.indexOf("pin:") === 0) { launch(h.id.slice(4)); return; }
+  if (h.id.indexOf("task:") === 0) {
+    var win = winById(int(num(h.id.slice(5))));
+    if (win === null) { return; }
+    if (FOCUS === win.id && win.state !== "min") { minimizeWindow(win); }
+    else { restoreWindow(win); }
+  }
+}
+
+function popupHit(h) {
+  if (h.id.indexOf("launch:") === 0) { START_OPEN = false; launch(h.id.slice(7)); }
+  else if (h.id === "newsys") { START_OPEN = false; newChild(); }
+  else if (h.id === "clearNotes") { NOTES = []; UNREAD = 0; }
+  else if (h.id === "closePanel") { NOTES_OPEN = false; START_OPEN = false; }
+  DIRTY["pop"] = true;
+  LAYOUT_DIRTY = true;
+}
+
+function newChild() {
+  var r = sys("child.create");
+  if (r.err !== null) { addNote("无法创建子系统", r.err, "error"); return; }
+  addNote("已创建子系统", r.name, "ok");
+}
+
+function launch(app) {
+  for (var a of APPS) {
+    if (a.id !== app) { continue; }
+    // 单实例应用：已有窗口就切换过去（文件管理器、编辑器、播放器可多开）
+    if (app === "tasks" || app === "systems") {
+      for (var w of WINS) { if (w.app === app) { restoreWindow(w); return; } }
+    }
+    var args = null;
+    if (app === "help") { args = {open: "/Documents/说明.txt", readonly: true}; }
+    var r = sys("spawn", a.path, args);
+    if (type(r) !== "number") { addNote("无法启动 " + a.name, r.err, "error"); }
+  }
+}
+
+// ———————————————— 桌面 ————————————————
+function loadDeskItems() {
+  var items = [];
+  for (var a of APPS) { items.push({id: "app:" + a.id, label: a.name, icon: a.icon, app: a.id, path: null}); }
+  var list = sys("fs.list", "/Desktop");
+  if (list !== null) {
+    for (var f of list) { items.push({id: "file:" + f.path, label: f.name, icon: iconForPath(f.path, f.dir), app: null, path: f.path, dir: f.dir}); }
+  }
+  DESK_ITEMS = items;
+}
+
+function desktopDown(ev) {
+  focusDesktop();
+  var h = hitTest(SURF["desk"], ev.x, ev.y);
+  if (ev.button === 2) {
+    if (h !== null) { ICON_SEL = {}; ICON_SEL[h.id] = true; DIRTY["desk"] = true; }
+    var items = [{id: "desk:newsys", label: "新建子系统", testid: "system-new"},
+      {id: "desk:newfile", label: "新建文本文件"}, {id: "desk:refresh", label: "刷新"}];
+    if (h !== null) { items.unshift({id: "desk:open:" + h.id, label: "打开"}); }
+    openMenu(ev.x, ev.y, items, 0, 0);
+    return;
+  }
+  if (h === null) { ICON_SEL = {}; DIRTY["desk"] = true; return; }
+  if (ev.count >= 2) { openDeskItem(h.id); return; }
+  if (ev.ctrl !== true) { ICON_SEL = {}; }
+  ICON_SEL[h.id] = true;
+  DIRTY["desk"] = true;
+}
+
+function desktopKey(ev) {
+  if (ev.key === "Enter") { for (var id of keys(ICON_SEL)) { openDeskItem(id); } }
+}
+
+function openDeskItem(id) {
+  for (var it of DESK_ITEMS) {
+    if (it.id !== id) { continue; }
+    if (it.app !== null) { launch(it.app); return; }
+    if (it.dir === true) { sys("spawn", "/System/apps/files.ns", {path: it.path}); return; }
+    var e = extName(it.path);
+    if (e === "scene") { sys("spawn", "/System/apps/player.ns", {open: it.path}); }
+    else { sys("spawn", "/System/apps/editor.ns", {open: it.path}); }
+  }
+}
+
+function desktopMenu(cmd) {
+  if (cmd === "newsys") { newChild(); }
+  else if (cmd === "refresh") { loadDeskItems(); DIRTY["desk"] = true; }
+  else if (cmd === "newfile") {
+    var n = 1;
+    while (sys("fs.stat", "/Desktop/新建文本" + n + ".txt") !== null) { n += 1; }
+    sys("fs.write", "/Desktop/新建文本" + n + ".txt", "");
+    loadDeskItems(); DIRTY["desk"] = true;
+  } else if (cmd.indexOf("open:") === 0) { openDeskItem(cmd.slice(5)); }
+}
+
+// ———— 跨系统文件拖放 ————
+function onDnd(ev) {
+  var x = ev.x;
+  var y = ev.y;
+  var win = y >= H - TASK_H ? null : topWindowAt(x, y);
+  if (win !== null) {
+    var lx = x - win.x - 1;
+    var ly = y - win.y - contentTop(win);
+    if (win.kind === "app" && win.app === "files") {
+      sys("send", win.pid, {type: "dnd", kind: ev.kind, win: win.id, x: lx, y: ly, files: ev.dnd.files});
+      DND_TEXT = "";
+      return;
+    }
+    if (win.kind === "system" && win.cstate === "running" && ly >= 0) {
+      sys("child.input", win.key, {kind: ev.kind, x: lx, y: ly, dnd: ev.dnd});
+      DND_TEXT = "";
+      return;
+    }
+    dndTarget(NAME + "（此处不能放置）", false);
+    return;
+  }
+  dndTarget(NAME + " · /Desktop", true);
+  if (ev.kind === "up") { dropToDesktop(ev.dnd.files); }
+}
+function dndTarget(text, ok) {
+  sys("up.async", "dnd.target", {text: text, ok: ok});
+  DND_TEXT = text;
+}
+function dropToDesktop(files) {
+  var clash = [];
+  for (var f of files) { if (sys("fs.stat", joinPath("/Desktop", f.name)) !== null) { clash.push(f.name); } }
+  if (clash.length > 0) {
+    DIALOG = {pid: 0, win: 0, id: "drop-conflict", title: "文件已存在", text: clash.join("、") + " 已在桌面上。要覆盖吗？",
+      field: null, files: files, buttons: [{id: "cancel", label: "取消"}, {id: "ok", label: "覆盖", danger: true}]};
+    FOCUS = 0;
+    DIRTY["pop"] = true; LAYOUT_DIRTY = true;
+    return;
+  }
+  writeDropped(files);
+}
+function writeDropped(files) {
+  var n = 0;
+  for (var f of files) {
+    var r = sys("fs.write", joinPath("/Desktop", f.name), f.content);
+    if (r === true) { n += 1; }
+    else { addNote("传递失败", f.name + ": " + r.err, "error"); }
+  }
+  if (n > 0) { addNote("文件已接收", str(n) + " 个文件复制到桌面", "ok"); }
+}
+
+// ———————————————— 绘制 ————————————————
+function flush() {
+  if (LAYOUT_DIRTY) {
+    LAYOUT_DIRTY = false;
+    sys("layout", composeLayout());
+  }
+  for (var id of keys(DIRTY)) {
+    var d = null;
+    if (id === "desk") { d = drawDesktop(); }
+    else if (id === "task") { d = drawTaskbar(); }
+    else if (id === "pop") { d = drawPopups(); }
+    else {
+      var w = winById(int(num(id.slice(1))));
+      if (w === null || w.state === "min") { remove(DIRTY, id); continue; }
+      d = id.charAt(0) === "f" ? drawFrame(w) : drawOverlay(w);
+    }
+    remove(DIRTY, id);
+    SURF[id] = d;
+    sys("present", id, d.c);
+  }
+}
+
+function composeLayout() {
+  var layers = [{id: "desk", x: 0, y: 0, w: W, h: H}];
+  for (var w of WINS) {
+    if (w.state === "min") { continue; }
+    var top = contentTop(w);
+    var inner = [{id: "f" + w.id, x: 0, y: 0, w: w.w, h: w.h}];
+    if (w.kind === "system") {
+      inner.push({screen: w.key, x: 1, y: top, w: w.cw, h: w.ch});
+      if (w.cstate !== "running") { inner.push({id: "o" + w.id, x: 1, y: top, w: w.cw, h: w.ch}); }
+    } else if (w.kind === "projection") {
+      inner.push({id: w.view, x: 1, y: top, w: w.cw, h: w.ch});
+      if (w.paused) { inner.push({id: "o" + w.id, x: 1, y: top, w: w.cw, h: w.ch}); }
+    } else {
+      inner.push({id: "w" + w.id, x: 1, y: top, w: w.cw, h: w.ch});
+    }
+    var attrs = {"data-app-id": w.app, "data-window-id": "w" + w.id, "data-title": w.title,
+      "data-focused": w.id === FOCUS ? "true" : "false", "data-state": w.state};
+    if (w.kind === "system") { attrs["data-target-system-id"] = w.sysname; }
+    if (w.kind === "projection") {
+      attrs["data-source-system-id"] = w.sourceSystem;
+      attrs["data-source-window-id"] = "w" + w.sourceWin;
+      attrs["data-source-app-id"] = w.sourceApp;
+    }
+    layers.push({group: "g" + w.id, testid: "app-window", attrs: attrs, x: w.x, y: w.y, w: w.w, h: w.h, focused: w.id === FOCUS, layers: inner});
+  }
+  layers.push({id: "task", x: 0, y: H - TASK_H, w: W, h: TASK_H});
+  if (START_OPEN || NOTES_OPEN || MENU !== null || DIALOG !== null || TOASTS.length > 0) {
+    layers.push({id: "pop", x: 0, y: 0, w: W, h: H});
+  }
+  return layers;
+}
+
+function drawDesktop() {
+  var d = dNew();
+  var skies = [["#10323a", "#2c6e6a"], ["#1d1740", "#4b3a8f"], ["#3a2410", "#9a5a22"], ["#3b1428", "#8c2f52"], ["#10273f", "#2d5f93"]];
+  var sk = skies[LEVEL % skies.length];
+  dGrad(d, 0, 0, W, H, sk[0], sk[1], false, 0);
+  // 自绘壁纸：层叠的山脊与同心的层级标记
+  var base = H - TASK_H;
+  dCircle(d, W * 0.78, H * 0.24, Math.min(W, H) * 0.09, "rgba(255,240,205,0.55)", null, 0);
+  var shades = ["rgba(255,255,255,0.07)", "rgba(10,10,30,0.20)", "rgba(10,10,30,0.34)"];
+  for (var layer = 0; layer < 3; layer++) {
+    var pts = [0, base];
+    var yb = base - H * (0.34 - layer * 0.09);
+    for (var i = 0; i <= 12; i++) {
+      var x = W * i / 12;
+      var y = yb + Math.sin(i * 1.7 + layer * 2.1 + LEVEL) * H * 0.05 + Math.sin(i * 0.77 + layer) * H * 0.04;
+      pts.push(x);
+      pts.push(y);
+    }
+    pts.push(W);
+    pts.push(base);
+    dPoly(d, pts, shades[layer], null, 0, true);
+  }
+  for (var r = 0; r < LEVEL; r++) {
+    dStroke(d, W - 210 + r * 13, H - TASK_H - 118 + r * 11, 130 - r * 26, 78 - r * 22, "rgba(255,255,255,0.28)", 8, 1.5);
+  }
+  dText(d, W - 24, H - TASK_H - 30, NAME + "  ·  第 " + (LEVEL + 1) + " 层桌面", "rgba(255,255,255,0.45)", 15, 600, "right");
+  var col = 0;
+  var row = 0;
+  var rows = Math.max(1, Math.floor((H - TASK_H - 8) / 74));
+  for (var it of DESK_ITEMS) {
+    var x0 = 6 + col * 80;
+    var y0 = 6 + row * 74;
+    var sel = has(ICON_SEL, it.id);
+    if (sel) { dRect(d, x0, y0, 76, 72, "rgba(255,255,255,0.18)", 8); dStroke(d, x0, y0, 76, 72, "rgba(255,255,255,0.55)", 8, 1); }
+    var tile = it.app === null ? "rgba(255,255,255,0.88)" : "rgba(255,255,255,0.94)";
+    dRect(d, x0 + 20, y0 + 5, 36, 36, tile, 9);
+    dIcon(d, it.icon, x0 + 26, y0 + 11, 24, it.app === null ? "#4a5170" : ACCENT);
+    var label = it.label;
+    dText(d, x0 + 39, y0 + 55, label, "rgba(0,0,0,0.55)", 12, 500, "center", 74);
+    dText(d, x0 + 38, y0 + 54, label, "#ffffff", 12, 500, "center", 74);
+    var attrs = it.app !== null ? {"data-app-id": it.app} : {"data-file-path": it.path};
+    attrs["aria-selected"] = sel ? "true" : "false";
+    dHit(d, it.id, x0, y0, 76, 72, "desktop-icon", it.label, attrs);
+    row += 1;
+    if (row >= rows) { row = 0; col += 1; }
+  }
+  d.hits.unshift({id: "__desk", x: 0, y: 0, w: 0, h: 0});
+  d.c.push(["h", "os-desktop", 0, 0, W, H - TASK_H, NAME + " 桌面", {"data-passive": "true"}]);
+  return d;
+}
+
+function drawTaskbar() {
+  var d = dNew();
+  dRect(d, 0, 0, W, TASK_H, "rgba(18,21,36,0.93)", 0);
+  dRect(d, 0, 0, W, 1, alpha(ACCENT, 0.85), 0);
+  var x = 6;
+  var sw = text_width(NAME, 13, 0) + 40;
+  dRect(d, x, 5, sw, 30, START_OPEN ? alpha(ACCENT, 1) : alpha(ACCENT, 0.82), 7);
+  dIcon(d, "systems", x + 8, 12, 16, "#ffffff");
+  dText(d, x + 30, 20, NAME, "#ffffff", 13, 700, "left", sw - 34);
+  dHit(d, "start", x, 5, sw, 30, "start-toggle", "开始菜单 " + NAME, null);
+  x += sw + 6;
+  var compact = W < 620;
+  for (var a of APPS) {
+    if (!a.pinned || compact) { continue; }
+    if (HOVER === "pin:" + a.id) { dRect(d, x, 5, 30, 30, "rgba(255,255,255,0.12)", 6); }
+    dIcon(d, a.icon, x + 6, 11, 18, "#d9dcf0");
+    dHit(d, "pin:" + a.id, x, 5, 30, 30, "taskbar-pin", a.name, {"data-app-id": a.id});
+    x += 32;
+  }
+  dRect(d, x + 3, 10, 1, 20, "rgba(255,255,255,0.14)", 0);
+  x += 10;
+  var trayW = 150;
+  var n = 0;
+  for (var w of WINS) { n += 1; }
+  var bw = n > 0 ? Math.min(160, Math.max(34, Math.floor((W - x - trayW) / n))) : 0;
+  for (var id = 1; id < NEXT_WIN; id++) {
+    var win = winById(id);
+    if (win === null) { continue; }
+    var active = FOCUS === win.id && win.state !== "min";
+    dRect(d, x + 1, 5, bw - 3, 30, active ? "rgba(255,255,255,0.17)" : (HOVER === "task:" + id ? "rgba(255,255,255,0.11)" : "rgba(255,255,255,0.05)"), 6);
+    dIcon(d, win.icon, x + 8, 12, 16, "#e8eaf8");
+    if (bw > 60) { dText(d, x + 29, 19, win.title, win.state === "min" ? "#9aa0bd" : "#eef0fb", 12, 400, "left", bw - 36); }
+    dRect(d, x + bw / 2 - (active ? 9 : 4), 32, active ? 18 : 8, 2.5, active ? ACCENT : "#6b7196", 2);
+    dHit(d, "task:" + id, x, 5, bw, 30, "taskbar-item", win.title, {"data-window-id": "w" + id, "data-app-id": win.app});
+    x += bw;
+  }
+  var tx = W - 148;
+  if (LEVEL > 0) {
+    dRect(d, tx, 5, 30, 30, HOVER === "up" ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.05)", 6);
+    dIcon(d, "up", tx + 7, 12, 16, "#d9dcf0");
+    dHit(d, "up", tx, 5, 30, 30, "parent-return", "返回父桌面（收起本系统窗口）", null);
+  }
+  dRect(d, tx + 34, 5, 30, 30, NOTES_OPEN ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.05)", 6);
+  dIcon(d, "bell", tx + 41, 12, 16, "#d9dcf0");
+  if (UNREAD > 0) { dCircle(d, tx + 58, 11, 6, "#e0556a", null, 0); dText(d, tx + 58, 11, str(Math.min(9, UNREAD)), "#fff", 9, 700, "center"); }
+  dHit(d, "notes", tx + 34, 5, 30, 30, "notifications-toggle", "通知", null);
+  dText(d, W - 8, 13, clockText(NOW), "#eef0fb", 12, 600, "right");
+  dText(d, W - 8, 29, dateText(NOW), "#a5abcb", 11, 400, "right");
+  return d;
+}
+
+function drawFrame(w) {
+  var d = dNew();
+  var focused = w.id === FOCUS;
+  var pre = "w" + w.id + ":";
+  dRect(d, 0, 0, w.w, w.h, focused ? alpha(ACCENT, 0.95) : "#8d92a8", 8);
+  dRect(d, 1, contentTop(w) - 1, w.w - 2, w.h - contentTop(w), "#f5f6fa", 0);
+  dGrad(d, 1, 1, w.w - 2, TITLE_H - 1, focused ? "#232845" : "#4a4f68", focused ? "#1a1e33" : "#444960", false, 7);
+  dRect(d, 1, TITLE_H - 6, w.w - 2, 6, focused ? "#1b1f35" : "#454a61", 0);
+  dRect(d, 8, 1, Math.min(46, w.w - 16), 2.5, ACCENT, 1);
+  dIcon(d, w.icon, 9, 7, 16, focused ? "#ffffff" : "#c9ccdd");
+  var chip = "L" + (LEVEL + 1);    // 根系统为第 1 层
+  var titleMax = w.w - 160;
+  var title = w.title;
+  if (w.kind === "projection") { title = "投送 " + w.sourceSystem + " › " + w.title; }
+  dText(d, 31, 16, title, focused ? "#ffffff" : "#d3d5e2", 13, 600, "left", titleMax);
+  var tw = Math.min(text_width(title, 13, 0), titleMax);
+  if (w.w > 300) {
+    dRect(d, 37 + tw, 9, 22, 13, alpha(ACCENT, 0.55), 6);
+    dText(d, 48 + tw, 16, chip, "#ffffff", 9, 700, "center");
+  }
+  dHit(d, "title", 0, 0, w.w, TITLE_H, "window-titlebar", title, {"data-window-id": "w" + w.id});
+  var bx = w.w - 100;
+  var ids = ["min", "max", "close"];
+  var tids = ["window-minimize", "window-maximize", "window-close"];
+  var labels = ["最小化", w.state === "max" ? "还原" : "最大化", "关闭"];
+  var icons = ["min", w.state === "max" ? "unmax" : "max", "close"];
+  for (var i = 0; i < 3; i++) {
+    var x = bx + i * 32;
+    if (HOVER === pre + ids[i]) { dRect(d, x, 3, 30, 24, ids[i] === "close" ? "#d2434f" : "rgba(255,255,255,0.16)", 5); }
+    dIcon(d, icons[i], x + 8, 8, 14, "#eef0fa");
+    dHit(d, ids[i], x, 3, 30, 24, tids[i], labels[i], {"data-window-id": "w" + w.id});
+  }
+  if (w.kind === "system") { drawToolbar(d, w, pre); }
+  if (w.state === "normal") {
+    d.c.push(["l", w.w - 11, w.h - 3, w.w - 3, w.h - 11, "rgba(90,96,130,0.8)", 1.2]);
+    d.c.push(["l", w.w - 7, w.h - 3, w.w - 3, w.h - 7, "rgba(90,96,130,0.8)", 1.2]);
+    d.c.push(["h", "window-resize", w.w - 14, w.h - 14, 14, 14, "缩放", {"data-window-id": "w" + w.id}]);
+  }
+  return d;
+}
+
+function drawToolbar(d, w, pre) {
+  var y = TITLE_H;
+  dRect(d, 1, y, w.w - 2, TOOL_H, "#282e4a", 0);
+  var st = w.cstate;
+  var target = {"data-target-system-id": w.sysname};
+  var buttons = [];
+  if (st === "paused") { buttons.push({id: "resume", icon: "play", label: "继续", testid: "system-resume"}); }
+  else { buttons.push({id: "pause", icon: "pause", label: "暂停", testid: "system-pause", off: st !== "running"}); }
+  buttons.push({id: "step", icon: "step", label: "单步", testid: "system-step", off: st !== "paused"});
+  buttons.push({id: "rate", icon: "speed", label: str(w.rate) + "×", testid: "system-rate", off: st !== "running" && st !== "paused"});
+  buttons.push({id: "restart", icon: "restart", label: "重启", testid: "system-restart"});
+  if (st === "stopped" || st === "error") { buttons.push({id: "start", icon: "play", label: "启动", testid: "system-start"}); }
+  else { buttons.push({id: "stop", icon: "stop", label: "停止", testid: "system-stop"}); }
+  buttons.push({id: "snapshot", icon: "snapshot", label: "快照", testid: "system-snapshot", off: st !== "running" && st !== "paused"});
+  buttons.push({id: "restore", icon: "restore", label: "恢复", testid: "system-restore"});
+  buttons.push({id: "fork", icon: "fork", label: "分叉", testid: "system-fork"});
+  buttons.push({id: "kernel", icon: "kernel", label: "内核", testid: "kernel-open"});
+  var avail = w.w - 10;
+  var wide = avail >= buttons.length * 62;
+  var bw = wide ? 60 : Math.max(24, Math.floor(avail / buttons.length) - 2);
+  var x = 5;
+  for (var b of buttons) {
+    dButton(d, b.id, x, y + 3, bw, 26, wide ? b.label : (b.id === "rate" ? b.label : ""),
+      {icon: (!wide && b.id === "rate" && bw < 44) ? null : b.icon, testid: b.testid, label: b.label, dark: true,
+       disabled: b.off === true, hover: HOVER === pre + b.id ? b.id : "", attrs: target});
+    x += bw + 2;
+  }
+  if (w.w - x > 90) {
+    var names = {"running": "运行中", "paused": "已暂停", "stopped": "已停止", "error": "内核错误", "compiling": "编译中"};
+    var colors = {"running": "#5fd3a3", "paused": "#f2c14e", "stopped": "#a9aec8", "error": "#ff7a86", "compiling": "#8fb6ff"};
+    dCircle(d, w.w - 14, y + 16, 4, colors[st], null, 0);
+    dText(d, w.w - 23, y + 16, names[st], "#e9ebf5", 12, 500, "right");
+  }
+}
+
+// 系统窗口与投送窗口上的状态遮罩
+function drawOverlay(w) {
+  var d = dNew();
+  if (w.kind === "projection") {
+    dRect(d, 0, 0, w.cw, w.ch, "rgba(20,22,38,0.45)", 0);
+    dRect(d, w.cw / 2 - 130, w.ch / 2 - 30, 260, 60, "rgba(24,28,48,0.94)", 10);
+    dText(d, w.cw / 2, w.ch / 2 - 9, "源系统已暂停 · 内容冻结", "#ffd479", 14, 700, "center");
+    dText(d, w.cw / 2, w.ch / 2 + 13, "投送控件暂不可用，继续后恢复", "#c9cde4", 12, 400, "center");
+    return d;
+  }
+  var st = w.cstate;
+  var cx = w.cw / 2;
+  var cy = w.ch / 2;
+  if (st === "paused") {
+    dRect(d, 0, 0, w.cw, w.ch, "rgba(20,22,38,0.28)", 0);
+    dRect(d, w.cw - 176, 8, 168, 30, "rgba(24,28,48,0.92)", 8);
+    dIcon(d, "pause", w.cw - 166, 15, 16, "#ffd479");
+    dText(d, w.cw - 144, 23, "整棵子树已暂停", "#ffd479", 12, 600);
+    return d;
+  }
+  dRect(d, 0, 0, w.cw, w.ch, "#171a2b", 0);
+  if (st === "compiling") { dText(d, cx, cy, "正在编译内核…", "#aab4ff", 15, 600, "center"); return d; }
+  if (st === "stopped") {
+    dText(d, cx, cy - 20, w.sysname + " 已停止", "#e9ebf5", 17, 700, "center");
+    dText(d, cx, cy + 8, "文件已保留。可以重新启动，或从快照恢复。", "#9aa0bd", 13, 400, "center", w.cw - 30);
+    dButton(d, "start", cx - 55, cy + 28, 110, 30, "启动", {primary: true, color: ACCENT, testid: "system-start-overlay", attrs: {"data-target-system-id": w.sysname}});
+    return d;
+  }
+  dRect(d, 16, 16, w.cw - 32, w.ch - 32, "#2a1620", 10);
+  dStroke(d, 16, 16, w.cw - 32, w.ch - 32, "#d2434f", 10, 1.5);
+  dIcon(d, "warn", 34, 34, 26, "#ff7a86");
+  dText(d, 70, 47, "内核错误 · " + w.sysname, "#ff9aa3", 17, 700);
+  var msg = w.error === null ? "" : w.error;
+  var y = 82;
+  var per = Math.max(20, int((w.cw - 80) / 8));
+  for (var i = 0; i < msg.length && i < per * 6; i += per) {
+    dText(d, 36, y, msg.slice(i, i + per), "#ffe4e6", 13, 400, "left", w.cw - 70, true);
+    y += 19;
+  }
+  dText(d, 36, y + 10, "父系统与其他子系统不受影响。修改内核源文件后重启即可恢复。", "#c9a9ae", 13, 400, "left", w.cw - 70);
+  d.c.push(["h", "kernel-error", 16, 16, w.cw - 32, w.ch - 32, "内核错误: " + msg, {"data-target-system-id": w.sysname}]);
+  dButton(d, "restart", 36, y + 28, 100, 30, "重启", {primary: true, color: "#c2405a", testid: "system-restart-overlay", attrs: {"data-target-system-id": w.sysname}});
+  dButton(d, "kernel", 146, y + 28, 130, 30, "打开内核源文件", {testid: "kernel-open-overlay", attrs: {"data-target-system-id": w.sysname}});
+  return d;
+}
+
+function drawPopups() {
+  var d = dNew();
+  if (START_OPEN) { drawStart(d); }
+  if (NOTES_OPEN) { drawNotes(d); }
+  if (MENU !== null) { drawMenu(d); }
+  if (DIALOG !== null) { drawDialog(d); }
+  if (!NOTES_OPEN) {
+    var y = H - TASK_H - 10;
+    for (var i = TOASTS.length - 1; i >= 0; i--) {
+      var t = TOASTS[i];
+      y -= 58;
+      var col = t.level === "error" ? THEME.bad : (t.level === "ok" ? THEME.good : ACCENT);
+      dShadow(d, W - 272, y, 264, 52, 9, 14, "rgba(0,0,0,0.35)");
+      dRect(d, W - 272, y, 264, 52, "#ffffff", 9);
+      dRect(d, W - 272, y, 4, 52, col, 2);
+      dText(d, W - 260, y + 17, t.title, THEME.text, 13, 700, "left", 244);
+      dText(d, W - 260, y + 36, t.text, THEME.dim, 12, 400, "left", 244);
+      dHit(d, "toast:" + i, W - 272, y, 264, 52, "toast", t.title, null);
+    }
+  }
+  return d;
+}
+
+function drawStart(d) {
+  var pw = 280;
+  var ph = Math.min(392, H - TASK_H - 10);
+  var x = 6;
+  var y = H - TASK_H - ph - 6;
+  dShadow(d, x, y, pw, ph, 12, 24, "rgba(0,0,0,0.45)");
+  dRect(d, x, y, pw, ph, "rgba(250,250,253,0.98)", 12);
+  dGrad(d, x, y, pw, 46, ACCENT, "#232845", true, 12);
+  dRect(d, x, y + 34, pw, 12, "rgba(0,0,0,0.0)", 0);
+  dText(d, x + 16, y + 17, NAME, "#ffffff", 16, 700);
+  dText(d, x + 16, y + 35, "第 " + (LEVEL + 1) + " 层系统 · 开始", "rgba(255,255,255,0.75)", 11);
+  var yy = y + 52;
+  var rowH = Math.min(36, Math.floor((ph - 100) / APPS.length));
+  for (var a of APPS) {
+    if (HOVER === "launch:" + a.id) { dRect(d, x + 8, yy, pw - 16, rowH - 2, alpha(ACCENT, 0.14), 7); }
+    dRect(d, x + 14, yy + (rowH - 26) / 2, 24, 24, alpha(ACCENT, 0.14), 6);
+    dIcon(d, a.icon, x + 18, yy + (rowH - 26) / 2 + 4, 16, ACCENT);
+    dText(d, x + 48, yy + rowH / 2 - 1, a.name, THEME.text, 13, 500);
+    dHit(d, "launch:" + a.id, x + 8, yy, pw - 16, rowH - 2, "launch-" + a.id, a.name, null);
+    yy += rowH;
+  }
+  dRect(d, x + 12, y + ph - 46, pw - 24, 1, THEME.line, 0);
+  dButton(d, "newsys", x + 14, y + ph - 39, pw - 28, 30, "新建子系统", {icon: "plus", primary: true, color: ACCENT, testid: "system-new", hover: HOVER});
+  d.c.push(["h", "start-menu", x, y, pw, ph, "开始菜单", {"data-passive": "true"}]);
+  d.hits.unshift({id: "panel", x: x, y: y, w: pw, h: ph});
+}
+
+function drawNotes(d) {
+  var pw = 300;
+  var ph = Math.min(360, H - TASK_H - 10);
+  var x = W - pw - 6;
+  var y = H - TASK_H - ph - 6;
+  dShadow(d, x, y, pw, ph, 12, 24, "rgba(0,0,0,0.45)");
+  dRect(d, x, y, pw, ph, "#fbfbfd", 12);
+  d.hits.push({id: "panel", x: x, y: y, w: pw, h: ph});
+  dText(d, x + 14, y + 20, "通知中心", THEME.text, 14, 700);
+  dButton(d, "clearNotes", x + pw - 70, y + 8, 58, 24, "清空", {testid: "notifications-clear"});
+  var yy = y + 40;
+  if (NOTES.length === 0) { dText(d, x + pw / 2, y + ph / 2, "没有通知", THEME.faint, 13, 400, "center"); }
+  for (var n of NOTES) {
+    if (yy + 46 > y + ph) { break; }
+    dRect(d, x + 10, yy, pw - 20, 42, "#f0f1f7", 7);
+    dText(d, x + 18, yy + 13, n.title, THEME.text, 12, 700, "left", pw - 100);
+    dText(d, x + pw - 18, yy + 13, clockText(n.at), THEME.faint, 11, 400, "right");
+    dText(d, x + 18, yy + 30, n.text, THEME.dim, 12, 400, "left", pw - 36);
+    yy += 46;
+  }
+}
+
+function drawMenu(d) {
+  var items = MENU.items;
+  var mw = 150;
+  for (var it of items) { mw = Math.max(mw, text_width(it.label, 13, 0) + 46); }
+  mw = Math.min(mw, 300);
+  var mh = 8;
+  for (var it2 of items) { mh += it2.sep === true ? 9 : 28; }
+  var x = Math.min(MENU.x, W - mw - 4);
+  var y = MENU.y + mh > H - 4 ? Math.max(2, MENU.y - mh) : MENU.y;
+  dShadow(d, x, y, mw, mh, 8, 18, "rgba(0,0,0,0.4)");
+  dRect(d, x, y, mw, mh, "#ffffff", 8);
+  dStroke(d, x, y, mw, mh, THEME.line, 8, 1);
+  d.hits.push({id: "panel", x: x, y: y, w: mw, h: mh});
+  var yy = y + 4;
+  for (var item of items) {
+    if (item.sep === true) { dRect(d, x + 10, yy + 4, mw - 20, 1, THEME.line, 0); yy += 9; continue; }
+    var hid = "menu:" + item.id;
+    if (HOVER === hid && item.disabled !== true) { dRect(d, x + 4, yy, mw - 8, 28, alpha(ACCENT, 0.15), 5); }
+    if (item.checked === true) { dIcon(d, "check", x + 10, yy + 7, 14, ACCENT); }
+    else if (item.icon !== null) { dIcon(d, item.icon, x + 10, yy + 7, 14, THEME.dim); }
+    dText(d, x + 30, yy + 14, item.label, item.disabled === true ? THEME.faint : THEME.text, 13, 400, "left", mw - 38);
+    if (item.disabled !== true) { dHit(d, hid, x + 4, yy, mw - 8, 28, item.testid === null ? "menu-item" : item.testid, item.label, {"data-value": item.id}); }
+    yy += 28;
+  }
+}
+
+function wrapText(s, maxW, size) {
+  var lines = [];
+  var cur = "";
+  for (var i = 0; i < s.length; i++) {
+    var ch = s.charAt(i);
+    if (ch === "\n" || text_width(cur + ch, size, 0) > maxW) {
+      lines.push(cur);
+      cur = ch === "\n" ? "" : ch;
+    } else { cur += ch; }
+  }
+  if (cur !== "") { lines.push(cur); }
+  return lines;
+}
+
+function drawDialog(d) {
+  var win = winById(DIALOG.win);
+  var bw = Math.min(360, W - 16);
+  var lines = wrapText(DIALOG.text === null ? "" : DIALOG.text, bw - 40, 13);
+  var bh = 96 + lines.length * 19 + (DIALOG.field === null ? 0 : 38);
+  var cx = win !== null ? win.x + win.w / 2 : W / 2;
+  var cy = win !== null ? win.y + win.h / 2 : (H - TASK_H) / 2;
+  var x = int(clamp(cx - bw / 2, 4, W - bw - 4));
+  var y = int(clamp(cy - bh / 2, 4, H - TASK_H - bh - 4));
+  if (win !== null) { dRect(d, win.x, win.y, win.w, win.h, "rgba(20,22,40,0.28)", 8); }
+  dShadow(d, x, y, bw, bh, 12, 30, "rgba(0,0,0,0.5)");
+  dRect(d, x, y, bw, bh, "#ffffff", 12);
+  dRect(d, x + 16, y, 46, 3, ACCENT, 1);
+  d.hits.push({id: "dlg:bg", x: x, y: y, w: bw, h: bh});
+  d.c.push(["h", "dialog", x, y, bw, bh, DIALOG.title, {"role": "dialog", "data-passive": "true"}]);
+  dText(d, x + 20, y + 26, DIALOG.title, THEME.text, 15, 700, "left", bw - 40);
+  var yy = y + 54;
+  for (var line of lines) { dText(d, x + 20, yy, line, THEME.dim, 13); yy += 19; }
+  if (DIALOG.field !== null) {
+    fieldDraw(d, DIALOG.field, x + 20, yy - 4, bw - 40, 28, true, "dlg:field", "dialog-input", "", ACCENT);
+    yy += 38;
+  }
+  var bx = x + bw - 16;
+  for (var i = DIALOG.buttons.length - 1; i >= 0; i--) {
+    var b = DIALOG.buttons[i];
+    var w = Math.max(72, text_width(b.label, 13, 0) + 28);
+    bx -= w;
+    dButton(d, "dlg:b:" + b.id, bx, y + bh - 44, w, 30, b.label,
+      {primary: b.primary === true, danger: b.danger === true, color: ACCENT, testid: "dialog-" + b.id, hover: HOVER});
+    bx -= 8;
+  }
+  DIALOG.box = {x: x, y: y, w: bw, h: bh};
+}

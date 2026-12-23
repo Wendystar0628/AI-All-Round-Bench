@@ -1,0 +1,13 @@
+// 预置程序：持续计算。从不主动让出，只能靠内核按时间片抢占。
+// 运行它可以观察：同一子树内其他程序分到的指令变少（例如飞行控制跟不上）。
+function main(args) {
+  var x = 0;
+  var rounds = 0;
+  while (true) {
+    for (var i = 0; i < 100000; i++) {
+      x = (x * 31 + i) % 1000003;
+    }
+    rounds += 1;
+    if (rounds % 20 === 0) { sys("log", "已完成 " + rounds + " 轮，x = " + x); }
+  }
+}

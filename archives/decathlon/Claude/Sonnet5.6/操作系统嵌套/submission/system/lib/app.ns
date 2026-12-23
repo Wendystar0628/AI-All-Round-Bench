@@ -1,0 +1,92 @@
+// 应用与窗口管理器之间的消息协议，以及应用共用的事件循环。
+import "/System/lib/ui.ns";
+
+var WMPID = 0;
+var BACKLOG = [];   // 等待窗口打开期间收到的其他消息
+var WIN = 0;
+var W = 640;
+var H = 400;
+var LEVEL = 1;
+var ACCENT = "#7656e8";
+var SYSNAME = "";
+var DIRTY = true;
+var D = null;       // 最近一次绘制（用于命中判断）
+var HOVER = "";
+
+// 打开一个窗口，返回 {win, w, h, level, sysname}
+function openWindow(title, app, icon, w, h) {
+  WMPID = sys("wm");
+  sys("send", WMPID, {op: "open", title: title, app: app, icon: icon, w: w, h: h});
+  while (true) {
+    var m = sys("recv");
+    if (m !== null && m.data.type === "opened") { return m.data; }
+    if (m !== null) { BACKLOG.push(m); }
+  }
+}
+function openWin(title, app, icon, w, h) {
+  var info = openWindow(title, app, icon, w, h);
+  WIN = info.win;
+  W = info.w;
+  H = info.h;
+  LEVEL = info.level;
+  SYSNAME = info.sysname;
+  ACCENT = levelColor(LEVEL);
+}
+
+function nextMessage(timeout) {
+  if (BACKLOG.length > 0) { return BACKLOG.shift(); }
+  return sys("recv", timeout);
+}
+
+function present(win, d) { sys("present", "w" + win, d.c); }
+function setTitle(win, title) { sys("send", WMPID, {op: "title", win: win, title: title}); }
+function showMenu(win, x, y, items) { sys("send", WMPID, {op: "menu", win: win, x: x, y: y, items: items}); }
+function showDialog(win, id, title, text, input, buttons) {
+  sys("send", WMPID, {op: "dialog", win: win, id: id, title: title, text: text, input: input, buttons: buttons});
+}
+function toast(title, text, level) { sys("send", WMPID, {op: "toast", title: title, text: text, level: level}); }
+function closeWindow(win) { sys("send", WMPID, {op: "close", win: win}); }
+function okCancel(okLabel, danger) {
+  return [{id: "cancel", label: "取消"}, {id: "ok", label: okLabel, primary: danger !== true, danger: danger === true}];
+}
+
+// 窗口通用消息；返回 true 表示已处理。closeHandler 为 null 时直接关闭
+function baseMessage(m, closeHandler) {
+  var d = m.data;
+  var t = d.type;
+  if (t === "resize") { W = d.w; H = d.h; DIRTY = true; return true; }
+  if (t === "close") {
+    if (closeHandler === null) { closeWindow(WIN); sys("exit"); } else { closeHandler(); }
+    return true;
+  }
+  if (t === "focus" || t === "blur" || t === "restored") { DIRTY = true; return true; }
+  return false;
+}
+
+// 悬停高亮：指针移动时更新 HOVER
+function trackHover(ev) {
+  if (ev.kind !== "move" && ev.kind !== "leave") { return; }
+  var h = ev.kind === "leave" ? null : hitTest(D, ev.x, ev.y);
+  var id = h === null ? "" : h.id;
+  if (id !== HOVER) { HOVER = id; DIRTY = true; }
+}
+
+// 事件循环：先处理完排队的消息，再按需重画。idle 为每轮附加工作
+function runLoop(onMessage, draw, interval, idle) {
+  while (true) {
+    var m = nextMessage(DIRTY ? 0 : interval);
+    var n = 0;
+    while (m !== null) {
+      onMessage(m);
+      n += 1;
+      m = null;
+      if (n < 40 && (BACKLOG.length > 0 || sys("peek") > 0)) { m = nextMessage(0); }
+    }
+    if (idle !== null) { idle(); }
+    if (DIRTY) {
+      DIRTY = false;
+      D = draw();
+      present(WIN, D);
+    }
+  }
+}

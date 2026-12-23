@@ -1,0 +1,933 @@
+// 三维场景播放器（时序进程）：打开场景资源，按本系统时间推进播放位置，
+// 驱动“飞行场景”和“环境特效”两个进程，合成每一帧提交给显示设备；
+// 负责控制条、镜头、点选、飞行排演输入、记录保存与跨层投送。
+import "/System/lib/app.ns";
+import "/System/lib/flightsim.ns";
+import "/System/lib/director.ns";
+
+var PATH = "/Demo/helicopter-24.scene";
+var RECPATH = null;
+var RES = null;
+var WORLD = null;
+var FLIGHT = 0;
+var FXP = 0;
+var CTRL = 0;
+var CTRLPATH = "/Programs/controller.ns";
+var CHANNEL = "";
+var LOADED = false;
+var ERROR = null;
+
+var STATE = "paused";     // playing | paused | stopped
+var POS = 0;
+var RATE = 1;
+var LOOP = false;
+var DUR = 0;
+var LASTVT = 0;
+var LIVE = false;         // 排演中
+var CTRLSEEN = 0;
+
+var VIEW = {mode: "director", az: 0.7, el: 0.28, dist: 20};
+var CAM = null;
+var POSE = null;
+var FX = null;
+var FRAME = null;
+var SEQ = 0;
+var OUT = 0;              // 等待回应的取样序号
+var OUTAT = 0;
+var FXWAIT = 0;
+var FXAT = 0;
+var SENTPOS = -1;
+var NEED = true;
+
+var VIEWS = {};           // 投送视图 id → {w, h, d}
+var MENU = null;          // {view, x, y, items}
+var FIELD = null;         // 正在编辑的文本框 "time" | "heading" | "open"
+var TFIELD = null;
+var HFIELD = null;
+var HEADING = 90;
+var DRAGV = null;         // {view, x, y, mode, moved}
+var SELTEXT = "";
+var WINDNAME = "西风 1 m/s";
+var MODE = "悬停";
+var EVENTTEXT = "";
+var EVENTCOUNT = 0;
+var REPORTAT = 0;
+var LASTREPORT = "";
+var RECNO = 0;
+
+var WINDS = [["无风", 0, 0], ["西风 1 m/s", 0.9, 0.5], ["西风 4 m/s", 4, 0.5], ["东风 4 m/s", -4, 0], ["北风 4 m/s", 0, 4], ["南风 4 m/s", 0, -4], ["强阵风 8 m/s", 7, -4]];
+var RATES = [0.25, 0.5, 1, 1.5, 2, 4];
+var BAR = 70;
+var RBAR = 36;
+
+function main(args) {
+  var auto = args !== null && args.auto === true;
+  if (args !== null && args.open !== null) {
+    if (extName(args.open) === "record") { RECPATH = args.open; }
+    else { PATH = args.open; }
+  }
+  openWin("场景播放器", "player", "player", 920, 600);
+  TFIELD = newField("0.00");
+  HFIELD = newField(str(HEADING));
+  FXP = sys("spawn", "/System/apps/effects.ns", {owner: sys("self")});
+  FLIGHT = sys("spawn", "/System/apps/flight.ns", {owner: sys("self")});
+  if (type(FLIGHT) !== "number") { ERROR = "无法启动飞行场景进程：" + FLIGHT.err; FLIGHT = 0; }
+  if (type(FXP) !== "number") { FXP = 0; }
+  openScene(PATH, RECPATH);
+  LASTVT = sys("time").t;
+  while (true) {
+    var m = nextMessage(STATE === "playing" || OUT > 0 || NEED || LIVE ? 1 : 200);
+    var n = 0;
+    while (m !== null) {
+      onMessage(m);
+      n += 1;
+      m = null;
+      if (n < 30 && (BACKLOG.length > 0 || sys("peek") > 0)) { m = nextMessage(0); }
+    }
+    advance();
+    pump();
+    if (DIRTY) { DIRTY = false; redraw(); }
+    report();
+  }
+}
+
+// ———— 打开场景 ————
+function openScene(path, record) {
+  ERROR = null;
+  LOADED = false;
+  var text = null;
+  if (record !== null) {
+    var rt = sys("fs.read", record);
+    if (rt === null) { ERROR = "找不到记录 " + record; DIRTY = true; return; }
+    var rec = JSON.parse(rt);
+    path = rec.scene;
+  }
+  text = sys("fs.read", path);
+  if (text === null) { ERROR = "找不到场景文件 " + path; DIRTY = true; return; }
+  var res = JSON.parse(text);
+  if (res === null || res.format !== "nos-scene-1") { ERROR = "不是场景资源文件：" + path; DIRTY = true; return; }
+  PATH = path;
+  RECPATH = record;
+  RES = res;
+  WORLD = has(res, "vehicle") ? fsWorld(res) : null;
+  STATE = "paused";
+  POS = 0;
+  LIVE = false;
+  stopController();
+  POSE = null;
+  FX = null;
+  FRAME = null;
+  SELTEXT = "";
+  EVENTTEXT = "";
+  EVENTCOUNT = 0;
+  VIEW.mode = "director";
+  submitScene("w" + WIN);
+  for (var v of keys(VIEWS)) { submitScene(v); }
+  if (FLIGHT > 0) { sys("send", FLIGHT, {op: "load", scene: path, record: record}); }
+  setTitle(WIN, (has(res, "title") ? res.title : baseName(path)) + " - 播放器");
+  DIRTY = true;
+}
+function submitScene(view) {
+  var r = sys("scene", view, RES);
+  if (r !== null && r !== true && r.err !== null) { ERROR = r.err; }
+}
+
+// ———— 时间推进 ————
+function advance() {
+  var now = sys("time").t;
+  var dt = Math.max(0, now - LASTVT);
+  LASTVT = now;
+  if (!LOADED || STATE !== "playing") { return; }
+  POS += dt / 1000 * RATE;
+  if (LIVE) { DUR = Math.max(DUR, POS); }
+  else if (POS >= DUR) {
+    if (LOOP && DUR > 0) { POS = POS - DUR; }
+    else { POS = DUR; STATE = "paused"; }
+  }
+  DIRTY = true;
+}
+
+function seek(t) {
+  if (LIVE) { leaveRehearsal(); }
+  POS = Math.max(0, Math.min(DUR, t));
+  NEED = true;
+  DIRTY = true;
+}
+function play() {
+  if (!LOADED) { return; }
+  if (!LIVE && POS >= DUR - 0.001) { POS = 0; }
+  STATE = "playing";
+  LASTVT = sys("time").t;
+  DIRTY = true;
+}
+function pause() { STATE = "paused"; DIRTY = true; }
+function stop() {
+  if (LIVE) { leaveRehearsal(); }
+  STATE = "stopped";
+  POS = 0;
+  NEED = true;
+  DIRTY = true;
+}
+function stepFrame(dir) {
+  if (LIVE) { STATE = "paused"; var f = Math.round(POS * 30) + dir; POS = Math.max(0, f / 30); DUR = Math.max(DUR, POS); }
+  else { STATE = "paused"; POS = Math.max(0, Math.min(DUR, (Math.round(POS * 30) + dir) / 30)); }
+  NEED = true;
+  DIRTY = true;
+}
+
+// ———— 与飞行场景、环境特效协作 ————
+function pump() {
+  if (!LOADED || FLIGHT === 0) { return; }
+  var now = sys("time").t;
+  var step = sys("time").step;
+  if (OUT > 0 && step - OUTAT > 3) {
+    // 飞行场景没有回应（例如被挂起）：特效继续按当前位置更新
+    if (FXP > 0 && POSE !== null && FXWAIT === 0) { askEffects(POSE, POS); }
+    if (step - OUTAT > 30) { OUT = 0; }
+  }
+  if (FXWAIT > 0 && step - FXAT > 2) { FXWAIT = 0; submit(); }
+  if (OUT === 0 && (NEED || Math.abs(POS - SENTPOS) > 0.0001 || (POSE !== null && POSE.behind > 0))) {
+    SEQ += 1;
+    OUT = SEQ;
+    OUTAT = step;
+    SENTPOS = POS;
+    NEED = false;
+    sys("send", FLIGHT, {op: "tick", seq: SEQ, pos: POS, vt: now});
+  }
+}
+function askEffects(pose, t) {
+  SEQ += 1;
+  FXWAIT = SEQ;
+  FXAT = sys("time").step;
+  var r = sys("send", FXP, {op: "fx", seq: SEQ, t: t, cur: pose.cur, trail: pose.trail, events: pose.events, crashed: pose.crashed,
+    rest: WORLD === null ? 0 : WORLD.vehicle.restHeight});
+  if (r !== true) { FXWAIT = 0; FXP = 0; }
+}
+function onPose(p) {
+  POSE = p;
+  OUT = 0;
+  if (LIVE) { DUR = Math.max(DUR, p.t); }
+  if (len(p.events) !== EVENTCOUNT) {
+    EVENTCOUNT = len(p.events);
+    EVENTTEXT = eventText(p.events);
+  }
+  if (FXP > 0 && p.cur !== null) { askEffects(p, p.t); }
+  else { submit(); }
+}
+function eventText(events) {
+  for (var i = events.length - 1; i >= 0; i--) {
+    var e = events[i];
+    if (e.type === "crash") { return "撞击！（" + e.t.toFixed(1) + " s）"; }
+    if (e.type === "fail") { return e.part + "（" + e.t.toFixed(1) + " s）"; }
+    if (e.type === "fault") { return "故障征兆（" + e.t.toFixed(1) + " s）"; }
+    if (e.type === "landed" && e.t > 2) { return e.part >= 0 ? "降落在 " + (e.part + 1) + " 号坪" : "着陆"; }
+  }
+  return "";
+}
+
+function groundAt(x, z) { return fsGround(WORLD, x, z); }
+
+function computeCamera() {
+  if (POSE === null) { return null; }
+  var info = {trail: POSE.trail, cur: POSE.cur, ground: WORLD === null ? null : groundAt, scripted: !LIVE && RECPATH === null};
+  return cameraFor(RES, VIEW, info);
+}
+
+function submit() {
+  if (POSE === null || RES === null) { return; }
+  CAM = computeCamera();
+  var fx = FX !== null ? FX.fx : null;
+  var t = FX !== null && FXP > 0 ? FX.t : POSE.t;
+  FRAME = {t: t, nodes: POSE.nodes, spin: POSE.spin, camera: {position: CAM.position, target: CAM.target, fov: CAM.fov},
+    focus: has(CAM, "focus") ? CAM.focus : CAM.target};
+  if (fx !== null) {
+    FRAME.wash = fx.wash;
+    FRAME.flash = fx.flash;
+    FRAME.emitters = fx.emitters;
+    FRAME.lights = fx.lights;
+  }
+  sendFrame();
+  DIRTY = true;
+}
+function sendFrame() {
+  if (FRAME === null) { return; }
+  sys("frame", "w" + WIN, FRAME);
+  for (var v of keys(VIEWS)) { sys("frame", v, FRAME); }
+}
+function cameraChanged() {
+  if (POSE === null) { return; }
+  submit();
+}
+
+// ———— 排演 ————
+function startRehearsal() {
+  if (!LOADED || WORLD === null) { toast("排演", "这个场景没有可飞行的载具", "info"); return; }
+  if (LIVE) { return; }
+  // 画面里的直升机已经坠毁，或已在演出末尾时，改从停机坪重新起飞
+  var fresh = (POSE !== null && POSE.crashed) || POS >= DUR - 0.05;
+  if (fresh) { POS = 0; FRAME = null; SELTEXT = ""; }
+  LIVE = true;
+  DUR = POS;
+  sys("send", FLIGHT, {op: "rehearse", from: POS});
+  startController();
+  STATE = "playing";
+  LASTVT = sys("time").t;
+  MODE = "悬停";
+  NEED = true;
+  DIRTY = true;
+  toast("飞行排演", (fresh ? "从停机坪重新起飞" : "从 " + POS.toFixed(1) + " s 继续") + "；直升机由飞控进程保持飞行", "info");
+}
+function leaveRehearsal() {
+  if (!LIVE) { return; }
+  LIVE = false;
+  STATE = "paused";
+  stopController();
+  sys("send", FLIGHT, {op: "replay"});
+  DUR = Math.max(DUR, POS);
+  DIRTY = true;
+}
+function startController() {
+  stopController();
+  var r = sys("spawn", CTRLPATH, {channel: CHANNEL, owner: sys("self")}, true);
+  if (type(r) !== "number") { toast("无法启动飞控", r.err, "error"); CTRL = 0; return; }
+  CTRL = r;
+}
+function stopController() {
+  if (CTRL > 0) { sys("kill", CTRL); CTRL = 0; }
+}
+function liveInput(type, value) {
+  if (LIVE) { sys("send", FLIGHT, {op: "input", type: type, value: value}); NEED = true; }
+}
+function setHeading(deg) {
+  HEADING = ((int(deg) % 360) + 360) % 360;
+  fieldSet(HFIELD, str(HEADING));
+  MODE = "巡航";
+  liveInput("target", {mode: "cruise", heading: Math.PI / 2 - HEADING * Math.PI / 180, speed: 6, alt: 8});
+}
+function saveRecord() {
+  if (WORLD === null) { return; }
+  var n = 1;
+  while (sys("fs.stat", "/Documents/排演记录-" + n + ".record") !== null) { n += 1; }
+  sys("send", FLIGHT, {op: "save", path: "/Documents/排演记录-" + n + ".record", title: "排演记录 " + n});
+}
+
+// ———— 投送 ————
+function projectMenu(view, x, y) {
+  var info = sys("up", "sysinfo", null);
+  if (info === null || info.err !== null || len(info.targets) === 0) { toast("投送", "没有可投送的祖先桌面", "info"); return; }
+  var items = [];
+  for (var tg of info.targets) {
+    items.push({id: "proj:" + tg.up + ":" + tg.name, label: "投送到 " + (tg.name === "outer" ? "根桌面 (outer)" : tg.name), testid: "project-target", target: tg.name});
+  }
+  MENU = {view: view, x: x, y: y, items: items};
+}
+function projectTo(up) {
+  var info = sys("up", "sysinfo", null);
+  var r = sys("up", "project.open", {up: up, win: WIN, title: "场景播放器", app: "player", systemName: SYSNAME});
+  if (r === null || r.err !== null) { toast("投送失败", r === null ? "无回应" : r.err, "error"); }
+}
+
+// ———— 消息 ————
+function onMessage(m) {
+  var d = m.data;
+  if (m.from === 0) { kernelMessage(d); return; }
+  if (m.from === FLIGHT) { flightMessage(d); return; }
+  if (m.from === FXP) {
+    if (d.op === "fx") {
+      FX = d;
+      if (d.seq === FXWAIT) { FXWAIT = 0; submit(); }
+    }
+    return;
+  }
+  if (baseMessage(m, closeAll)) { return; }
+  if (d.type === "pointer") { onPointer("w" + WIN, d); }
+  else if (d.type === "key" && d.kind === "keydown") { onKey(d); }
+  else if (d.type === "text" && FIELD !== null) { fieldInsert(currentField(), d.text); DIRTY = true; }
+}
+
+function flightMessage(d) {
+  if (d.op === "pose") { onPose(d); }
+  else if (d.op === "loaded") {
+    LOADED = true;
+    DUR = d.duration;
+    CHANNEL = d.channel;
+    NEED = true;
+    DIRTY = true;
+  } else if (d.op === "error") { ERROR = d.error; DIRTY = true; }
+  else if (d.op === "saved") {
+    if (d.ok === true) { toast("记录已保存", d.path, "ok"); }
+    else { toast("保存失败", d.error, "error"); }
+  }
+}
+
+function kernelMessage(d) {
+  if (d.type === "view.add") {
+    VIEWS[d.view] = {w: d.w, h: d.h, d: null};
+    if (RES !== null) { submitScene(d.view); if (FRAME !== null) { sys("frame", d.view, FRAME); } }
+    DIRTY = true;
+  } else if (d.type === "view.resize") {
+    if (VIEWS[d.view] !== null) { VIEWS[d.view].w = d.w; VIEWS[d.view].h = d.h; DIRTY = true; }
+  } else if (d.type === "view.remove") {
+    remove(VIEWS, d.view);
+    if (MENU !== null && MENU.view === d.view) { MENU = null; }
+  } else if (d.type === "viewinput") {
+    if (VIEWS[d.view] !== null) { onPointerOrKey(d.view, d.ev); }
+  } else if (d.type === "restored") {
+    // 恢复后第一次呈现即保存时刻的画面
+    if (RES !== null) { submitScene("w" + WIN); for (var v of keys(VIEWS)) { submitScene(v); } sendFrame(); }
+    LASTVT = sys("time").t;
+    DIRTY = true;
+  } else if (d.type === "exit" && d.pid === CTRL) {
+    CTRL = 0;
+    if (LIVE) { toast("飞控已停止", d.error === null ? "进程结束" : d.error, "error"); }
+    DIRTY = true;
+  }
+}
+
+function closeAll() {
+  stopController();
+  if (FLIGHT > 0) { sys("kill", FLIGHT); }
+  if (FXP > 0) { sys("kill", FXP); }
+  sys("scene.drop", "w" + WIN);
+  sys("up.async", "bench.report", {windowId: WIN, gone: true});
+  closeWindow(WIN);
+  sys("exit");
+}
+
+function onPointerOrKey(view, ev) {
+  if (ev.kind === "keydown") { onKey(ev); }
+  else if (ev.kind === "text") { if (FIELD !== null) { fieldInsert(currentField(), ev.text); DIRTY = true; } }
+  else { onPointer(view, ev); }
+}
+
+function currentField() { return FIELD === "heading" ? HFIELD : TFIELD; }
+
+function onKey(ev) {
+  var k = ev.key;
+  if (FIELD !== null) {
+    var f = currentField();
+    if (k === "Enter") { commitField(); }
+    else if (k === "Escape") { FIELD = null; }
+    else { fieldKey(f, ev); }
+    DIRTY = true;
+    return;
+  }
+  if (k === " " || k === "k") { if (STATE === "playing") { pause(); } else { play(); } }
+  else if (k === "ArrowRight") { stepFrame(1); }
+  else if (k === "ArrowLeft") { stepFrame(-1); }
+  else if (k === "Home") { seek(0); }
+  else if (k === "End") { seek(DUR); }
+  else if (k === "l" || k === "L") { LOOP = !LOOP; DIRTY = true; }
+  else if (k === "r" || k === "R") { seek(0); play(); }
+  else if (k === "v" || k === "V") { setMode(VIEW.mode === "director" ? "follow" : (VIEW.mode === "follow" ? "orbit" : "director")); }
+  else if (k === "Escape") { MENU = null; DIRTY = true; }
+}
+function commitField() {
+  if (FIELD === "time") {
+    var s = TFIELD.text.trim();
+    var v = 0;
+    var i = s.indexOf(":");
+    if (i >= 0) { v = num(s.slice(0, i)) * 60 + num(s.slice(i + 1)); }
+    else { v = num(s); }
+    if (isNaN(v)) { toast("时间格式", "例如 12.5 或 0:12.5", "error"); }
+    else { seek(v); }
+  } else if (FIELD === "heading") {
+    var h = num(HFIELD.text.trim());
+    if (!isNaN(h)) { setHeading(h); }
+  }
+  FIELD = null;
+}
+
+function setMode(mode) {
+  if (mode === "orbit" && CAM !== null) { captureOrbit(); }
+  VIEW.mode = mode;
+  cameraChanged();
+  DIRTY = true;
+}
+function captureOrbit() {
+  var f = has(CAM, "focus") ? CAM.focus : CAM.target;
+  var ox = CAM.position[0] - f[0];
+  var oy = CAM.position[1] - f[1];
+  var oz = CAM.position[2] - f[2];
+  var dist = Math.sqrt(ox * ox + oy * oy + oz * oz);
+  VIEW.dist = dist;
+  VIEW.el = Math.asin(Math.max(-1, Math.min(1, oy / dist)));
+  VIEW.az = Math.atan2(ox, oz);
+}
+
+function viewLayout(view) {
+  if (view === "w" + WIN) { return {w: W, h: H, d: D}; }
+  var v = VIEWS[view];
+  return v === null ? null : v;
+}
+
+function onPointer(view, ev) {
+  var L = viewLayout(view);
+  if (L === null || L.d === null) { return; }
+  var h = hitTest(L.d, ev.x, ev.y);
+  var id = h === null ? "" : h.id;
+  if (ev.kind === "move" || ev.kind === "leave") {
+    if (DRAGV !== null && DRAGV.view === view && ev.buttons > 0) {
+      var dx = ev.x - DRAGV.x;
+      var dy = ev.y - DRAGV.y;
+      if (DRAGV.mode === "seek") {
+        seek((ev.x - DRAGV.x0) / DRAGV.width * DUR);
+      } else if (Math.abs(dx) + Math.abs(dy) > 3 || DRAGV.moved) {
+        if (!DRAGV.moved && VIEW.mode !== "orbit") { captureOrbit(); VIEW.mode = "orbit"; }
+        DRAGV.moved = true;
+        VIEW.az -= dx * 0.008;
+        VIEW.el = Math.max(-0.05, Math.min(1.45, VIEW.el + dy * 0.006));
+        DRAGV.x = ev.x;
+        DRAGV.y = ev.y;
+        cameraChanged();
+      }
+      return;
+    }
+    var hov = id === "" ? "" : view + "|" + id;
+    if (hov !== HOVER) { HOVER = hov; DIRTY = true; }
+    return;
+  }
+  if (ev.kind === "wheel") {
+    if (id === "view3d" && VIEW.mode !== "director") {
+      if (VIEW.mode === "follow") { captureOrbit(); VIEW.mode = "orbit"; }
+      VIEW.dist = Math.max(6, Math.min(80, VIEW.dist * (ev.dy > 0 ? 1.12 : 0.89)));
+      cameraChanged();
+    } else if (id === "view3d") {
+      captureOrbit();
+      VIEW.mode = "orbit";
+      VIEW.dist = Math.max(6, Math.min(80, VIEW.dist * (ev.dy > 0 ? 1.12 : 0.89)));
+      cameraChanged();
+    }
+    DIRTY = true;
+    return;
+  }
+  if (ev.kind === "up") {
+    if (DRAGV !== null && DRAGV.view === view && DRAGV.mode === "view" && !DRAGV.moved) { pick(view, L, ev.x, ev.y); }
+    DRAGV = null;
+    return;
+  }
+  if (ev.kind !== "down") { return; }
+  if (MENU !== null) {
+    var chosen = MENU;
+    MENU = null;
+    DIRTY = true;
+    if (id.startsWith("menu:") && chosen.view === view) { menuChoose(chosen.items[int(num(id.slice(5)))]); }
+    return;
+  }
+  if (FIELD !== null && id !== "time" && id !== "heading") { FIELD = null; }
+  if (id === "view3d") { DRAGV = {view: view, x: ev.x, y: ev.y, mode: "view", moved: false}; return; }
+  if (id === "seek") {
+    DRAGV = {view: view, mode: "seek", x0: h.x + 8, width: h.w - 16, x: ev.x, y: ev.y, moved: true};
+    seek((ev.x - h.x - 8) / (h.w - 16) * DUR);
+    return;
+  }
+  if (id === "play") { play(); }
+  else if (id === "pause") { pause(); }
+  else if (id === "stop") { stop(); }
+  else if (id === "replay") { seek(0); play(); }
+  else if (id === "step") { stepFrame(1); }
+  else if (id === "stepback") { stepFrame(-1); }
+  else if (id === "loop") { LOOP = !LOOP; }
+  else if (id === "time") { FIELD = "time"; fieldSet(TFIELD, POS.toFixed(2)); TFIELD.sel = 0; }
+  else if (id === "heading") { FIELD = "heading"; HFIELD.sel = 0; HFIELD.cur = len(HFIELD.text); }
+  else if (id === "rate") {
+    var items = [];
+    for (var r of RATES) { items.push({id: "rate:" + r, label: str(r) + "×", testid: "player-rate-option", value: str(r), checked: r === RATE}); }
+    MENU = {view: view, x: h.x, y: h.y, items: items};
+  } else if (id === "viewmode") {
+    MENU = {view: view, x: h.x, y: h.y, items: [
+      {id: "view:director", label: "演出镜头", testid: "player-view-option", value: "director", checked: VIEW.mode === "director"},
+      {id: "view:follow", label: "跟随镜头", testid: "player-view-option", value: "follow", checked: VIEW.mode === "follow"},
+      {id: "view:orbit", label: "自由环绕", testid: "player-view-option", value: "orbit", checked: VIEW.mode === "orbit"}]};
+  }
+  else if (id === "camreset") { VIEW = {mode: "director", az: 0.7, el: 0.28, dist: 20}; cameraChanged(); }
+  else if (id === "open") { openMenuFiles(view, h.x, h.y); }
+  else if (id === "project") { projectMenu(view, h.x, h.y); }
+  else if (id === "rehearse") { if (LIVE) { leaveRehearsal(); } else { startRehearsal(); } }
+  else if (id === "wind") {
+    var witems = [];
+    for (var i = 0; i < WINDS.length; i++) { witems.push({id: "wind:" + i, label: WINDS[i][0], testid: "rehearsal-wind-option", value: str(i), checked: WINDS[i][0] === WINDNAME}); }
+    MENU = {view: view, x: h.x, y: h.y, items: witems};
+  } else if (id === "mode") {
+    MENU = {view: view, x: h.x, y: h.y, items: [{id: "mode:hover", label: "悬停"}, {id: "mode:cruise", label: "巡航（按航向）"}, {id: "mode:land0", label: "降落到 1 号坪"}, {id: "mode:land1", label: "降落到 2 号坪"}]};
+  } else if (id === "fault") {
+    MENU = {view: view, x: h.x, y: h.y, items: [{id: "fault:tail", label: "尾桨失效", testid: "rehearsal-fault-option", value: "tail"}, {id: "fault:engine", label: "发动机失效", testid: "rehearsal-fault-option", value: "engine"}, {id: "fault:hydraulic", label: "液压失效", testid: "rehearsal-fault-option", value: "hydraulic"}]};
+  } else if (id === "controller") {
+    var citems = [{id: "ctl:edit", label: "编辑当前飞控…"}];
+    var list = sys("fs.list", "/Programs");
+    if (list !== null) {
+      for (var e of list) {
+        if (!e.dir && extName(e.name) === "ns") {
+          var src = sys("fs.read", e.path);
+          if (src !== null && src.indexOf("control.write") >= 0) { citems.push({id: "ctl:" + e.path, label: e.name, testid: "rehearsal-controller-option", value: e.path, checked: e.path === CTRLPATH}); }
+        }
+      }
+    }
+    MENU = {view: view, x: h.x, y: h.y, items: citems};
+  } else if (id === "save") { saveRecord(); }
+  else if (id === "hl") { setHeading(HEADING - 30); }
+  else if (id === "hr") { setHeading(HEADING + 30); }
+  DIRTY = true;
+}
+
+function openMenuFiles(view, x, y) {
+  var items = [];
+  for (var dir of ["/Demo", "/Documents", "/Desktop", "/Downloads"]) {
+    var list = sys("fs.list", dir);
+    if (list === null) { continue; }
+    for (var e of list) {
+      var ext = extName(e.name);
+      if (!e.dir && (ext === "scene" || ext === "record")) {
+        items.push({id: "file:" + e.path, label: e.path, testid: "player-open-option", value: e.path, checked: e.path === (RECPATH !== null ? RECPATH : PATH)});
+      }
+    }
+  }
+  MENU = {view: view, x: x, y: y, items: items.slice(0, 14)};
+}
+
+function menuChoose(item) {
+  var id = item.id;
+  if (id.startsWith("rate:")) { RATE = num(id.slice(5)); }
+  else if (id.startsWith("view:")) { setMode(id.slice(5)); }
+  else if (id.startsWith("file:")) {
+    var p = id.slice(5);
+    if (extName(p) === "record") { openScene(PATH, p); } else { openScene(p, null); }
+  }
+  else if (id.startsWith("proj:")) { projectTo(int(num(id.slice(5, id.indexOf(":", 5))))); }
+  else if (id.startsWith("wind:")) {
+    var w = WINDS[int(num(id.slice(5)))];
+    WINDNAME = w[0];
+    liveInput("wind", [w[1], w[2]]);
+  } else if (id === "mode:hover") { MODE = "悬停"; liveInput("target", {mode: "hover", alt: 8}); }
+  else if (id === "mode:cruise") { setHeading(HEADING); }
+  else if (id === "mode:land0") { MODE = "降落 1 号坪"; liveInput("target", {mode: "land", pad: 0, alt: 7}); }
+  else if (id === "mode:land1") { MODE = "降落 2 号坪"; liveInput("target", {mode: "land", pad: 1, alt: 8}); }
+  else if (id.startsWith("fault:")) { liveInput("fault", id.slice(6)); }
+  else if (id === "ctl:edit") { sys("spawn", "/System/apps/editor.ns", {open: CTRLPATH}); }
+  else if (id.startsWith("ctl:")) {
+    CTRLPATH = id.slice(4);
+    if (LIVE) { startController(); }
+    toast("飞控", "使用 " + CTRLPATH, "info");
+  }
+  DIRTY = true;
+}
+
+// ———— 点选 ————
+function eulerQ(r) {
+  var qx = [Math.sin(r[0] / 2), 0, 0, Math.cos(r[0] / 2)];
+  var qy = [0, Math.sin(r[1] / 2), 0, Math.cos(r[1] / 2)];
+  var qz = [0, 0, Math.sin(r[2] / 2), Math.cos(r[2] / 2)];
+  return qMul(qMul(qx, qy), qz);
+}
+function nodeDef(id) {
+  for (var n of RES.nodes) { if (n.id === id) { return n; } }
+  return null;
+}
+function nodeWorld(id) {
+  var def = nodeDef(id);
+  var f = FRAME !== null && has(FRAME.nodes, id) ? FRAME.nodes[id] : null;
+  var p = f !== null && has(f, "p") ? f.p : (has(def, "position") ? def.position : [0, 0, 0]);
+  var q = [0, 0, 0, 1];
+  if (f !== null && has(f, "q")) { q = f.q; }
+  else if (f !== null && has(f, "r")) { q = eulerQ(f.r); }
+  else if (has(def, "rotation")) { q = eulerQ(def.rotation); }
+  if ((f !== null && f.world === true) || !has(def, "parent")) { return {p: p, q: q}; }
+  var par = nodeWorld(def.parent);
+  var o = qRot(par.q, p[0], p[1], p[2]);
+  return {p: [par.p[0] + o[0], par.p[1] + o[1], par.p[2] + o[2]], q: qMul(par.q, q)};
+}
+function pickRay(vw, vh, px, py) {
+  var p = CAM.position;
+  var t = CAM.target;
+  var fx = t[0] - p[0];
+  var fy = t[1] - p[1];
+  var fz = t[2] - p[2];
+  var fl = Math.sqrt(fx * fx + fy * fy + fz * fz);
+  fx /= fl;
+  fy /= fl;
+  fz /= fl;
+  var rx = 0 - fz;
+  var rz = fx;
+  var rl = Math.sqrt(rx * rx + rz * rz);
+  rx /= rl;
+  rz /= rl;
+  var ux = 0 - rz * fy;
+  var uy = rz * fx - rx * fz;
+  var uz = rx * fy;
+  var aspect = vw / vh;
+  var half = CAM.fov * Math.PI / 360;
+  var th = Math.tan(half);
+  if (aspect < 1.6) { th = Math.min(Math.tan(47.5 * Math.PI / 180), th * 1.6 / aspect); }
+  var nx = px / vw * 2 - 1;
+  var ny = 1 - py / vh * 2;
+  var dx = fx + rx * nx * th * aspect + ux * ny * th;
+  var dy = fy + uy * ny * th;
+  var dz = fz + rz * nx * th * aspect + uz * ny * th;
+  var dl = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  return {o: p, d: [dx / dl, dy / dl, dz / dl]};
+}
+function pick(view, L, px, py) {
+  if (CAM === null || RES === null || !has(RES, "vehicle")) { return; }
+  var vh = L.h - barHeight();
+  var ray = pickRay(L.w, vh, px, py);
+  var best = 1000000;
+  var found = null;
+  for (var pk of RES.vehicle.picks) {
+    var nw = nodeWorld(pk.node);
+    var o = qInvRot(nw.q, ray.o[0] - nw.p[0], ray.o[1] - nw.p[1], ray.o[2] - nw.p[2]);
+    var d = qInvRot(nw.q, ray.d[0], ray.d[1], ray.d[2]);
+    var tmin = 0 - 1000000;
+    var tmax = 1000000;
+    var miss = false;
+    for (var a = 0; a < 3; a++) {
+      var lo = pk.c[a] - pk.h[a];
+      var hi = pk.c[a] + pk.h[a];
+      if (Math.abs(d[a]) < 0.000001) { if (o[a] < lo || o[a] > hi) { miss = true; } continue; }
+      var t1 = (lo - o[a]) / d[a];
+      var t2 = (hi - o[a]) / d[a];
+      tmin = Math.max(tmin, Math.min(t1, t2));
+      tmax = Math.min(tmax, Math.max(t1, t2));
+    }
+    if (!miss && tmax >= tmin && tmax > 0 && tmin < best) { best = tmin; found = pk; }
+  }
+  if (found !== null) {
+    var labels = RES.vehicle.labels;
+    var name = has(labels, found.node) ? labels[found.node] : found.node;
+    var dmg = POSE !== null && POSE.info !== null ? POSE.info.damaged : null;
+    var st = "完好";
+    if (dmg !== null) {
+      if (has(dmg, found.part)) { st = dmg[found.part] === 2 ? "已脱落" : "已损坏"; }
+      if (found.part === "body" && POSE.crashed) { st = "受损"; }
+      if (found.part === "rotor" && POSE.crashed) { st = "桨叶断裂"; }
+    }
+    SELTEXT = name + "：" + st;
+  } else if (LIVE && WORLD !== null) {
+    for (var t = 1; t < 300; t += 0.6) {
+      var x = ray.o[0] + ray.d[0] * t;
+      var y = ray.o[1] + ray.d[1] * t;
+      var z = ray.o[2] + ray.d[2] * t;
+      if (y < groundAt(x, z)) {
+        var hx = x - POSE.cur[1];
+        var hz = z - POSE.cur[3];
+        var yaw = Math.atan2(0 - hz, hx);
+        var deg = int(Math.round(90 - yaw * 180 / Math.PI));
+        setHeading(deg);
+        SELTEXT = "目标航向 " + HEADING + "°（点击地面）";
+        break;
+      }
+    }
+  } else {
+    SELTEXT = "";
+  }
+  DIRTY = true;
+}
+
+// ———— 绘制 ————
+function barHeight() { return BAR + (LIVE ? RBAR : 0); }
+
+function fmtTime(t) {
+  var m = int(Math.floor(t / 60));
+  var s = t - m * 60;
+  return pad2(m) + ":" + (s < 10 ? "0" : "") + s.toFixed(2);
+}
+
+function redraw() {
+  D = drawView("w" + WIN, W, H);
+  present(WIN, D);
+  for (var v of keys(VIEWS)) {
+    var info = VIEWS[v];
+    info.d = drawView(v, info.w, info.h);
+    sys("present", v, info.d.c);
+  }
+}
+
+function btn(d, view, id, x, y, w, label, icon, testid, o) {
+  if (o === null) { o = {}; }
+  o.dark = true;
+  o.testid = testid;
+  o.icon = icon;
+  o.hover = HOVER === view + "|" + id ? id : "";
+  dButton(d, id, x, y, w, 28, label, o);
+}
+
+function drawView(view, vw, vh) {
+  var d = dNew();
+  var bh = barHeight();
+  var sh = vh - bh;
+  var narrow = vw < 700;
+  var tiny = vw < 520;
+  dRect(d, 0, 0, vw, vh, "#141726", 0);
+  if (RES !== null && ERROR === null) { d.c.push(["3d", "", 0, 0, vw, sh]); }
+  dHit(d, "view3d", 0, 0, vw, sh, "player-view3d", "三维画面", {"data-mode": VIEW.mode});
+  if (ERROR !== null) {
+    dText(d, vw / 2, sh / 2 - 10, "无法显示场景", "#ff9d9d", 15, 700, "center", vw - 30);
+    dText(d, vw / 2, sh / 2 + 14, ERROR, "#c8cbe0", 12, 400, "center", vw - 30);
+  } else if (!LOADED) {
+    dText(d, vw / 2, sh / 2, "正在载入场景…", "#c8cbe0", 14, 400, "center", vw - 30);
+  }
+  // 状态标签
+  var state = LIVE ? "飞行排演" : (STATE === "playing" ? "播放中" : (STATE === "stopped" ? "已停止" : "已暂停"));
+  if (LIVE && STATE !== "playing") { state = "排演暂停"; }
+  var label = state + (RECPATH !== null && !LIVE ? " · 记录回放" : "");
+  var lw = text_width(label, 12, 0) + 30;
+  dRect(d, 8, 8, lw, 22, "rgba(14,16,30,0.62)", 11);
+  dCircle(d, 19, 19, 4, LIVE ? "#ff7a5c" : (STATE === "playing" ? "#5ee39a" : "#f0c45a"), null, 0);
+  dText(d, 28, 19, label, "#ffffff", 12, 600, "left", vw - 40);
+  dHit(d, "status", 8, 8, lw, 22, "player-status", label, {"data-state": STATE, "data-live": LIVE ? "true" : "false", "data-passive": "true"});
+  if (EVENTTEXT !== "") {
+    var ew = text_width(EVENTTEXT, 12, 0) + 20;
+    dRect(d, 8, 34, ew, 22, "rgba(150,40,30,0.75)", 6);
+    dText(d, 18, 45, EVENTTEXT, "#ffe9e2", 12, 600, "left", vw - 30);
+  }
+  if (POSE !== null && POSE.behind > 30) {
+    dRect(d, vw / 2 - 80, 10, 160, 22, "rgba(14,16,30,0.7)", 6);
+    dText(d, vw / 2, 21, "计算中，落后 " + (POSE.behind / 60).toFixed(1) + " s", "#ffd27a", 11, 600, "center", 150);
+  }
+  if (POSE !== null && POSE.info !== null && !tiny) {
+    var i = POSE.info;
+    var lines = ["高度 " + Math.max(0, i.agl).toFixed(1) + " m", "速度 " + i.speed.toFixed(1) + " m/s", "旋翼 " + int(Math.round(i.omega * 100)) + "%"];
+    if (LIVE) {
+      lines.push("控制周期 " + (POSE.period > 0 ? int(Math.round(POSE.period * 1000)) + " ms" : "—"));
+      lines.push(POSE.crashed ? "已坠毁" : (i.landed ? "已着陆" : "飞行中"));
+    }
+    var hh = lines.length * 16 + 10;
+    dRect(d, vw - 138, 8, 130, hh, "rgba(14,16,30,0.55)", 8);
+    for (var k = 0; k < lines.length; k++) {
+      var warn = LIVE && k === 3 && POSE.period > 0.09;
+      dText(d, vw - 128, 21 + k * 16, lines[k], warn ? "#ffb36b" : "#e8eaf6", 11, 500, "left", 116);
+    }
+    dHit(d, "telemetry", vw - 138, 8, 130, hh, "player-telemetry", "飞行读数", {"data-passive": "true", "data-period": str(int(Math.round(POSE.period * 1000))), "data-agl": i.agl.toFixed(2), "data-crashed": POSE.crashed ? "true" : "false", "data-landed": i.landed ? "true" : "false"});
+  }
+  if (SELTEXT !== "") {
+    var sw = text_width(SELTEXT, 13, 0) + 24;
+    dRect(d, 8, sh - 34, sw, 26, "rgba(14,16,30,0.72)", 6);
+    dStroke(d, 8, sh - 34, sw, 26, "#f6c31a", 6, 1);
+    dText(d, 20, sh - 21, SELTEXT, "#ffffff", 13, 600, "left", vw - 30);
+  }
+  d.c.push(["h", "player-selection", 8, sh - 34, Math.max(40, text_width(SELTEXT, 13, 0) + 24), 26, "选中部件", {"data-value": SELTEXT, "data-passive": "true"}]);
+  drawBar(d, view, vw, vh, sh, narrow, tiny);
+  if (LIVE) { drawRehearsal(d, view, vw, sh, narrow); }
+  if (MENU !== null && MENU.view === view) { drawMenu(d, vw, vh); }
+  return d;
+}
+
+function drawBar(d, view, vw, vh, sh, narrow, tiny) {
+  var y = vh - BAR;
+  dRect(d, 0, y, vw, BAR, "#171a2b", 0);
+  // 进度条
+  var tx = 10;
+  var tw = tiny ? 62 : 70;
+  if (FIELD === "time") { fieldDraw(d, TFIELD, tx, y + 6, tw, 22, true, "time", "player-time", "秒", ACCENT); }
+  else {
+    dRect(d, tx, y + 6, tw, 22, "rgba(255,255,255,0.08)", 5);
+    dText(d, tx + tw / 2, y + 17, fmtTime(POS), "#ffffff", 12, 600, "center", tw, true);
+    dHit(d, "time", tx, y + 6, tw, 22, "player-time", "当前时间，点击输入", {"data-value": POS.toFixed(3)});
+  }
+  var dx = vw - tw - 10;
+  dText(d, dx + tw / 2, y + 17, fmtTime(DUR), "#9ea4c6", 12, 500, "center", tw, true);
+  var sx = tx + tw + 8;
+  var swid = dx - sx - 8;
+  if (swid > 30) {
+    var frac = DUR > 0 ? Math.min(1, POS / DUR) : 0;
+    dRect(d, sx + 8, y + 15, swid - 16, 5, "rgba(255,255,255,0.16)", 2);
+    dRect(d, sx + 8, y + 15, (swid - 16) * frac, 5, LIVE ? "#ff7a5c" : ACCENT, 2);
+    dCircle(d, sx + 8 + (swid - 16) * frac, y + 17.5, 7, "#ffffff", null, 0);
+    dHit(d, "seek", sx, y + 6, swid, 22, "player-seek", "进度", {role: "slider", "data-value": POS.toFixed(3), "aria-valuemax": DUR.toFixed(3), "data-duration": DUR.toFixed(3)});
+  }
+  // 按钮
+  var by = y + 36;
+  var x = 8;
+  var bw = tiny ? 26 : 30;
+  if (STATE === "playing") { btn(d, view, "pause", x, by, bw + 4, "", "pause", "player-pause", {label: "暂停", active: true}); }
+  else { btn(d, view, "play", x, by, bw + 4, "", "play", "player-play", {label: "播放", primary: true, color: ACCENT}); }
+  x += bw + 7;
+  btn(d, view, "stop", x, by, bw, "", "stop", "player-stop", {label: "停止并回到开头"});
+  x += bw + 3;
+  btn(d, view, "replay", x, by, bw, "", "restart", "player-replay", {label: "重播"});
+  x += bw + 3;
+  btn(d, view, "step", x, by, bw, "", "step", "player-step", {label: "逐帧前进（30 帧/秒）"});
+  x += bw + 3;
+  btn(d, view, "loop", x, by, bw, "", "loop", "player-loop", {label: "循环", active: LOOP, attrs: {"aria-pressed": LOOP ? "true" : "false", "data-value": LOOP ? "true" : "false"}});
+  x += bw + 8;
+  btn(d, view, "rate", x, by, 46, str(RATE) + "×", null, "player-rate", {label: "播放速率", attrs: {"data-value": str(RATE)}});
+  x += 50;
+  var vname = VIEW.mode === "director" ? "演出" : (VIEW.mode === "follow" ? "跟随" : "环绕");
+  btn(d, view, "viewmode", x, by, narrow ? 46 : 62, narrow ? vname : vname + "镜头", null, "player-view", {label: "镜头", attrs: {"data-value": VIEW.mode}});
+  x += narrow ? 50 : 66;
+  if (!tiny) {
+    btn(d, view, "camreset", x, by, bw, "", "camera", "player-camera", {label: "复位镜头"});
+    x += bw + 3;
+  }
+  var right = vw - 8;
+  var rw = narrow ? 30 : 76;
+  right -= rw;
+  btn(d, view, "rehearse", right, by, rw, narrow ? "" : (LIVE ? "结束排演" : "飞行排演"), narrow ? "helicopter" : null, "rehearsal-start", {label: LIVE ? "结束排演" : "从当前位置开始飞行排演", active: LIVE, color: "#ff7a5c", primary: !LIVE && WORLD !== null, disabled: WORLD === null, attrs: {"aria-pressed": LIVE ? "true" : "false"}});
+  var pw = narrow ? 30 : 58;
+  right -= pw + 4;
+  btn(d, view, "project", right, by, pw, narrow ? "" : "投送", "cast", "window-project", {label: "投送到祖先桌面"});
+  var ow = narrow ? 30 : 58;
+  right -= ow + 4;
+  if (right > x - 4) { btn(d, view, "open", right, by, ow, narrow ? "" : "打开", "open", "player-open", {label: "打开场景或记录"}); }
+}
+
+function drawRehearsal(d, view, vw, sh, narrow) {
+  var y = sh;
+  dRect(d, 0, y, vw, RBAR, "#221a26", 0);
+  var x = 8;
+  var by = y + 4;
+  var sm = narrow ? 0.8 : 1;
+  btn(d, view, "mode", x, by, int(88 * sm), MODE, null, "rehearsal-mode", {label: "飞行目标", size: 12});
+  x += int(88 * sm) + 6;
+  if (!narrow) { dText(d, x, y + 18, "航向", "#d9c8d4", 12); x += 30; }
+  btn(d, view, "hl", x, by, 22, "‹", null, "rehearsal-turn-left", {label: "左转 30°"});
+  x += 24;
+  if (FIELD === "heading") { fieldDraw(d, HFIELD, x, by + 2, 44, 24, true, "heading", "rehearsal-heading", "度", ACCENT); }
+  else {
+    dRect(d, x, by + 2, 44, 24, "rgba(255,255,255,0.1)", 5);
+    dText(d, x + 22, by + 14, HEADING + "°", "#ffffff", 12, 600, "center", 40);
+    dHit(d, "heading", x, by + 2, 44, 24, "rehearsal-heading", "目标航向（度）", {"data-value": str(HEADING)});
+  }
+  x += 46;
+  btn(d, view, "hr", x, by, 22, "›", null, "rehearsal-turn-right", {label: "右转 30°"});
+  x += 28;
+  btn(d, view, "wind", x, by, int(96 * sm), narrow ? "风" : WINDNAME, null, "rehearsal-wind", {label: "风：" + WINDNAME, attrs: {"data-value": WINDNAME}, size: 12});
+  x += int(96 * sm) + 4;
+  btn(d, view, "fault", x, by, int(64 * sm), "故障", null, "rehearsal-fault", {label: "触发故障", danger: true});
+  x += int(64 * sm) + 4;
+  var cname = CTRL > 0 ? baseName(CTRLPATH) : "飞控已停";
+  btn(d, view, "controller", x, by, int(112 * sm), narrow ? "飞控" : cname, null, "rehearsal-controller", {label: "飞控程序", attrs: {"data-value": CTRLPATH, "data-running": CTRL > 0 ? "true" : "false"}, size: 12});
+  x += int(112 * sm) + 4;
+  if (x + 48 < vw) { btn(d, view, "save", vw - 56, by, 48, "保存", null, "rehearsal-save", {label: "保存排演记录", primary: true, color: "#e2673f"}); }
+}
+
+function drawMenu(d, vw, vh) {
+  var items = MENU.items;
+  var mw = 80;
+  for (var it of items) { mw = Math.max(mw, text_width(it.label, 13, 0) + 44); }
+  mw = Math.min(mw, vw - 16);
+  var mh = items.length * 26 + 10;
+  var x = Math.max(4, Math.min(MENU.x, vw - mw - 4));
+  var y = Math.max(4, Math.min(MENU.y - mh - 4, vh - mh - 4));
+  dShadow(d, x, y, mw, mh, 8, 16, "rgba(0,0,0,0.45)");
+  dRect(d, x, y, mw, mh, "#262a42", 8);
+  dHit(d, "menubg", x, y, mw, mh, null, "", null);
+  for (var i = 0; i < items.length; i++) {
+    var it2 = items[i];
+    var iy = y + 5 + i * 26;
+    if (HOVER === MENU.view + "|menu:" + i) { dRect(d, x + 4, iy, mw - 8, 25, "rgba(255,255,255,0.12)", 5); }
+    if (it2.checked === true) { dCircle(d, x + 14, iy + 13, 3.5, ACCENT, null, 0); }
+    dText(d, x + 26, iy + 13, it2.label, "#eef0fb", 13, 400, "left", mw - 32);
+    var attrs = {"data-value": has(it2, "value") ? it2.value : it2.id};
+    if (has(it2, "target")) { attrs["data-target-system-id"] = it2.target; }
+    dHit(d, "menu:" + i, x + 4, iy, mw - 8, 25, has(it2, "testid") ? it2.testid : "menu-item", it2.label, attrs);
+  }
+}
+
+function report() {
+  var now = sys("time").t;
+  var sig = STATE + "|" + POS.toFixed(2) + "|" + RATE + "|" + PATH + "|" + (POSE === null ? "" : POSE.t.toFixed(2));
+  if (sig === LASTREPORT || (now - REPORTAT < 120 && STATE === "playing")) { return; }
+  LASTREPORT = sig;
+  REPORTAT = now;
+  sys("up.async", "bench.report", {windowId: WIN, kind: "player", state: STATE, position: Math.round(POS * 1000) / 1000, duration: DUR, rate: RATE, scene: PATH, frameTime: POSE === null ? null : Math.round(POSE.t * 1000) / 1000});
+}

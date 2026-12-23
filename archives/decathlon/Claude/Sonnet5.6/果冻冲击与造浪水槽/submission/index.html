@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>果冻冲击与造浪水槽</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="icon" href="data:,">
+</head>
+<body class="loading">
+  <canvas id="view"></canvas>
+
+  <header class="hud title">
+    <div class="mark"></div>
+    <div>
+      <h1>果冻冲击 · 造浪水槽</h1>
+      <p id="subtitle">软体、刚体与液体的双向作用</p>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button data-scene="jelly" role="tab">重球冲击果冻</button>
+      <button data-scene="tank" role="tab">多密度球 · 造浪水槽</button>
+    </nav>
+  </header>
+
+  <aside class="hud panel" id="panel">
+    <section data-for="jelly">
+      <h2>三种冲击</h2>
+      <div class="row triple">
+        <button class="act" id="hit-center">正中<kbd>1</kbd></button>
+        <button class="act" id="hit-offset">偏心<kbd>2</kbd></button>
+        <button class="act" id="hit-multi">连续<kbd>3</kbd></button>
+      </div>
+      <h2>目标果冻</h2>
+      <div class="seg" id="target">
+        <button data-v="0"><i style="--c:#d4143a"></i>覆盆子方冻</button>
+        <button data-v="1"><i style="--c:#ff8c0a"></i>芒果布丁</button>
+        <button data-v="2"><i style="--c:#49c23a"></i>青柠冻柱</button>
+      </div>
+      <h2>重球</h2>
+      <div class="seg four" id="ball">
+        <button data-v="steel">钢球</button>
+        <button data-v="stone">花岗岩</button>
+        <button data-v="brass">黄铜</button>
+        <button data-v="iron">铸铁</button>
+      </div>
+      <label class="slider"><span>球的质量</span><output id="o-mass"></output><input type="range" id="mass" min="0.5" max="10" step="0.1"></label>
+      <label class="slider"><span>下落高度</span><output id="o-height"></output><input type="range" id="height" min="0.05" max="1.1" step="0.01"></label>
+      <h2>果冻材质</h2>
+      <label class="slider"><span>软硬</span><output id="o-softness"></output><input type="range" id="softness" min="0.55" max="1.9" step="0.05"></label>
+      <label class="slider"><span>结实程度</span><output id="o-toughness"></output><input type="range" id="toughness" min="0.45" max="2.2" step="0.05"></label>
+      <p class="hint">在台面或果冻上 <b>双击</b> 可在该处投下一颗球。</p>
+    </section>
+
+    <section data-for="tank">
+      <h2>小球与造浪</h2>
+      <div class="row">
+        <button class="act" id="release">投放小球<kbd>B</kbd></button>
+        <button class="act" id="wave">开始造浪<kbd>W</kbd></button>
+      </div>
+      <label class="slider"><span>造浪幅度</span><output id="o-amp"></output><input type="range" id="amp" min="0" max="1" step="0.02"></label>
+      <label class="slider"><span>造浪频率</span><output id="o-freq"></output><input type="range" id="freq" min="0.55" max="1.35" step="0.01"></label>
+      <h2>各组小球密度 <small>水 = 1.00</small></h2>
+      <div id="densities"></div>
+      <p class="hint">在水面上 <b>双击</b> 可在该处投下一颗球（轮流使用各组）。</p>
+    </section>
+  </aside>
+
+  <footer class="hud bar">
+    <div class="group">
+      <button id="pause" title="空格">暂停</button>
+      <button id="slow" title="S">慢放 1×</button>
+      <button id="reset" title="R">重置</button>
+      <button id="rerun" title="回车">重新运行</button>
+    </div>
+    <div class="group demos">
+      <span>演示</span>
+      <button data-demo="jelly-center">正中单击</button>
+      <button data-demo="jelly-multi">连击</button>
+      <button data-demo="jelly-offset">偏击</button>
+      <button data-demo="tank-full">风浪</button>
+    </div>
+    <div class="group">
+      <button id="sound" aria-pressed="false">声音：关</button>
+    </div>
+    <div class="progress"><i id="progress"></i></div>
+  </footer>
+
+  <div class="status hud" id="status"></div>
+  <div class="veil" id="veil"><div class="spinner"></div><p id="veil-text">正在准备场景…</p></div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,313 @@
+// 子系统进程管理器：预算、内存、存储与各进程用量；挂起、恢复、结束；
+// 进程配额、子系统份额；运行自定义程序并查看输出。
+import "/System/lib/app.ns";
+
+var DATA = null;
+var KIDS = [];
+var LASTAT = 0;
+var SEL = -1;
+var SCROLL = 0;
+var FOCUSF = "";
+var FIELDS = {};
+var EDITED = {};
+var LOGPID = 0;
+var LOG = [];
+var LOGNAME = "";
+var HIST = [];          // 最近若干步的总消耗
+var ROWH = 24;
+
+var STATE = {"ready": "就绪", "sleep": "睡眠", "recv": "等待消息", "reply": "等待回应", "suspended": "已挂起",
+  "running": "运行中", "paused": "已暂停", "compiling": "编译中", "exited": "已退出", "error": "错误", "stopped": "已停止"};
+var KIND = {"kernel": "内核", "wm": "系统程序", "app": "应用", "compiler": "编译器", "system": "子系统", "job": "任务"};
+
+function main(args) {
+  openWin("进程管理器", "tasks", "tasks", 790, 520);
+  FIELDS["budget"] = newField("");
+  FIELDS["memory"] = newField("");
+  FIELDS["storage"] = newField("");
+  FIELDS["quota"] = newField("");
+  FIELDS["run"] = newField("/Programs/sum.ns");
+  refresh();
+  runLoop(onMessage, draw, 400, idle);
+}
+
+function idle() {
+  var t = sys("time").t;
+  if (t - LASTAT >= 400 || t < LASTAT) { refresh(); }
+}
+
+function refresh() {
+  LASTAT = sys("time").t;
+  DATA = sys("proc.list");
+  KIDS = sys("child.list");
+  HIST.push(DATA.stepUsed);
+  if (HIST.length > 60) { HIST.shift(); }
+  if (!has(EDITED, "budget")) { fieldSet(FIELDS["budget"], str(DATA.config.budget)); }
+  if (!has(EDITED, "memory")) { fieldSet(FIELDS["memory"], str(int(DATA.config.memory / 1048576))); }
+  if (!has(EDITED, "storage")) { fieldSet(FIELDS["storage"], str(int(DATA.config.storage / 1048576))); }
+  for (var c of KIDS) {
+    var key = "grant:" + c.name;
+    if (FIELDS[key] === null) { FIELDS[key] = newField(str(c.cap)); FIELDS[key].attrs = {"data-target-system-id": c.name}; }
+    else if (!has(EDITED, key)) { fieldSet(FIELDS[key], str(c.cap)); }
+  }
+  DIRTY = true;
+}
+
+function selectedRow() {
+  for (var r of DATA.rows) { if (r.pid === SEL) { return r; } }
+  return null;
+}
+
+function applyField(id) {
+  var f = FIELDS[id];
+  var text = f.text.trim();
+  var v = num(text);
+  if (id === "run") { runPath(text, null); return; }
+  if (isNaN(v) || v < 0) { toast("数值无效", text, "error"); return; }
+  var r = true;
+  if (id === "budget") { r = sys("config.set", "budget", int(v)); }
+  else if (id === "memory") { r = sys("config.set", "memory", int(v * 1048576)); }
+  else if (id === "storage") { r = sys("config.set", "storage", int(v * 1048576)); }
+  else if (id === "quota") { if (SEL >= 0) { r = sys("proc.limit", SEL, {quota: int(v), mem: null}); } }
+  else if (id.startsWith("grant:")) {
+    var name = id.slice(6);
+    for (var c of KIDS) { if (c.name === name) { r = sys("child.ctl", c.key, "cap", int(v)); } }
+  }
+  if (r !== null && r !== true && r.err !== null) { toast("设置失败", r.err, "error"); }
+  else { toast("已应用", id.startsWith("grant:") ? "子系统份额 " + int(v) : "设置生效", "ok"); }
+  remove(EDITED, id);
+  refresh();
+}
+
+function runPath(path, args) {
+  var r = sys("spawn", path, args, true);
+  if (type(r) !== "number") { toast("无法运行", r.err, "error"); return 0; }
+  SEL = r;
+  LOGPID = r;
+  LOGNAME = baseName(path) + " (pid " + r + ")";
+  LOG = [];
+  refresh();
+  return r;
+}
+
+function runDemo() {
+  var rx = sys("spawn", "/Programs/recv.ns", null, true);
+  if (type(rx) !== "number") { toast("无法运行", rx.err, "error"); return; }
+  SEL = rx;
+  LOGPID = rx;
+  LOGNAME = "recv.ns (pid " + rx + ")";
+  LOG = [];
+  sys("spawn", "/Programs/send.ns", {to: rx}, false);
+  refresh();
+}
+
+function showLog(pid, name) {
+  LOGPID = pid;
+  LOGNAME = name + " (pid " + pid + ")";
+  LOG = sys("watch", pid);
+  if (LOG === null) { LOG = []; }
+  LOG = LOG.slice(0);
+}
+
+function onMessage(m) {
+  var d = m.data;
+  if (m.from === 0) {
+    if (d.type === "out") {
+      if (d.pid === LOGPID) { LOG.push(d.line); if (LOG.length > 80) { LOG.shift(); } DIRTY = true; }
+    } else if (d.type === "exit") {
+      if (d.pid === LOGPID) { LOG.push(d.error === null ? "（进程结束）" : "错误：" + d.error); DIRTY = true; }
+    } else if (d.type === "restored") { DIRTY = true; }
+    return;
+  }
+  if (baseMessage(m, null)) { return; }
+  if (d.type === "key" && d.kind === "keydown") { onKey(d); }
+  else if (d.type === "text") { if (FOCUSF !== "") { fieldInsert(FIELDS[FOCUSF], d.text); EDITED[FOCUSF] = true; DIRTY = true; } }
+  else if (d.type === "pointer") { onPointer(d); }
+}
+
+function onKey(ev) {
+  if (FOCUSF !== "") {
+    if (ev.key === "Enter") { var f = FOCUSF; FOCUSF = ""; applyField(f); }
+    else if (ev.key === "Escape") { remove(EDITED, FOCUSF); FOCUSF = ""; refresh(); }
+    else if (fieldKey(FIELDS[FOCUSF], ev)) { EDITED[FOCUSF] = true; }
+    DIRTY = true;
+    return;
+  }
+  if (ev.key === "Delete" && SEL > 0) { sys("kill", SEL); refresh(); }
+  else if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+    var rows = DATA.rows;
+    var i = 0;
+    for (var k = 0; k < rows.length; k++) { if (rows[k].pid === SEL) { i = k; } }
+    i = clamp(i + (ev.key === "ArrowDown" ? 1 : -1), 0, rows.length - 1);
+    SEL = rows[i].pid;
+    DIRTY = true;
+  }
+}
+
+function onPointer(ev) {
+  trackHover(ev);
+  if (ev.kind === "wheel") { SCROLL = Math.max(0, SCROLL + (ev.dy > 0 ? 1 : -1)); DIRTY = true; return; }
+  if (ev.kind !== "down") { return; }
+  var h = hitTest(D, ev.x, ev.y);
+  var id = h === null ? "" : h.id;
+  if (id.startsWith("field:")) {
+    FOCUSF = id.slice(6);
+    fieldClick(FIELDS[FOCUSF], ev.x - h.x - 8);
+    FIELDS[FOCUSF].sel = 0;
+    FIELDS[FOCUSF].cur = len(FIELDS[FOCUSF].text);
+  } else {
+    FOCUSF = "";
+    if (id.startsWith("row:")) {
+      SEL = int(num(id.slice(4)));
+      var r = selectedRow();
+      if (r !== null) { fieldSet(FIELDS["quota"], str(r.quota)); if (r.pid > 0) { showLog(r.pid, r.name); } }
+    }
+    else if (id.startsWith("apply:")) { applyField(id.slice(6)); }
+    else if (id === "suspend") { sys("suspend", SEL); refresh(); }
+    else if (id === "resume") { sys("resume", SEL); refresh(); }
+    else if (id === "end") {
+      var rr = sys("kill", SEL);
+      if (rr !== null && rr !== true && rr.err !== null) { toast("无法结束", rr.err, "error"); }
+      SEL = -1;
+      refresh();
+    }
+    else if (id === "run") { runPath(FIELDS["run"].text.trim(), null); }
+    else if (id === "preset:sum") { runPath("/Programs/sum.ns", null); }
+    else if (id === "preset:spin") { runPath("/Programs/spin.ns", null); }
+    else if (id === "preset:msg") { runDemo(); }
+    else if (id.startsWith("cpause:")) { sys("child.ctl", id.slice(7), "pause"); refresh(); }
+    else if (id.startsWith("cresume:")) { sys("child.ctl", id.slice(8), "resume"); refresh(); }
+  }
+  DIRTY = true;
+}
+
+// ———— 绘制 ————
+function card(d, x, y, w, title, used, limit, fmtFn, fid, testid, unit) {
+  dRect(d, x, y, w, 66, "#ffffff", 8);
+  dStroke(d, x, y, w, 66, THEME.line, 8, 1);
+  dText(d, x + 10, y + 14, title, THEME.dim, 12, 600);
+  var frac = limit > 0 ? Math.min(1, used / limit) : 0;
+  dText(d, x + w - 10, y + 14, fmtFn(used) + " / " + fmtFn(limit), THEME.text, 12, 500, "right", w - 90);
+  dRect(d, x + 10, y + 26, w - 20, 6, "#eceef5", 3);
+  dRect(d, x + 10, y + 26, (w - 20) * frac, 6, frac > 0.9 ? THEME.warn : ACCENT, 3);
+  dText(d, x + 10, y + 49, "上限", THEME.dim, 12);
+  var fw = w - 96 - (unit === "" ? 0 : 24);
+  fieldDraw(d, FIELDS[fid], x + 42, y + 38, fw, 22, FOCUSF === fid, "field:" + fid, testid, "上限", ACCENT);
+  if (unit !== "") { dText(d, x + 46 + fw, y + 49, unit, THEME.dim, 12); }
+  dButton(d, "apply:" + fid, x + w - 48, y + 38, 40, 22, "应用", {testid: testid + "-apply", size: 12, hover: HOVER});
+}
+
+function draw() {
+  var d = dNew();
+  dRect(d, 0, 0, W, H, THEME.paper, 0);
+  if (DATA === null) { return d; }
+  var cfg = DATA.config;
+  var cw = int((W - 32) / 3);
+  card(d, 8, 8, cw, "每逻辑步指令预算", DATA.stepUsed, Math.min(cfg.budget, DATA.grant), fmtNum, "budget", "tasks-budget", "");
+  card(d, 16 + cw, 8, cw, "内存", DATA.memory, Math.min(cfg.memory, DATA.memoryLimit === null ? cfg.memory : DATA.memoryLimit), fmtBytes, "memory", "tasks-memory", "MB");
+  card(d, 24 + 2 * cw, 8, cw, "存储", DATA.storage, DATA.storageQuota, fmtBytes, "storage", "tasks-storage", "MB");
+  dText(d, 10, 84, "上级授予 " + fmtNum(DATA.grant) + " 指令/步 · 虚拟时间第 " + DATA.step + " 步", THEME.dim, 11, 400, "left", W - 200);
+  for (var i = 0; i < HIST.length; i++) {
+    var hh = DATA.grant > 0 ? Math.max(1, 12 * HIST[i] / DATA.grant) : 1;
+    dRect(d, W - 8 - (HIST.length - i) * 3, 90 - hh, 2, hh, alpha(ACCENT, 0.6), 0);
+  }
+  var y = 96;
+  var bottom = drawProcs(d, y);
+  drawKids(d, bottom);
+  return d;
+}
+
+function drawProcs(d, y) {
+  var cols = [["进程", 0.20], ["类型", 0.09], ["状态", 0.09], ["本步", 0.09], ["累计", 0.10], ["内存", 0.11], ["剩余工作", 0.13], ["配额/步", 0.10], ["消息", 0.09]];
+  var tw = W - 16;
+  dRect(d, 8, y, tw, 22, "#e9ebf4", 6);
+  var x = 8;
+  for (var c of cols) { dText(d, x + 8, y + 11, c[0], THEME.dim, 11, 600); x += tw * c[1]; }
+  y += 24;
+  var lower = KIDS.length > 0 ? Math.min(3, KIDS.length) * 30 + 26 : 0;
+  var areaH = Math.max(72, H - y - lower - 150);
+  var vis = int(areaH / ROWH);
+  SCROLL = clamp(SCROLL, 0, Math.max(0, DATA.rows.length - vis));
+  dClip(d, 8, y, tw, vis * ROWH);
+  for (var i = SCROLL; i < DATA.rows.length && i < SCROLL + vis; i++) {
+    var r = DATA.rows[i];
+    var ry = y + (i - SCROLL) * ROWH;
+    var sel = r.pid === SEL;
+    dRect(d, 8, ry, tw, ROWH - 1, sel ? alpha(ACCENT, 0.16) : (HOVER === "row:" + r.pid ? "#f0f1fa" : "#ffffff"), 4);
+    var custom = r.path !== null && r.path !== "" && r.path.startsWith("/Programs/");
+    var rem = "—";
+    if (r.progress !== null) { rem = "剩 " + (Math.max(0, 1 - num(r.progress)) * 100).toFixed(0) + "%"; }
+    else if (r.pending !== null && r.pending > 0) { rem = fmtNum(r.pending) + " 指令"; }
+    var name = r.pid === 0 ? "内核（本系统）" : r.pid + " · " + r.name;
+    var vals = [name, custom ? "自定义程序" : KIND[r.kind], STATE[r.state], fmtNum(r.last), fmtNum(r.total), fmtBytes(r.mem), rem,
+      r.quota > 0 ? fmtNum(r.quota) : "不限", r.msgs === null ? "0" : str(r.msgs)];
+    var xx = 8;
+    for (var k = 0; k < cols.length; k++) {
+      var color = k === 2 && r.state === "error" ? THEME.bad : (k === 2 && (r.state === "suspended" || r.state === "paused") ? THEME.warn : THEME.text);
+      dText(d, xx + 8, ry + ROWH / 2, vals[k], color, 12, k === 0 ? 600 : 400, "left", tw * cols[k][1] - 10);
+      xx += tw * cols[k][1];
+    }
+    dHit(d, "row:" + r.pid, 8, ry, tw, ROWH - 1, "tasks-row", name, {"data-pid": str(r.pid), "data-state": r.state, "data-name": r.name, "aria-selected": sel ? "true" : "false"});
+  }
+  dUnclip(d);
+  dScrollbar(d, W - 9, y, vis * ROWH, DATA.rows.length, vis, SCROLL);
+  y += vis * ROWH + 6;
+  var s = selectedRow();
+  var can = s !== null && s.pid > 0;
+  dButton(d, "suspend", 8, y, 62, 26, "挂起", {testid: "tasks-suspend", icon: "pause", hover: HOVER, disabled: !can || s.state === "suspended"});
+  dButton(d, "resume", 74, y, 62, 26, "恢复", {testid: "tasks-resume", icon: "play", hover: HOVER, disabled: !can || (s.state !== "suspended" && s.state !== "paused")});
+  dButton(d, "end", 140, y, 62, 26, "结束", {testid: "tasks-end", icon: "close", danger: true, hover: HOVER, disabled: !can || s.kind === "wm"});
+  dText(d, 214, y + 13, "进程配额", THEME.dim, 12);
+  fieldDraw(d, FIELDS["quota"], 272, y + 2, 90, 22, FOCUSF === "quota", "field:quota", "tasks-proc-quota", "0=不限", ACCENT);
+  dButton(d, "apply:quota", 366, y + 2, 40, 22, "应用", {testid: "tasks-proc-quota-apply", size: 12, hover: HOVER, disabled: !can});
+  var rx = 416;
+  if (W - rx > 260) {
+    fieldDraw(d, FIELDS["run"], rx, y + 2, W - rx - 62, 22, FOCUSF === "run", "field:run", "tasks-run-path", "程序路径", ACCENT);
+    dButton(d, "run", W - 58, y, 50, 26, "运行", {testid: "tasks-run", primary: true, color: ACCENT, size: 12, hover: HOVER});
+  }
+  y += 32;
+  dText(d, 8, y + 12, "预置程序", THEME.dim, 12);
+  dButton(d, "preset:sum", 70, y, 66, 24, "累加", {testid: "tasks-preset-sum", size: 12, hover: HOVER});
+  dButton(d, "preset:msg", 140, y, 76, 24, "收发消息", {testid: "tasks-preset-messages", size: 12, hover: HOVER});
+  dButton(d, "preset:spin", 220, y, 76, 24, "持续计算", {testid: "tasks-preset-spin", size: 12, hover: HOVER});
+  y += 30;
+  var logH = 62;
+  dRect(d, 8, y, W - 16, logH, "#1d2133", 6);
+  if (LOGPID > 0) {
+    dText(d, 16, y + 11, LOGNAME + " 的输出", "#8f96bd", 11, 600);
+    var from = Math.max(0, LOG.length - 3);
+    for (var j = from; j < LOG.length; j++) {
+      var col = LOG[j].startsWith("错误") ? "#ff9d9d" : "#e3e6f8";
+      dText(d, 16, y + 27 + (j - from) * 14, LOG[j], col, 11, 400, "left", W - 36, true);
+    }
+    d.c.push(["h", "tasks-output", 8, y, W - 16, logH, "进程输出", {"data-passive": "true", "data-value": LOG.slice(Math.max(0, LOG.length - 30)).join("\n")}]);
+  } else {
+    dText(d, 16, y + logH / 2, "选中一个进程查看它的输出", "#8f96bd", 12);
+  }
+  return y + logH + 6;
+}
+
+function drawKids(d, y) {
+  if (KIDS.length === 0) { return; }
+  dText(d, 8, y + 10, "直属子系统（份额为每步最多可用指令；内核与内部用量分列）", THEME.dim, 11, 600);
+  y += 20;
+  for (var i = 0; i < KIDS.length; i++) {
+    var c = KIDS[i];
+    if (y + 28 > H) { break; }
+    var row = null;
+    for (var r of DATA.rows) { if (r.kind === "system" && r.key === c.key) { row = r; } }
+    dRect(d, 8, y, W - 16, 28, "#ffffff", 6);
+    dText(d, 16, y + 14, c.name, THEME.text, 12, 700);
+    dText(d, 90, y + 14, STATE[c.state], c.state === "error" ? THEME.bad : (c.state === "paused" ? THEME.warn : THEME.dim), 12);
+    if (row !== null) {
+      dText(d, 150, y + 14, "内核 " + fmtNum(row.self) + " · 内部 " + fmtNum(row.inner) + " · 内存 " + fmtBytes(row.mem), THEME.dim, 11, 400, "left", W - 420);
+    }
+    dText(d, W - 262, y + 14, "份额", THEME.dim, 12);
+    var fid = "grant:" + c.name;
+    fieldDraw(d, FIELDS[fid], W - 232, y + 3, 90, 22, FOCUSF === fid, "field:" + fid, "tasks-grant", "份额", ACCENT);
+    dButton(d, "apply:" + fid, W - 138, y + 3, 40, 22, "应用", {testid: "tasks-grant-apply", size: 12, hover: HOVER, attrs: {"data-target-system-id": c.name}});
+    if (c.state === "paused") { dButton(d, "cresume:" + c.key, W - 92, y + 3, 78, 22, "继续", {testid: "system-resume", icon: "play", size: 12, hover: HOVER, attrs: {"data-target-system-id": c.name}}); }
+    else { dButton(d, "cpause:" + c.key, W - 92, y + 3, 78, 22, "暂停", {testid: "system-pause", icon: "pause", size: 12, hover: HOVER, attrs: {"data-target-system-id": c.name}, disabled: c.state !== "running"}); }
+    y += 30;
+  }
+}

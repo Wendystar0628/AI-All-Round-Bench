@@ -1,0 +1,20 @@
+// 环境特效进程：按时序进程转来的飞行状态生成尘土、烟火、闪光与草叶受风。
+import "/System/lib/fxsim.ns";
+
+function main(args) {
+  var owner = args.owner;
+  sys("watch", owner);
+  while (true) {
+    var m = sys("recv");
+    if (m === null) { continue; }
+    var d = m.data;
+    if (m.from === 0) {
+      if (d.type === "exit" && d.pid === owner) { sys("exit"); }
+      continue;
+    }
+    if (d.op === "fx") {
+      var out = effectsFor(d);
+      sys("send", owner, {op: "fx", seq: d.seq, t: d.t, fx: out});
+    }
+  }
+}

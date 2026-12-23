@@ -1,0 +1,230 @@
+// 子系统界面库：主题、二维绘制列表、点击区域、文本框、列表。
+// 绘制列表是可复制的数据，经 present 提交给显示设备；点击区域同时携带自动化标识。
+import "/System/lib/icons.ns";
+
+var THEME = {
+  ink: "#1b1f30", ink2: "#2a3048", paper: "#f5f6fa", card: "#ffffff", line: "#dfe2ec",
+  text: "#1d2233", dim: "#6c7389", faint: "#a3a9bb", white: "#ffffff",
+  good: "#1f9d6b", warn: "#c97a12", bad: "#d2434f", sel: "#e4e0fb"
+};
+
+// 每一层系统有自己的强调色，便于辨认归属
+var LEVEL_COLORS = ["#149c86", "#7656e8", "#d27d1f", "#cf3f6e", "#2f7fd0", "#4f9a2a"];
+function levelColor(level) { return LEVEL_COLORS[level % LEVEL_COLORS.length]; }
+
+function alpha(hex, a) {
+  var r = parseInt(hex.slice(1, 3), 16);
+  var g = parseInt(hex.slice(3, 5), 16);
+  var b = parseInt(hex.slice(5, 7), 16);
+  return "rgba(" + r + "," + g + "," + b + "," + a + ")";
+}
+
+function dNew() { return {c: [], hits: []}; }
+function dRect(d, x, y, w, h, fill, r) { d.c.push(["r", x, y, w, h, fill, r === null ? 0 : r]); }
+function dStroke(d, x, y, w, h, color, r, lw) { d.c.push(["s", x, y, w, h, color, r === null ? 0 : r, lw === null ? 1 : lw]); }
+function dGrad(d, x, y, w, h, c1, c2, horizontal, r) { d.c.push(["g", x, y, w, h, c1, c2, horizontal === true, r === null ? 0 : r]); }
+function dShadow(d, x, y, w, h, r, blur, color) { d.c.push(["sh", x, y, w, h, r, blur, color]); }
+function dText(d, x, y, s, color, size, weight, align, maxw, mono) {
+  d.c.push(["t", x, y, str(s), color === null ? THEME.text : color, size === null ? 13 : size,
+    weight === null ? 400 : weight, align === null ? "left" : align, maxw === null ? 0 : maxw, mono === true]);
+}
+function dLine(d, x1, y1, x2, y2, color, lw) { d.c.push(["l", x1, y1, x2, y2, color, lw === null ? 1 : lw]); }
+function dCircle(d, cx, cy, r, fill, stroke, lw) { d.c.push(["c", cx, cy, r, fill, stroke, lw === null ? 1 : lw]); }
+function dPoly(d, pts, fill, stroke, lw, close) { d.c.push(["p", pts, fill, stroke, lw === null ? 1 : lw, close === true]); }
+function dIcon(d, name, x, y, size, color) {
+  var path = ICONS[name];
+  if (path === null) { path = ICONS["file"]; }
+  d.c.push(["i", path, x, y, size, color === null ? THEME.text : color]);
+}
+function dClip(d, x, y, w, h) { d.c.push(["clip", x, y, w, h]); }
+function dUnclip(d) { d.c.push(["unclip"]); }
+
+// 点击区域：id 供程序分发；testid 与属性供自动化与辅助访问
+function dHit(d, id, x, y, w, h, testid, label, attrs) {
+  d.hits.push({id: id, x: x, y: y, w: w, h: h});
+  if (testid !== null) { d.c.push(["h", testid, x, y, w, h, label === null ? testid : label, attrs]); }
+}
+function hitTest(d, x, y) {
+  if (d === null) { return null; }
+  for (var i = d.hits.length - 1; i >= 0; i--) {
+    var h = d.hits[i];
+    if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) { return h; }
+  }
+  return null;
+}
+
+// 按钮。o = {testid, icon, primary, danger, disabled, active, attrs, hover, color, label}
+function dButton(d, id, x, y, w, h, label, o) {
+  if (o === null) { o = {}; }
+  var bg = "#eef0f6";
+  var fg = THEME.text;
+  if (o.primary === true) { bg = o.color === null ? "#5b46d6" : o.color; fg = "#ffffff"; }
+  if (o.danger === true) { bg = "#fbe7e9"; fg = THEME.bad; }
+  if (o.active === true) { bg = o.color === null ? "#ded8fb" : alpha(o.color, 0.18); }
+  if (o.dark === true) { bg = "rgba(255,255,255,0.09)"; fg = "#e9ebf5"; if (o.active === true) { bg = "rgba(255,255,255,0.24)"; } }
+  if (o.disabled === true) { fg = o.dark === true ? "#6f7590" : THEME.faint; }
+  dRect(d, x, y, w, h, bg, 6);
+  if (o.hover === id && o.disabled !== true) { dRect(d, x, y, w, h, o.primary === true ? "rgba(255,255,255,0.16)" : "rgba(90,100,160,0.14)", 6); }
+  var tx = x + w / 2;
+  if (o.icon !== null) {
+    var isize = Math.min(16, h - 8);
+    if (label === null || label === "") {
+      dIcon(d, o.icon, x + (w - isize) / 2, y + (h - isize) / 2, isize, fg);
+    } else {
+      var tw = text_width(label, 13, 0);
+      var sx = x + (w - tw - isize - 5) / 2;
+      dIcon(d, o.icon, sx, y + (h - isize) / 2, isize, fg);
+      dText(d, sx + isize + 5, y + h / 2, label, fg, 13, 500, "left", w - isize - 10);
+    }
+  } else {
+    dText(d, tx, y + h / 2, label, fg, o.size === null ? 13 : o.size, 500, "center", w - 6);
+  }
+  if (o.disabled !== true) { dHit(d, id, x, y, w, h, o.testid, o.label === null ? label : o.label, o.attrs); }
+  else if (o.testid !== null) { d.c.push(["h", o.testid, x, y, w, h, o.label === null ? label : o.label, {"aria-disabled": "true"}]); }
+}
+
+// ———— 单行文本框 ————
+function newField(text) { return {text: str(text), cur: len(str(text)), sel: -1}; }
+function fieldSet(f, text) { f.text = str(text); f.cur = len(f.text); f.sel = -1; }
+function fieldSelRange(f) {
+  if (f.sel < 0 || f.sel === f.cur) { return null; }
+  return [Math.min(f.sel, f.cur), Math.max(f.sel, f.cur)];
+}
+function fieldDeleteSel(f) {
+  var r = fieldSelRange(f);
+  if (r === null) { return false; }
+  f.text = f.text.slice(0, r[0]) + f.text.slice(r[1]);
+  f.cur = r[0];
+  f.sel = -1;
+  return true;
+}
+function fieldInsert(f, s) {
+  fieldDeleteSel(f);
+  f.text = f.text.slice(0, f.cur) + s + f.text.slice(f.cur);
+  f.cur += len(s);
+}
+// 返回 true 表示内容或光标变化
+function fieldKey(f, ev) {
+  var k = ev.key;
+  if (ev.ctrl === true && (k === "a" || k === "A")) { f.sel = 0; f.cur = len(f.text); return true; }
+  if (ev.ctrl === true && (k === "c" || k === "C" || k === "x" || k === "X")) {
+    var r = fieldSelRange(f);
+    if (r !== null) { sys("clip.set", f.text.slice(r[0], r[1])); if (k === "x" || k === "X") { fieldDeleteSel(f); } }
+    return true;
+  }
+  if (ev.ctrl === true && (k === "v" || k === "V")) { fieldInsert(f, str(sys("clip.get")).replace("\n", " ")); return true; }
+  if (k === "Backspace") {
+    if (!fieldDeleteSel(f) && f.cur > 0) { f.text = f.text.slice(0, f.cur - 1) + f.text.slice(f.cur); f.cur -= 1; }
+    return true;
+  }
+  if (k === "Delete") {
+    if (!fieldDeleteSel(f)) { f.text = f.text.slice(0, f.cur) + f.text.slice(f.cur + 1); }
+    return true;
+  }
+  var nc = -1;
+  if (k === "ArrowLeft") { nc = Math.max(0, f.cur - 1); }
+  else if (k === "ArrowRight") { nc = Math.min(len(f.text), f.cur + 1); }
+  else if (k === "Home") { nc = 0; }
+  else if (k === "End") { nc = len(f.text); }
+  if (nc >= 0) {
+    if (ev.shift === true) { if (f.sel < 0) { f.sel = f.cur; } }
+    else { f.sel = -1; }
+    f.cur = nc;
+    return true;
+  }
+  return false;
+}
+function fieldDraw(d, f, x, y, w, h, focused, id, testid, placeholder, accent) {
+  dRect(d, x, y, w, h, "#ffffff", 6);
+  dStroke(d, x, y, w, h, focused ? accent : THEME.line, 6, focused ? 1.5 : 1);
+  dClip(d, x + 6, y, w - 12, h);
+  var pre = text_width(f.text.slice(0, f.cur), 13, 0);
+  var off = 0;
+  if (pre > w - 20) { off = pre - (w - 20); }
+  var r = fieldSelRange(f);
+  if (focused && r !== null) {
+    var a = text_width(f.text.slice(0, r[0]), 13, 0);
+    var b = text_width(f.text.slice(0, r[1]), 13, 0);
+    dRect(d, x + 8 + a - off, y + 5, b - a, h - 10, "#d5ccfa", 2);
+  }
+  if (f.text === "" && placeholder !== null) { dText(d, x + 8, y + h / 2, placeholder, THEME.faint, 13); }
+  else { dText(d, x + 8 - off, y + h / 2, f.text, THEME.text, 13); }
+  if (focused) { dRect(d, x + 8 + pre - off, y + 6, 1.4, h - 12, THEME.text, 0); }
+  dUnclip(d);
+  var attrs = {role: "textbox", "data-value": f.text};
+  if (f.attrs !== null) { for (var k of keys(f.attrs)) { attrs[k] = f.attrs[k]; } }
+  dHit(d, id, x, y, w, h, testid, placeholder, attrs);
+}
+// 点击文本框时按位置放置光标
+function fieldClick(f, localX) {
+  var best = 0;
+  var bd = 1e9;
+  for (var i = 0; i <= len(f.text); i++) {
+    var dist = Math.abs(text_width(f.text.slice(0, i), 13, 0) - localX);
+    if (dist < bd) { bd = dist; best = i; }
+  }
+  f.cur = best;
+  f.sel = -1;
+}
+
+// 垂直滚动条
+function dScrollbar(d, x, y, h, total, view, scroll) {
+  if (total <= view) { return; }
+  var th = Math.max(24, h * view / total);
+  var ty = y + (h - th) * scroll / (total - view);
+  dRect(d, x, y, 8, h, "rgba(0,0,0,0.04)", 4);
+  dRect(d, x + 1, ty, 6, th, "rgba(60,70,110,0.35)", 3);
+}
+function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+function fmtBytes(n) {
+  if (n === null) { return "—"; }
+  if (n < 1024) { return str(int(n)) + " B"; }
+  if (n < 1048576) { return (n / 1024).toFixed(1) + " KB"; }
+  return (n / 1048576).toFixed(1) + " MB";
+}
+function fmtNum(n) {
+  if (n === null) { return "—"; }
+  if (n < 10000) { return str(int(n)); }
+  if (n < 10000000) { return (n / 1000).toFixed(1) + "k"; }
+  return (n / 1000000).toFixed(1) + "M";
+}
+function pad2(n) { return n < 10 ? "0" + n : str(n); }
+// 虚拟时间（毫秒，本地时区）→ 时钟与日期
+function clockText(ms) {
+  var s = Math.floor(ms / 1000);
+  return pad2(Math.floor(s / 3600) % 24) + ":" + pad2(Math.floor(s / 60) % 60) + ":" + pad2(s % 60);
+}
+function dateText(ms) {
+  var z = Math.floor(ms / 86400000) + 719468;
+  var era = Math.floor(z / 146097);
+  var doe = z - era * 146097;
+  var yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  var y = yoe + era * 400;
+  var doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  var mp = Math.floor((5 * doy + 2) / 153);
+  var day = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  var m = mp < 10 ? mp + 3 : mp - 9;
+  return str(m <= 2 ? y + 1 : y) + "/" + pad2(m) + "/" + pad2(day);
+}
+function baseName(path) { return path.slice(path.lastIndexOf("/") + 1); }
+function parentPath(path) {
+  var i = path.lastIndexOf("/");
+  return i <= 0 ? "/" : path.slice(0, i);
+}
+function joinPath(dir, name) { return dir === "/" ? "/" + name : dir + "/" + name; }
+function extName(path) {
+  var n = baseName(path);
+  var i = n.lastIndexOf(".");
+  return i < 0 ? "" : n.slice(i + 1).toLowerCase();
+}
+function iconForPath(path, isDirectory) {
+  if (isDirectory) { return "folder"; }
+  var e = extName(path);
+  if (e === "ns") { return "code"; }
+  if (e === "scene") { return "helicopter"; }
+  if (e === "sheet") { return "charts"; }
+  if (e === "snap") { return "snapshot"; }
+  if (e === "txt" || e === "md" || e === "json") { return "text"; }
+  return "file";
+}

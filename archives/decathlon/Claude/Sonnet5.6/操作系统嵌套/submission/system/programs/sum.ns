@@ -1,0 +1,19 @@
+// 预置程序：累加。每累加一小段就报告进度，并让虚拟时间推进一点。
+// args = {to: 上限}
+function main(args) {
+  var to = args !== null && args.to !== null ? args.to : 200000;
+  var total = 0;
+  var i = 0;
+  while (i < to) {
+    var end = Math.min(to, i + 2000);
+    while (i < end) {
+      i += 1;
+      total += i;
+    }
+    sys("progress", i / to);
+    if (i % 20000 === 0) { sys("log", "已累加到 " + i + "，当前和 " + total); }
+    sys("sleep", 100);
+  }
+  sys("log", "完成：1 + 2 + … + " + to + " = " + total);
+  return total;
+}
