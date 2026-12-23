@@ -1,0 +1,21 @@
+// 观景点：t 环绕中心，p 初始机位，fov 视角，tilt 抬头角(度，让环绕中心落在画面偏下处)，r 缩放范围，el 仰角范围，yaw 可转角度(以初始方位为中心，缺省为整圈)，pan 平移半径，ev 这一处的大事件
+export const VIEWS = [
+  { id: 'all', icon: 'map', name: '全景', t: [-6, 6, -4], p: [78, 98, 262], fov: 44, tilt: 4.9, r: [70, 420], el: [9, 78], pan: 70 },
+  { id: 'gate', icon: 'gate', name: '入口大门与广场', t: [-1, 5.5, 101], p: [21, 16, 150], fov: 48, tilt: 3, r: [14, 110], el: [3, 76], pan: 24, ev: 'fountain' },
+  { id: 'wave', icon: 'wave', name: '超级造浪池与沙滩', t: [0, 0, 18], p: [-31, 15, 74], fov: 50, tilt: 4, r: [14, 110], el: [3, 76], pan: 30, ev: 'wave' },
+  { id: 'river', icon: 'river', name: '漂流河 · 瀑布帘与隧道', t: [-52, 2.4, -26], p: [-30.5, 8.6, -14.5], fov: 50, tilt: 2, r: [6, 60], el: [2, 72], pan: 14 },
+  { id: 'arch', icon: 'drop', name: '漂流河 · 喷水拱门', t: [33, 1.4, 65], p: [9, 6.8, 62.5], fov: 48, tilt: 2, r: [8, 70], el: [3, 72], pan: 18 },
+  { id: 'tower', icon: 'tower', name: '晴空塔与滑道山', t: [1, 25, -86], p: [36, 18, -6], fov: 54, tilt: 0, r: [24, 150], el: [-8, 72], pan: 26 },
+  { id: 'speed', icon: 'speed', name: '垂直高速滑道与发射舱', t: [-1.2, 36, -89], p: [-11, 38.5, -65], fov: 52, tilt: 1, r: [6, 90], el: [-38, 70], pan: 12, ev: 'speed' },
+  { id: 'loop', icon: 'loop', name: '回环滑道与双螺旋管道', t: [4, 17, -80], p: [9, 27, 8], fov: 54, tilt: 2, r: [22, 130], el: [-4, 72], pan: 42 },
+  { id: 'race', icon: 'race', name: '彩虹竞速滑道', t: [7, 9, -60], p: [27.5, 15, -20], fov: 50, tilt: 4, r: [10, 90], el: [2, 72], pan: 20, ev: 'race' },
+  { id: 'extreme', icon: 'funnel', name: '极限滑道区：漏斗、巨碗、U 型滑板', t: [-112, 11, -74], p: [-88, 33, -15], fov: 50, tilt: 2, r: [14, 110], el: [2, 74], pan: 30 },
+  { id: 'family', icon: 'family', name: '家庭滑道区与家庭筏滑道', t: [96, 7, -66], p: [80, 25, -16], fov: 50, tilt: 2, r: [12, 100], el: [2, 74], pan: 26 },
+  { id: 'coaster', icon: 'coaster', name: '水上过山车', t: [139, 9, -52], p: [172, 29, 0], fov: 50, tilt: 2, r: [14, 110], el: [3, 74], pan: 34 },
+  { id: 'surf', icon: 'surf', name: '冲浪模拟器', t: [105, 2, 32], p: [91, 11.5, 62], fov: 48, tilt: 2, r: [8, 80], el: [3, 74], pan: 16 },
+  { id: 'castle', icon: 'castle', name: '戏水城堡与大水桶', t: [-116, 8.5, 97], p: [-96.5, 14.5, 121.5], fov: 51, tilt: 1, r: [9, 80], el: [2, 74], pan: 20, ev: 'bucket' },
+  { id: 'activity', icon: 'lily', name: '活动池与浮板跳跳', t: [-105, 1, 33], p: [-90, 12.5, 61], fov: 48, tilt: 2, r: [8, 80], el: [3, 74], pan: 20 },
+  { id: 'spa', icon: 'spa', name: '温泉休闲池与私人凉亭', t: [-111, 1.5, -8], p: [-126, 12, 13], fov: 50, tilt: 2, r: [7, 70], el: [3, 74], pan: 16 },
+  { id: 'food', icon: 'ice', name: '餐饮街', t: [95.5, 3, 97], p: [109.5, 17, 125], fov: 48, tilt: 2, r: [9, 80], el: [3, 74], pan: 18 },
+  { id: 'top', icon: 'star', name: '塔顶俯瞰', t: [0, 4, -4], p: [9, 66, -88], fov: 58, tilt: 4, r: [42, 125], el: [22, 62], yaw: 52, pan: 26 },
+];

@@ -1,0 +1,19 @@
+// 场景布局（1 单位 ≈ 1 米；x 向右，z 向观众，y 向上，水面 y=0）
+export const H = 24;          // 底座半边长
+export const QY = 1.7;        // 码头面
+export const BED = -4.4;      // 海床
+export const BOT = -7;        // 底座底面
+export const QX = 9;          // 前堤岸右端
+export const LX = -10;        // 左堤岸临水面
+export const FZ = 7;          // 前堤岸临水面（朝 -z）
+export const SLIP = { x0: 1.5, x1: 15.6, z0: 18.8, z1: 24, y0: QY, y1: -3.0 };
+export const slipY = (x) => SLIP.y0 + (SLIP.y1 - SLIP.y0) * Math.min(1, Math.max(0, (x - SLIP.x0) / (SLIP.x1 - SLIP.x0)));
+export const BW = { x0: -10, x1: 6.2, z: -12.6, w: 3.4, y: 2.1 };  // 短防波堤
+export const LH = { x: 6.6, z: -12.6 };                            // 灯塔
+export const WH = { x0: -23, x1: -15, z0: -8.6, z1: 2.4, h: 4.6 }; // 渔协仓库
+export const WR = { x0: -23, x1: -15.4, z0: 8.6, z1: 15.8, h: 3.4 }; // 候船室
+export const STEPS = { x0: 6.4, x1: 9, z0: 13.6, z1: 16.6 };       // 台阶缺口
+export const PLAT = { x0: 9, x1: 12.4, z0: 9.2, z1: 16.6, y: 0.62 }; // 上下船平台
+export const SUN = [-0.60, 0.70, 0.40];
+export const LAMPS = [[-11.4, 5.6, 0.0], [5.4, 8.6, 0], [-11.6, -7.2, 0]];
+export const HARBOR = '日照雨漁港';

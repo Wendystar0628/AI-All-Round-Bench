@@ -1,0 +1,78 @@
+/* 严丝合缝 —— 界面只有仿宋、金线与月白三样东西，全部尺寸随视口缩放，1920×1080 为基准 */
+@font-face { font-family: "Zhuque"; src: url("../fonts/zhuque-fangsong-subset.woff2") format("woff2"); font-display: block; }
+:root {
+  --u: max(.72px, min(100vw / 1920, 100vh / 1080));
+  --gold: #f0c169; --gold-dim: #b98a3c; --silk: #f6ecd2; --night: #0b1536; --day: #1f5a47;
+  --song: "Zhuque", "Zhuque Fangsong (technical preview)", "FangSong", "STFangsong", "Noto Serif SC", serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: #143f33; scrollbar-width: none; overflow-x: hidden; }
+html::-webkit-scrollbar { display: none; }
+body { font-family: var(--song); color: var(--silk); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overflow-x: hidden; }
+#gl { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: pan-y; }
+#page { position: relative; z-index: 1; pointer-events: none; }
+#page section { position: relative; }
+/* 供读屏与无画面时使用的正文，画面里的文字由 #stagecopy 排版 */
+#page h1, #page h2, #page p { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip { position: fixed; left: 0; top: -100px; z-index: 20; background: var(--night); color: var(--silk); padding: 12px 18px; }
+.skip:focus { top: 0; }
+
+#stagecopy { position: fixed; inset: 0; z-index: 2; pointer-events: none; font-size: calc(30 * var(--u)); line-height: 1.75; letter-spacing: .045em; }
+.cp { position: absolute; visibility: hidden; text-shadow: 0 0 calc(22 * var(--u)) rgba(4, 16, 22, .45); }
+.cp .glyph { display: block; overflow: visible; }
+.cp .glyph path { fill: none; stroke: var(--gold); stroke-width: 1.15; }
+.cp .ln { display: block; overflow: hidden; }
+.cp .ln > span { display: inline-block; white-space: nowrap; will-change: transform; }
+
+.cp.xin { left: 50%; bottom: calc(118 * var(--u)); width: calc(1500 * var(--u)); margin-left: calc(-750 * var(--u)); display: grid; grid-template-columns: 1fr 1fr; column-gap: calc(76 * var(--u)); font-size: calc(33 * var(--u)); }
+.cp.xin .ln:nth-child(1) { text-align: right; } .cp.xin .ln:nth-child(2) { text-align: left; }
+.cp.pou { left: calc(132 * var(--u)); top: 50%; transform: translateY(-50%); }
+.cp.pou .glyph { width: calc(430 * var(--u)); height: calc(430 * var(--u)); margin-bottom: calc(44 * var(--u)); }
+.cp.feng { left: 50%; bottom: calc(112 * var(--u)); width: calc(1800 * var(--u)); margin-left: calc(-900 * var(--u)); display: grid; grid-template-columns: 1fr 1fr; column-gap: calc(640 * var(--u)); }
+.cp.feng .ln:nth-child(1) { text-align: right; }
+.cp.cheng { left: calc(112 * var(--u)); top: calc(150 * var(--u)); display: flex; flex-direction: row-reverse; align-items: flex-start; gap: calc(30 * var(--u)); }
+.cp.cheng .glyph { width: calc(168 * var(--u)); height: calc(168 * var(--u)); }
+.cp.cheng .txt { writing-mode: vertical-rl; margin-top: calc(196 * var(--u)); margin-right: calc(-150 * var(--u)); line-height: 2; letter-spacing: .16em; font-size: calc(29 * var(--u)); }
+.cp.zhong { right: calc(150 * var(--u)); top: calc(150 * var(--u)); text-align: right; }
+.cp.si { left: calc(120 * var(--u)); bottom: calc(110 * var(--u)); }
+.cp.si .glyph { width: calc(210 * var(--u)); height: calc(210 * var(--u)); margin-bottom: calc(30 * var(--u)); }
+.cp.si2 { left: calc(120 * var(--u)); bottom: calc(96 * var(--u)); }
+.cp.yan { right: calc(130 * var(--u)); top: 50%; transform: translateY(-50%); }
+.cp.yan .glyph { width: calc(300 * var(--u)); height: calc(300 * var(--u)); margin: 0 0 calc(34 * var(--u)) auto; }
+.cp.yan .txt { text-align: right; }
+.cp.lian { left: calc(124 * var(--u)); top: 50%; transform: translateY(-50%); }
+.cp.lian .glyph { width: calc(300 * var(--u)); height: calc(300 * var(--u)); margin-bottom: calc(36 * var(--u)); }
+.cp.lian2 { left: calc(124 * var(--u)); top: 42%; }
+.cp.he { left: 50%; top: calc(120 * var(--u)); transform: translateX(-50%); text-align: center; }
+
+/* 章节导航：一根丝，九个字，一粒沿丝移动的光 */
+#nav { position: fixed; z-index: 6; top: calc(38 * var(--u)); right: calc(48 * var(--u)); display: flex; }
+#nav button { appearance: none; background: none; border: 0; cursor: pointer; color: var(--silk); width: calc(42 * var(--u)); height: calc(52 * var(--u)); padding: 0 0 calc(14 * var(--u)); display: grid; place-items: center; opacity: .62; }
+#nav button svg { width: calc(21 * var(--u)); height: calc(21 * var(--u)); display: block; overflow: visible; }
+#nav button svg path { fill: none; stroke: currentColor; stroke-width: 11; }
+#nav button[aria-current] { opacity: 1; color: var(--gold); }
+#nav button:hover { opacity: 1; }
+#nav .thread { position: absolute; left: calc(21 * var(--u)); right: calc(21 * var(--u)); bottom: calc(6 * var(--u)); height: max(1px, calc(1.4 * var(--u))); background: color-mix(in srgb, var(--silk) 34%, transparent); pointer-events: none; }
+#nav .thread b { position: absolute; left: 0; top: 0; bottom: 0; background: var(--gold); width: 100%; transform-origin: 0 50%; }
+#nav .thread i { position: absolute; left: 0; top: 50%; width: calc(9 * var(--u)); height: calc(9 * var(--u)); margin: calc(-4.5 * var(--u)); border-radius: 50%; background: #fff3cf; box-shadow: 0 0 calc(14 * var(--u)) calc(3 * var(--u)) rgba(255, 206, 110, .75); }
+:focus { outline: none; }
+#nav button:focus-visible, .knob:focus-visible, .skip:focus-visible, .tray:focus-visible { outline: max(2px, calc(2 * var(--u))) solid #fff6dc; outline-offset: calc(4 * var(--u)); border-radius: calc(6 * var(--u)); }
+
+/* 画面里的手柄 */
+#tools { position: fixed; inset: 0; z-index: 5; pointer-events: none; }
+.knob { position: absolute; left: 0; top: 0; width: calc(60 * var(--u)); height: calc(60 * var(--u)); margin: calc(-30 * var(--u)) 0 0 calc(-30 * var(--u)); border: 0; background: none; padding: 0; cursor: ew-resize; pointer-events: auto; touch-action: none; color: var(--gold); visibility: hidden; }
+.knob.v { cursor: ns-resize; }
+.knob svg { width: 100%; height: 100%; overflow: visible; display: block; filter: drop-shadow(0 0 calc(5 * var(--u)) rgba(5, 15, 25, .55)); }
+.knob svg circle { fill: rgba(11, 28, 44, .62); stroke: currentColor; stroke-width: 1.6; }
+.knob svg path { fill: none; stroke: currentColor; stroke-width: 2.2; }
+.knob:hover, .knob.on, .knob:focus-visible { color: #fff0c4; }
+.knob:focus-visible { border-radius: 50%; }
+.hint { position: absolute; left: 0; top: 0; font-size: calc(20 * var(--u)); letter-spacing: .06em; white-space: nowrap; color: var(--silk); opacity: 0; text-shadow: 0 0 calc(12 * var(--u)) rgba(4, 16, 22, .8); }
+#hint { position: absolute; font-size: calc(20 * var(--u)); letter-spacing: .06em; color: var(--silk); right: calc(56 * var(--u)); bottom: calc(40 * var(--u)); opacity: 0; text-shadow: 0 0 calc(12 * var(--u)) rgba(4, 16, 22, .7); }
+.tray { position: absolute; left: 0; top: 0; background: none; border: 0; pointer-events: auto; cursor: pointer; }
+#note { position: fixed; z-index: 4; left: calc(56 * var(--u)); bottom: calc(40 * var(--u)); font-size: max(11px, calc(16 * var(--u))); letter-spacing: .05em; color: var(--silk); opacity: .72; text-shadow: 0 0 calc(10 * var(--u)) rgba(4, 16, 22, .7); }
+
+#veil { position: fixed; inset: 0; z-index: 9; background: linear-gradient(90deg, #1f5a47 50%, #0c1c46 50%); pointer-events: none; }
+#veil i { position: absolute; left: 50%; top: 0; bottom: 0; width: max(1px, calc(2 * var(--u))); margin-left: calc(-1 * var(--u)); background: #ffe9b8; box-shadow: 0 0 calc(18 * var(--u)) rgba(255, 210, 120, .8); transform: scaleY(var(--p, 0)); transform-origin: 50% 0; }
+noscript { position: fixed; inset: auto 0 40% 0; text-align: center; z-index: 10; font-size: 22px; }
+@media (prefers-reduced-motion: reduce) { #nav button { transition: none; } }

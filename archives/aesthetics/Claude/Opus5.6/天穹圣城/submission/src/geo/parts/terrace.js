@@ -1,0 +1,211 @@
+// 城台：内外两圈地面与水渠、挡土墙与空中花园、主殿台、大台阶与水阶、礼仪广场、蓄水池与叠瀑
+import { Geo, L, T, RX, RY, RZ, S, chain, bendCyl } from '../builder.js';
+import { PI, TAU, DEG, lerp, clamp, sat, rng, smooth, angDiff, pathSampler, norm } from '../util.js';
+import { lathe, disc, prism, polyH, polyV, sweep, circPath, tube, beam, rod, arc, archRise, ribbon, bar, circle2, panel, openLine, archivolt, voussoirs, stairs, balustrade, parapet, column, pilaster, PROF, rectMold, dentils, finialG, arcade, slabV, gothicWindow, dome } from '../kit.js';
+import { Rw, Y, LINKS, FALLS, STAIR, CIST, MARKET, CANALS, cityGround, rS, inCanal, terrP, TERR, R_RET, ACADEMY, BELL } from '../layout.js';
+import { flow, fall, pool, W } from '../water.js';
+
+const pol = (t, r, y) => [Math.sin(t) * r, y, Math.cos(t) * r], CW = .0108;
+const uniq = a => { a.sort((x, y) => x - y); return a.filter((v, i) => i === 0 || v - a[i - 1] > 2e-4); };
+/** 椭圆台缘按弧长等分（角度递减，线脚朝外） */
+export const ellipsePath = (k, y, a0, a1, step) => { const D = Array.from({ length: 601 }, (_, i) => { const t = lerp(a1, a0, i / 600), p = terrP(t, k); return [p[0], y, p[1]]; }), s = pathSampler(D), n = Math.max(1, Math.round(s.len / step)); return Array.from({ length: n + 1 }, (_, i) => s.at(s.len * i / n).p); };
+const GAP = .2; // 台阶处的缺口（弧度）
+
+// ------------------------------------------------------------ 外圈地面与水渠
+export function ground() {
+  const g = new Geo(), as = []; for (let i = 0; i <= 320; i++) as.push(-PI + TAU * i / 320);
+  for (const c of CANALS) { as.push(c.a0, c.a1, c.src - CW, c.src + CW); for (const e of c.exits) as.push(e - CW, e + CW); }
+  for (const a of [-14.5, 14.5, 20.4, 47.6]) as.push(a * DEG); const A = uniq(as), n1 = 9, n2 = 9;
+  const RS = t => { const rs = rS(t), o = []; for (let i = 0; i <= n1; i++) o.push(lerp(139.2, rs - 1.7, i / n1)); for (let i = 0; i <= n2; i++) o.push(lerp(rs + 1.7, Rw(t) - 4.2, i / n2)); return o; };
+  let pr = null, pt = 0;
+  for (const t of A) {
+    const rr = RS(t), row = rr.map(r => { const x = Math.sin(t) * r, z = Math.cos(t) * r; return [x, cityGround(x, z), z, r]; });
+    if (pr) {
+      const tm = (t + pt) / 2, can = inCanal(tm), ex = CANALS.some(c => c.exits.some(e => Math.abs(tm - e) < CW)), sr = CANALS.some(c => Math.abs(tm - c.src) < CW), fore = Math.abs(tm) < 14.5 * DEG, mk = tm > 20.4 * DEG && tm < 47.6 * DEG;
+      for (let j = 0; j < rr.length - 1; j++) {
+        if (j === n1 && can) continue; if (ex && j > n1) continue; const rm = (row[j][3] + row[j + 1][3]) / 2; if (sr && j < n1 && rm > 151.5) continue; if (Math.abs(row[j][0]) < 11 && row[j][2] > 0 && rm < 160) continue;
+        const pav = (fore && rm > 150) || (mk && rm > MARKET.r0 - 2); g.mat(pav ? L.PAVING : L.COBBLE, pav ? 1.02 : 1, .12); g.quad(pr[j], pr[j + 1], row[j + 1], row[j]);
+      }
+    }
+    pr = row; pt = t;
+  }
+  // 环街水渠
+  const yg = (t, r) => cityGround(Math.sin(t) * r, Math.cos(t) * r), wl = t => yg(t, rS(t)) - .5;
+  for (const c of CANALS) {
+    const n = Math.round((c.a1 - c.a0) / (1.1 * DEG)), ts = uniq([...Array.from({ length: n + 1 }, (_, i) => lerp(c.a0, c.a1, i / n)), ...c.exits.flatMap(e => [e - CW, e + CW]).filter(e => e > c.a0 && e < c.a1), c.src - CW, c.src + CW].filter(t => t >= c.a0 - CW && t <= c.a1 + CW));
+    const open = (t, s) => s > 0 ? c.exits.some(e => Math.abs(t - e) < CW) : Math.abs(t - c.src) < CW;
+    for (const s of [-1, 1]) for (let i = 0; i < ts.length - 1; i++) {
+      const a = ts[i], b = ts[i + 1]; if (open((a + b) / 2, s)) continue; const P = (t, d, h) => { const r = rS(t) + s * d; return pol(t, r, yg(t, rS(t) + s * 1.7) + h); };
+      g.mat(L.MASONRY, .92, .5); g.quad(P(a, 1.55, -1.5), P(b, 1.55, -1.5), P(b, 1.55, .1), P(a, 1.55, .1)); g.mat(L.STONE, 1, .3); g.quad(P(a, 1.55, .1), P(b, 1.55, .1), P(b, 1.55, .3), P(a, 1.55, .3)); g.quad(P(a, 1.55, .3), P(b, 1.55, .3), P(b, 2.05, .3), P(a, 2.05, .3)); g.quad(P(a, 2.05, .3), P(b, 2.05, .3), P(b, 2.05, -.1), P(a, 2.05, -.1));
+    }
+    g.mat(L.PAVING, [.62, .66, .56], .6); for (let i = 0; i < ts.length - 1; i++) { const a = ts[i], b = ts[i + 1], P = (t, d) => pol(t, rS(t) + d, wl(t) - .75); g.quad(P(a, -1.6), P(a, 1.6), P(b, 1.6), P(b, -1.6)); }
+    for (const [t0, t1] of [[c.src, c.a0], [c.src, c.a1]]) if (Math.abs(t1 - t0) > .02) { const m = Math.max(3, Math.round(Math.abs(t1 - t0) / (1.4 * DEG))); flow(g, Array.from({ length: m + 1 }, (_, i) => { const t = lerp(t0, t1, i / m); return pol(t, rS(t), wl(t)); }), 3.1, { speed: 1.5, foam: .16 }); }
+    // 出水支渠：四道小跌水，穿过墙洞
+    for (const e of c.exits) {
+      const rs = rS(e), re = Rw(e) - 4.35, F = FALLS.find(f => Math.abs(angDiff(f.a, e)) < .02), y0 = wl(e), y1 = F.y + .25, nW = 4, dir = pol(e, 1, 0), sd = [Math.cos(e), 0, -Math.sin(e)], at = (r, x, y) => [dir[0] * r + sd[0] * x, y, dir[2] * r + sd[2] * x], w = 1.72;
+      const st = [rs - 1.6]; for (let i = 0; i < nW; i++) st.push(lerp(rs + 3, re - 4, (i + .3) / (nW - .4))); st.push(re + .6);
+      for (let i = 0; i <= nW; i++) { const y = lerp(y0, y1, i / nW), ra = st[i], rb = st[i + 1]; flow(g, Array.from({ length: 5 }, (_, k) => at(lerp(ra, rb, k / 4), 0, y)), w * 2, { speed: 2.2, foam: .3, foamAt: k => .18 + (i ? .9 * Math.exp(-k * 5) : 0) }); g.mat(L.PAVING, [.62, .66, .56], .6); g.quad(at(ra, -w, y - .7), at(ra, w, y - .7), at(rb, w, y - .7), at(rb, -w, y - .7)); if (i < nW) { const y2 = lerp(y0, y1, (i + 1) / nW); fall(g, at(rb, -w, y), at(rb, w, y), dir, y - y2 + .1, { v: 1.1, ny: 5, nx: 3, foam: .8 }); g.mat(L.STONE, .95, .5); g.quad(at(rb, -w, y - .02), at(rb, w, y - .02), at(rb, w, y2 - .7), at(rb, -w, y2 - .7)); g.quad(at(rb - .5, -w, y - .08), at(rb - .5, w, y - .08), at(rb + .06, w, y - .06), at(rb + .06, -w, y - .06)); } }
+      for (const s of [-1, 1]) for (let i = 0; i < 8; i++) { const ra = lerp(rs + 1.6, re, i / 8), rb = lerp(rs + 1.6, re, (i + 1) / 8), G = r => { const p = at(r, s * 2.2, 0); return Math.max(cityGround(p[0], p[2]), Y.outer) + .36; }; g.mat(L.MASONRY, .94, .5); g.quad(at(ra, s * w, y1 - 1), at(rb, s * w, y1 - 1), at(rb, s * w, G(rb)), at(ra, s * w, G(ra))); g.mat(L.STONE, 1, .3); g.quad(at(ra, s * w, G(ra)), at(rb, s * w, G(rb)), at(rb, s * (w + .6), G(rb)), at(ra, s * (w + .6), G(ra))); g.quad(at(ra, s * (w + .6), G(ra)), at(rb, s * (w + .6), G(rb)), at(rb, s * (w + .6), G(rb) - .7), at(ra, s * (w + .6), G(ra) - .7)); }
+      g.at(dir[0] * (re - .06), 0, dir[2] * (re - .06), e + PI, () => { g.mat(L.IRON, .12); polyV(g, openLine(3.5, y1 - 1, 6.3, 'round', 1, 12), .02); g.mat(L.STONE, 1, .3); ribbon(g, openLine(3.5, y1 - 1, 6.3, 'round', 1, 16), [[-.05, 0], [-.05, .4], [.5, .4], [.6, 0]]); });
+    }
+    // 水源连接段
+    { const t = c.src, dir = pol(t, 1, 0), sd = [Math.cos(t), 0, -Math.sin(t)], rs = rS(t), y = wl(t), at = (r, x, h) => [dir[0] * r + sd[0] * x, h, dir[2] * r + sd[2] * x], w = 1.7; const yp = yg(t, 146) + .45; flow(g, [at(151, 0, yp), at(153, 0, yp)], 3.2, { speed: 1.6, foam: .3 }); fall(g, at(153, -1.6, yp), at(153, 1.6, yp), dir, yp - y + .05, { v: 1.4, ny: 9, foam: .9 }); flow(g, [at(153, 0, y), at(156, 0, y), at(rs + 1, 0, y)], 3.2, { speed: 1.6, foam: .3, foamAt: k => .25 + 1 * Math.exp(-k * 6) });
+      g.mat(L.STONE, .95, .5); g.quad(at(153, -w, yp - .05), at(153, w, yp - .05), at(153, w, y - 1), at(153, -w, y - 1)); for (const s of [-1, 1]) { g.mat(L.MASONRY, .94, .5); g.quad(at(150.5, s * w, y - 1), at(rs - 1.5, s * w, y - 1), at(rs - 1.5, s * w, yg(t, rs - 2) + .32), at(150.5, s * w, yg(t, 150) + .8)); g.mat(L.STONE, 1, .3); g.quad(at(150.5, s * w, yg(t, 150) + .8), at(rs - 1.5, s * w, yg(t, rs - 2) + .32), at(rs - 1.5, s * (w + .6), yg(t, rs - 2) + .32), at(150.5, s * (w + .6), yg(t, 150) + .8)); g.quad(at(150.5, s * (w + .6), yg(t, 150) + .8), at(rs - 1.5, s * (w + .6), yg(t, rs - 2) + .32), at(rs - 1.5, s * (w + .6), y - 1), at(150.5, s * (w + .6), y - 1)); } }
+    // 渠上小石桥
+    const gate = Object.values(LINKS); for (let k = 0; k < 40; k++) { const t = c.a0 + 5.5 * DEG + k * 9.4 * DEG; if (t > c.a1 - 3 * DEG) break; let w = 2.7, tt = t; const near = gate.find(a => Math.abs(angDiff(a, t)) < 4.7 * DEG); if (near !== undefined) { tt = near; w = 6; } if ([...c.exits, c.src].some(e => Math.abs(e - tt) < 3 * DEG)) continue; const r = rS(tt), p = pol(tt, r, yg(tt, r)); g.at(p[0], p[1], p[2], tt - PI / 2, () => smallBridge(g, w)); }
+  }
+  // 门前庭：两侧圆池与通向岛缘的石槽
+  for (const s of [-1, 1]) { const cx = s * 14.8, cz = 172, yb = Y.outer + .6; g.mat(L.STONE, 1.02, .2); lathe(g, [[4.9, yb - .3], [4.9, yb + .12], [4.6, yb + .2], [4.6, yb + .62], [4.75, yb + .7], [4.75, yb + .82], [4.1, yb + .82], [4.1, yb]], 40, { cx, cz }); pool(g, cx, yb + .62, cz, 4.12, { src: [[cx, cz - 3.6, 1.6], [cx, cz, 1]], foam: .12 }); g.mat(L.STONE, 1.03, .15); lathe(g, [[.75, yb], [.6, yb + .7], [.3, yb + 1.0], [.26, yb + 1.9], [.5, yb + 2.1], [1.35, yb + 2.35], [1.4, yb + 2.48], [1.2, yb + 2.46], [.5, yb + 2.3], [.2, yb + 2.5], [.16, yb + 3.0], [0, yb + 3.05]], 24, { cx, cz }); pool(g, cx, yb + 2.42, cz, 1.22, { foam: .3, seg: 20, rings: 2 }); curtain(g, cx, yb + 2.44, cz, 1.4, 1.82, 14);
+    const a = [cx + s * 3.6, cz + 3.0], b = [s * 32.4, 189.6], d = norm([b[0] - a[0], 0, b[1] - a[1]]), q = [d[2], 0, -d[0]], len_ = Math.hypot(b[0] - a[0], b[1] - a[1]), P = (u, x, y) => [a[0] + d[0] * u + q[0] * x, y, a[1] + d[2] * u + q[2] * x]; for (const e of [-1, 1]) { g.mat(L.STONE, 1, .25); g.quad(P(0, e * .55, yb + .3), P(len_, e * .55, yb + .26), P(len_, e * .85, yb + .26), P(0, e * .85, yb + .3)); g.quad(P(0, e * .85, yb + .3), P(len_, e * .85, yb + .26), P(len_, e * .85, yb - .2), P(0, e * .85, yb - .2)); g.quad(P(0, e * .55, yb + .3), P(len_, e * .55, yb + .26), P(len_, e * .55, yb - .2), P(0, e * .55, yb - .2)); } flow(g, [P(0, 0, yb + .2), P(len_ * .5, 0, yb + .18), P(len_, 0, yb + .16)], 1.1, { speed: 1.4, foam: .2 });
+    for (const [x, z] of [[s * 24, 167], [s * 34, 172], [s * 25, 183]]) { g.mat(L.STONE, 1, .2); lathe(g, [[1.5, yb - .1], [1.5, yb + .5], [1.65, yb + .58], [1.65, yb + .7], [1.3, yb + .7], [1.3, yb + .5]], 8, { cx: x, cz: z, crease: .1 }); g.mat(L.SOIL, .9); disc(g, 0, 1.32, yb + .55, 8, x, z); g.put('cypress', x, yb + .5, z, x, .86); } for (const [x, z] of [[s * 9, 182], [s * 9, 172], [s * 22, 176]]) g.put('lampS', x, yb, z); for (const z of [170, 176]) g.put('bench', s * 20.6, yb, z, s * PI / 2); }
+  return { ...g.finish('ground'), frame: 'city' };
+}
+/** 环形水帘 */
+function curtain(g, cx, y, cz, r, h, n = 16) { for (let i = 0; i < n; i++) { const a = TAU * i / n, b = TAU * (i + 1) / n, m = (a + b) / 2; fall(g, [cx + Math.sin(a) * r, y, cz + Math.cos(a) * r], [cx + Math.sin(b) * r, y, cz + Math.cos(b) * r], [Math.sin(m), 0, Math.cos(m)], h, { v: .35, ny: 5, nx: 1, foam: .5, alpha: .8 }); } }
+/** 跨渠小拱桥：局部 x 为过桥方向 */
+function smallBridge(g, w, span = 4.0) {
+  const top = [[-4.3, .02], [-3.2, .32], [-2, .66], [-.8, .86], [.8, .86], [2, .66], [3.2, .32], [4.3, .02]], n = 12, bot = Array.from({ length: n + 1 }, (_, i) => { const a = PI * i / n; return [Math.cos(a) * span / 2, -.95 + Math.sin(a) * 1.45]; }), h = w / 2;
+  g.mat(L.MASONRY, 1.04, .3); slabV(g, [...top, [4.3, -.9], [span / 2, -.95], ...bot.slice(1, -1), [-span / 2, -.95], [-4.3, -.9]], -h, h); g.mat(L.STONE, 1.02, .25); for (const s of [-1, 1]) g.at(0, 0, s * h, s > 0 ? 0 : PI, () => voussoirs(g, 0, -.95, span, 'round', 1, .36, 0, .06, 9)); g.mat(L.COBBLE, 1.05, .1); for (let i = 0; i < top.length - 1; i++) { const a = top[i], b = top[i + 1]; g.quad([a[0], a[1] + .02, -h], [b[0], b[1] + .02, -h], [b[0], b[1] + .02, h], [a[0], a[1] + .02, h]); }
+  for (const s of [-1, 1]) parapet(g, top.map(p => [p[0], p[1], s * (h - .15)]), { h: .72, w: .3 });
+}
+
+// ------------------------------------------------------------ 挡土墙、内圈地面与空中花园
+import { FLOWERS as BLOOMS } from '../house.js';
+export const UPSTAIRS = [{ a: 51.5 * DEG, d: 1 }, { a: -51 * DEG, d: -1 }, { a: 110 * DEG, d: 1 }, { a: -108 * DEG, d: -1 }]; // 外圈登内圈的石阶（起点角度、方向）
+export function retaining() {
+  const g = new Geo(), N = 80, w = 2 * 140 * Math.sin(PI / N), rb = 140 * Math.cos(PI / N), R = rng(77), y1 = 24.3;
+  for (let i = 0; i < N; i++) {
+    const t = TAU * (i + .5) / N, gap = Math.abs(angDiff(t, 0)) < 7.8 * DEG; if (gap) continue; const rear = CANALS.some(c => Math.abs(angDiff(t, c.src)) < 2.4 * DEG);
+    g.at(Math.sin(t) * rb, 0, Math.cos(t) * rb, t, () => {
+      const deep = i % 3 === 1 && !rear; g.mat(L.MASONRY, .98, .5); panel(g, -w / 2, w / 2, 9.8, y1, rear ? [] : [{ x: 0, w: 6.2, y0: 9.8, ys: 18.4, type: 'round', n: 14, reveal: deep ? 1.6 : .7 }], { sill: false });
+      if (!rear) { const d = deep ? -1.6 : -.7; g.mat(deep ? L.PLASTER : L.MASONRY, deep ? [.55, .5, .48] : .9, .6); g.quad([-3.1, 9.8, d], [3.1, 9.8, d], [3.1, 21.6, d], [-3.1, 21.6, d]); g.mat(L.STONE, 1, .35); archivolt(g, 0, 9.8, 18.4, 6.2, 'round', 1, [[0, 0], [0, .16], [.5, .2], [.6, 0]], { jambs: false }); if (deep) { g.put('doorB', 0, cityGround(Math.sin(t) * 141, Math.cos(t) * 141) - .1, d, 0, 1, [.8, .7, .6]); g.put('winB', 0, 17.4, d, 0, 1.1); } }
+      g.at(-w / 2, 0, -.05, 0, () => { g.mat(L.MASONRY, 1, .5); g.box(-.95, 9.8, 0, .95, 20.4, 1.5, 35); g.quad([-.95, 20.4, 1.5], [.95, 20.4, 1.5], [.95, 22.6, .2], [-.95, 22.6, .2]); for (const s of [-1, 1]) g.tri([s * .95, 20.4, 1.5], [s * .95, 20.4, .2], [s * .95, 22.6, .2]); });
+      if (!rear) { const m = R.i(4, 7); for (let k = 0; k < m; k++) { const x = lerp(-w / 2 + .6, w / 2 - .6, (k + R.r(.1, .9)) / m), h = R.r(3, 8.5) * (k % 2 ? .7 : 1); g.put('vine', x, 25.35, .55, R.r(-.15, .15), [R.r(1.1, 1.9), h, 1.2], [R.r(.85, 1.1), R.r(.95, 1.1), .9]); if (R.chance(.55)) g.put('vinef', x + R.r(-.4, .4), 25.25, .5, 0, [R.r(1.3, 2.2), R.r(1.4, 3.2), 1.3], R.pick(BLOOMS)); } }
+    });
+  }
+  // 墙顶：压顶、花槽、女儿墙与柏树行
+  const cut = [[0, 7.7 * DEG], ...UPSTAIRS.map(u => [u.a + u.d * 9.2 * DEG, 1.15 * DEG]), ...CANALS.map(c => [c.src, 1.6 * DEG])].map(c => [c[0] - c[1], c[0] + c[1]]).sort((a, b) => a[0] - b[0]);
+  for (let i = 0; i < cut.length; i++) { const a = cut[i][1], b = i < cut.length - 1 ? cut[i + 1][0] : cut[0][0] + TAU; if (b - a < .02) continue; const n = Math.max(2, Math.round((b - a) / (1.5 * DEG))), P = (r, y) => circPath(r, y, n, a, b); g.mat(L.STONE, 1, .3); sweep(g, PROF.cornice(.9), P(140, 24.2), { smoothPath: true, caps: true }); parapet(g, P(139.6, 25.05), { h: .85, w: .42 }); g.mat(L.STONE, .98, .3); sweep(g, [[.3, 0], [.3, .55], [.1, .55], [.1, .4]], P(138, 25).reverse(), { smoothPath: true, caps: true, side: -1 }); g.mat(L.SOIL, .9); sweep(g, [[1.45, .42], [0, .42]], P(138, 25), { smoothPath: true });
+    const m = Math.round((b - a) * 138.7 / 1.25); for (let k = 0; k < m; k++) { const t = lerp(a, b, (k + R.r(.2, .8)) / m), p = pol(t, 138.7, 25.4); if (R.chance(.55)) g.put('bloom', ...p, R() * 6, R.r(.8, 1.35), R.pick(BLOOMS)); else g.put('bush', ...p, R() * 6, R.r(.75, 1.3), [R.r(.8, 1.1), R.r(.9, 1.1), .85]); } }
+  const nc = Math.round(TAU * 134.6 / 6.8); for (let i = 0; i < nc; i++) { const t = -PI + TAU * (i + .5) / nc; if (Math.abs(t) < 9.5 * DEG || CANALS.some(c => Math.abs(angDiff(t, c.src)) < 3.6 * DEG) || UPSTAIRS.some(u => Math.abs(angDiff(t, u.a + u.d * 9.2 * DEG)) < 2.6 * DEG)) continue; const p = pol(t, 134.8 + R.r(-.3, .3), 25), s = R.r(.72, 1.02); g.put('cypress', ...p, R() * 6, [s * R.r(.9, 1.1), s, s * R.r(.9, 1.1)], [R.r(.85, 1.1), R.r(.92, 1.08), R.r(.8, 1)]); g.mat(L.STONE, 1, .2); lathe(g, [[.8, 24.95], [.8, 25.16], [.62, 25.16], [.62, 25.02]], 8, { cx: p[0], cz: p[2], crease: .1 }); }
+  // 内圈地面：草地底、环街与铺装
+  const D = Array.from({ length: 181 }, (_, i) => { const t = -PI + TAU * i / 180, e = terrP(t, -1), o = pol(t, 138.2, 0); return [e, o]; }); g.mat(L.GRASS, 1, 0); for (let i = 0; i < 180; i++) for (let k = 0; k < 5; k++) { const P = (j, f) => [lerp(D[j][0][0], D[j][1][0], f), 24.96, lerp(D[j][0][1], D[j][1][2], f)]; if (Math.abs((P(i, .5)[0])) < 12.5 && P(i, .5)[2] > 0) continue; g.quad(P(i, k / 5), P(i, (k + 1) / 5), P(i + 1, (k + 1) / 5), P(i + 1, k / 5)); }
+  const ring = (r0, r1, y, a0, a1, layer, tint) => { g.mat(layer, tint, .1); const n = Math.round((a1 - a0) / (2 * DEG)); for (let i = 0; i < n; i++) { const s = lerp(a0, a1, i / n), e = lerp(a0, a1, (i + 1) / n); g.quad(pol(s, r0, y), pol(s, r1, y), pol(e, r1, y), pol(e, r0, y)); } }; ring(126.5, 133.4, 25.03, 7.6 * DEG, TAU - 7.6 * DEG, L.PAVING, 1); for (const r of [126.5, 133.4]) { g.mat(L.STONE, 1.02, .2); const n = 180; for (let i = 0; i < n; i++) { const s = lerp(7.6 * DEG, TAU - 7.6 * DEG, i / n), e = lerp(7.6 * DEG, TAU - 7.6 * DEG, (i + 1) / n); g.quad(pol(s, r - .16, 25.09), pol(s, r + .16, 25.09), pol(e, r + .16, 25.09), pol(e, r - .16, 25.09)); for (const q of [-.16, .16]) g.quad(pol(s, r + q, 25.09), pol(e, r + q, 25.09), pol(e, r + q, 24.9), pol(s, r + q, 24.9)); } }
+  for (let i = 0; i < 44; i++) { const t = -PI + TAU * (i + .5) / 44; if (Math.abs(t) < 10 * DEG) continue; g.put('lampS', ...pol(t, 125.7, 25), t); if (i % 2) g.put('bench', ...pol(t + .02, 125.4, 25), t); }
+  // 外圈登上内圈的石阶
+  for (const u of UPSTAIRS) g.bend(bendCyl(140.2, u.a), () => g.with(S(u.d, 1, 1), () => { const p0 = pol(u.a, 143, 0), y0 = cityGround(p0[0], p0[2]) - .05, rise = 25.05 - y0, n = Math.round(rise / .178), run = .29, half = n >> 1; let x = 0; g.mat(L.STONE, .98, .25); for (let k = 0; k < n; k++) { if (k === half) { g.box(x, 10, 0, x + 2.4, y0 + rise * k / n, 3, 57); x += 2.4; } g.box(x, 10, 0, x + run, y0 + rise * (k + 1) / n, 3, 57); x += run; } const xm = half * run, ym = y0 + rise * half / n; parapet(g, [[0, y0 + .2, 2.85], [xm, ym + .1, 2.85], [xm + 2.4, ym + .1, 2.85], [x, 25.05, 2.85], [x + 3.4, 25.05, 2.85]], { h: .85, w: .28 }); g.mat(L.MASONRY, 1, .4); g.box(x, 10, 0, x + 3.4, 25.05, 3, 47); g.put('lampS', x + 3, 25.05, 2.2); g.put('lampS', -.6, y0, 2.6); }));
+  return { ...g.finish('retaining'), frame: 'city' };
+}
+
+// ------------------------------------------------------------ 主殿台
+export function terrace() {
+  const g = new Geo(), R = rng(91), y0 = 25, y1 = 50, P = ellipsePath(0, 0, GAP, TAU - GAP, 13.2), n = P.length - 1;
+  for (let i = 0; i < n; i++) {
+    const a = P[i], b = P[i + 1], w = Math.hypot(b[0] - a[0], b[2] - a[2]), m = [(a[0] + b[0]) / 2, (a[2] + b[2]) / 2], ry = Math.atan2(-(b[2] - a[2]) * -1, (b[0] - a[0]) * -1), out = [-(a[2] - b[2]) / w, (a[0] - b[0]) / w]; const dirOut = (out[0] * m[0] + out[1] * (m[1] + 3)) > 0 ? out : [-out[0], -out[1]], th = Math.atan2(dirOut[0], dirOut[1]);
+    g.at(m[0], 0, m[1], th, () => {
+      const aw = Math.min(8.6, w - 3.6), ys = y0 + 13.2, top = ys + archRise('pointed', aw, .82), d = 1.5; g.mat(L.MASONRY, 1.03, .35); panel(g, -w / 2, w / 2, y0 - .6, y1 - 1.6, [{ x: 0, w: aw, y0: y0 + 1.4, ys, type: 'pointed', k: .82, n: 18, reveal: d }]);
+      g.mat(L.ASHLAR, .93, .3); g.quad([-aw / 2, y0 + 1.4, -d], [aw / 2, y0 + 1.4, -d], [aw / 2, top, -d], [-aw / 2, top, -d]); g.mat(L.STONE, 1.02, .2); archivolt(g, 0, y0 + 1.4, ys, aw, 'pointed', .82, [[0, -.1], [0, .22], [.3, .4], [.75, .4], [.95, .12], [.95, 0]]);
+      g.at(0, 0, -d, 0, () => { if (i % 4 === 2) { // 壁龛立像
+        g.mat(L.STONE, 1, .2); g.box(-1.5, y0 + 5.2, 0, 1.5, y0 + 6.0, 1.3); g.quad([-1.2, y0 + 5.2, 1.2], [1.2, y0 + 5.2, 1.2], [.5, y0 + 3.6, 0], [-.5, y0 + 3.6, 0]); g.put('statue' + (i * 5 % 12), 0, y0 + 6.05, .62, 0, 2.7); archivolt(g, 0, y0 + 6, y0 + 10.2, 2.7, 'pointed', 1, [[0, 0], [0, .3], [.3, .34], [.36, 0]]); }
+      else { for (const x of [-1.9, 1.9]) { gothicWindow(g, x, y0 + 4.2, y0 + 9.4, 1.9, { z: .18, lights: 2, glow: .08, det: true, frame: .16 }); g.mat(L.STONE, 1.02, .2); archivolt(g, x, y0 + 4.2, y0 + 9.4, 1.9, 'pointed', 1, [[0, 0], [0, .3], [.26, .3], [.3, 0]]); g.box(x - 1.25, y0 + 3.9, 0, x + 1.25, y0 + 4.2, .42); } g.mat(L.STONE, 1, .15); bar(g, circle2(1.15, 24, 0, y0 + 13.4), .26, 0, .3, { closed: true }); g.mat(L.STAINED, 1, 0, .08); polyV(g, circle2(1.1, 20, 0, y0 + 13.4), .1); } });
+    });
+    // 分段扶壁与顶端望柱
+    if (i) g.at(a[0], 0, a[2], th, () => { g.mat(L.MASONRY, 1.02, .4); g.box(-1.4, y0 - .6, -.4, 1.4, y0 + 15, 2.6, 35); g.quad([-1.4, y0 + 15, 2.6], [1.4, y0 + 15, 2.6], [1.4, y0 + 16.8, 1.7], [-1.4, y0 + 16.8, 1.7]); g.box(-1.2, y0 + 15, -.4, 1.2, y0 + 21, 1.7, 35); g.quad([-1.2, y0 + 21, 1.7], [1.2, y0 + 21, 1.7], [1.2, y1 - 1.8, .3], [-1.2, y1 - 1.8, .3]); for (const s of [-1, 1]) { g.tri([s * 1.4, y0 + 15, 2.6], [s * 1.4, y0 + 15, 1.7], [s * 1.4, y0 + 16.8, 1.7]); g.tri([s * 1.2, y0 + 21, 1.7], [s * 1.2, y0 + 21, .3], [s * 1.2, y1 - 1.8, .3]); } g.mat(L.STONE, 1, .3); g.box(-1.6, y0 - .6, 0, 1.6, y0 + 1.3, 2.9, 47); g.box(-1.5, y0 + 14.8, 0, 1.5, y0 + 15.15, 2.75); if (R.chance(.6)) g.put('vine', R.r(-.6, .6), y0 + 15.1, 2.75, 0, [2.2, R.r(3, 8), 1.3]); });
+    if (R.chance(.75)) for (let k = 0; k < 3; k++) { const x = R.r(-w / 2 + 1.4, w / 2 - 1.4); g.at(m[0], 0, m[1], th, () => { g.put('vine', x, y1 + .35, .95, 0, [R.r(1.3, 2.2), R.r(2.5, 7.5), 1.2], [R.r(.85, 1.1), 1, .9]); if (R.chance(.5)) g.put('vinef', x + .4, y1 + .2, .9, 0, [1.8, R.r(1.4, 2.8), 1.3], R.pick(BLOOMS)); }); }
+  }
+  const E = (k, y, s = 3.3) => ellipsePath(k, y, GAP, TAU - GAP, s); g.mat(L.STONE, 1.02, .3); sweep(g, PROF.plinth(1.6, .5), E(0, y0 - .3), { smoothPath: true }); sweep(g, PROF.cornice(1.7), E(0, y1 - 1.75), { smoothPath: true, caps: true }); dentils(g, E(0, y1 - 1.2, 6.6), { w: .3, h: .34, d: .95, gap: .72, closed: false }); balustrade(g, E(.95, y1, 4.4), { post: 4.4, h: 1.1 });
+  // 台面：铺地、草坡与柏树行
+  g.mat(L.PAVING, 1.03, .1); const seg = 160, rings = [0, .2, .4, .55, .7, .82, .92, 1]; for (let i = 0; i < seg; i++) for (let k = 0; k < rings.length - 1; k++) { const a = TAU * i / seg, b = TAU * (i + 1) / seg, Q = (t, f) => { const p = terrP(t, 1.4); return [TERR.cx + (p[0] - TERR.cx) * f, y1, TERR.cz + (p[1] - TERR.cz) * f]; }, q = Q((a + b) / 2, (rings[k] + rings[k + 1]) / 2); if (Math.abs(q[0]) < 12 && q[2] > 80.5) continue; if (k === 0) g.tri(Q(a, 0), Q(a, rings[1]), Q(b, rings[1])); else g.quad(Q(a, rings[k]), Q(a, rings[k + 1]), Q(b, rings[k + 1]), Q(b, rings[k])); }
+  for (const s of [-1, 1]) { // 两侧长条花圃与水渠
+    const a0 = 38 * DEG, a1 = 146 * DEG, m = 60, Q = (t, k, y) => { const p = terrP(t, k); return [s * p[0], y, p[1]]; }; g.mat(L.GRASS, 1.05, 0); for (let i = 0; i < m; i++) { const a = lerp(a0, a1, i / m), b = lerp(a0, a1, (i + 1) / m); g.quad(Q(a, -12.4, y1 + .16), Q(a, -6.6, y1 + .16), Q(b, -6.6, y1 + .16), Q(b, -12.4, y1 + .16)); g.mat(L.STONE, 1.02, .2); for (const k of [-6.6, -12.4]) { const o = k > -10 ? .3 : -.3; g.quad(Q(a, k, y1 + .26), Q(a, k + o, y1 + .26), Q(b, k + o, y1 + .26), Q(b, k, y1 + .26)); g.quad(Q(a, k + o, y1 + .26), Q(b, k + o, y1 + .26), Q(b, k + o, y1 - .05), Q(a, k + o, y1 - .05)); } g.mat(L.GRASS, 1.05, 0); }
+    for (let i = 0; i < 25; i++) { const t = lerp(a0 + .03, a1 - .03, i / 24), p = Q(t, -9.6, y1 + .1), q = R.r(.8, 1.05); g.put('cypress', ...p, R() * 6, [q, q * 1.05, q], [R.r(.85, 1.08), R.r(.92, 1.06), R.r(.8, 1)]); if (i < 24) for (let k = 0; k < 3; k++) { const e = Q(t + (k + 1) * .019, -9.6 + (k % 2 ? 1.4 : -1.4), y1 + .12); g.put(R.chance(.6) ? 'bloom' : 'bush', ...e, R() * 6, R.r(.8, 1.2), R.pick(BLOOMS)); } }
+    const path = []; const st = 171 * DEG, en = 9.95 * DEG; for (let i = 0; i <= 110; i++) { const t = lerp(st, en, i / 110), k = lerp(-1.9, -4.6, smooth(171 * DEG, 152 * DEG, t)); path.push(Q(t, k, y1 + .15)); } path.push([s * 14.8, y1 + .15, 80.1]); flow(g, path, 1.2, { speed: 1.6, foam: .12 });
+    g.mat(L.STONE, 1.02, .25); for (const e of [-1, 1]) for (let i = 0; i < path.length - 1; i++) { const F = (j, o, h) => { const a = path[Math.max(0, j - 1)], b = path[Math.min(path.length - 1, j + 1)], l = Math.hypot(b[0] - a[0], b[2] - a[2]); return [path[j][0] + (b[2] - a[2]) / l * o * e, h, path[j][2] - (b[0] - a[0]) / l * o * e]; }; g.quad(F(i, .58, y1 + .3), F(i + 1, .58, y1 + .3), F(i + 1, .92, y1 + .3), F(i, .92, y1 + .3)); g.quad(F(i, .92, y1 + .3), F(i + 1, .92, y1 + .3), F(i + 1, .92, y1 - .05), F(i, .92, y1 - .05)); g.quad(F(i, .58, y1 + .3), F(i + 1, .58, y1 + .3), F(i + 1, .58, y1 - .05), F(i, .58, y1 - .05)); }
+    for (const i of [14, 30, 47, 63, 80, 97]) { const p = path[i], q = path[i + 1]; g.at(p[0], y1 + .3, p[2], Math.atan2(q[0] - p[0], q[2] - p[2]), () => { g.mat(L.STONE, 1.04, .2); g.bbox(-1.5, 0, -1.1, 1.5, .16, 1.1, .04); g.bbox(-2.2, -.32, -1.1, -1.4, .02, 1.1, .04); g.bbox(1.4, -.32, -1.1, 2.2, .02, 1.1, .04); }); }
+    for (let i = 0; i < 13; i++) g.put('lampS', ...Q(lerp(22 * DEG, 150 * DEG, i / 12), -2.4, y1), 0); for (let i = 0; i < 7; i++) { const t = lerp(48 * DEG, 138 * DEG, i / 6), p = Q(t, -1.7, y1); g.put('bench', ...p, Math.atan2(p[0], p[2] + 3) + PI); }
+  }
+  return { ...g.finish('terrace'), frame: 'city' };
+}
+
+// ------------------------------------------------------------ 大台阶与两侧水阶
+const PRF = STAIR.prof, yS = z => { for (let i = 0; i < PRF.length - 1; i++) if (z <= PRF[i][0] && z >= PRF[i + 1][0]) return lerp(PRF[i][1], PRF[i + 1][1], (PRF[i][0] - z) / (PRF[i][0] - PRF[i + 1][0])); return z > PRF[0][0] ? PRF[0][1] : PRF[PRF.length - 1][1]; };
+export function grandStair() {
+  const g = new Geo(), H = STAIR.w / 2; g.mat(L.STONE, 1.05, .12);
+  for (const [i, n] of [[0, 102], [2, 72], [4, 67]]) { const a = PRF[i], b = PRF[i + 1]; g.at(0, a[1], a[0], 0, () => stairs(g, STAIR.w, n, (b[1] - a[1]) / n, (a[0] - b[0]) / n, { side: false })); }
+  for (const [za, zb, y] of [[133.8, 127.8, 25], [106.2, 100.2, 38]]) { g.mat(L.PAVING, 1.06, .1); g.q(-H, y, za, H, y, za, H, y, zb, -H, y, zb); g.mat(L.MARBLE, [.84, .72, .58], 0); for (const q of [.5, 5.1]) g.q(-H + .6, y + .012, za - q, H - .6, y + .012, za - q, H - .6, y + .012, za - q - .4, -H + .6, y + .012, za - q - .4); for (let k = -3; k <= 3; k++) { g.mat(L.MARBLE, k % 2 ? [.92, .86, .78] : [.62, .66, .74], 0); const x = k * 3.2, z = (za + zb) / 2; g.quad([x - 1.2, y + .014, z], [x, y + .014, z + 1.2], [x + 1.2, y + .014, z], [x, y + .014, z - 1.2]); } }
+  for (const s of [-1, 1]) g.with(S(s, 1, 1), () => {
+    const wall = (x0, x1, h, o = {}) => { for (let i = 0; i < PRF.length - 1; i++) { const a = PRF[i], b = PRF[i + 1]; g.mat(L.STONE, 1.04, .2); g.quad([x0, a[1] + h, a[0]], [x1, a[1] + h, a[0]], [x1, b[1] + h, b[0]], [x0, b[1] + h, b[0]]); g.mat(L.ASHLAR, 1.03, .25); g.quad([x0, a[1] - 1.3, a[0]], [x0, b[1] - 1.3, b[0]], [x0, b[1] + h, b[0]], [x0, a[1] + h, a[0]]); if (!o.outer) g.quad([x1, a[1] - 1.3, a[0]], [x1, b[1] - 1.3, b[0]], [x1, b[1] + h, b[0]], [x1, a[1] + h, a[0]]); } g.mat(L.STONE, 1.03, .2); g.box(x0 - .08, 6, 164.3, x1 + .08, 6.6 + h + .5, 165.6); };
+    wall(H, H + 1.2, .5); wall(16.4, 17.6, .5, { outer: true });
+    // 栏杆与灯柱：扶手随坡，平台处设高座灯
+    const rail = (x, e) => { for (let i = 0; i < 3; i++) { const a = PRF[i * 2], b = PRF[i * 2 + 1]; balustrade(g, [[x, a[1] + .5, a[0] - .3], [x, b[1] + .5, b[0] + .3]], { post: 3.6, tint: 1.03 }); if (i < 2) { const c = PRF[i * 2 + 2]; balustrade(g, [[x, b[1] + .5, b[0] - .5], [x, c[1] + .5, c[0] + .5]], { post: 2.6, tint: 1.03 }); } } }; rail(H + .6); rail(17);
+    for (const [z, y] of [[164.95, 6.6], [133.8, 25], [127.8, 25], [106.2, 38], [100.2, 38], [80.1, 50]]) { g.mat(L.STONE, 1.05, .15); const yy = z > 164 ? y + 1 : y + .5; g.at(H + .6, yy, z, 0, () => { g.bbox(-.62, -.1, -.62, .62, 1.5, .62, .05); g.cbox(0, 1.5, 0, 1.5, .16, 1.5); rectMold(g, -.62, -.62, .62, .62, .05, PROF.string(.22)); }); g.put('lampS', H + .6, yy + 1.62, z, 0, 1.12); g.at(17, yy, z, 0, () => { g.bbox(-.62, -.1, -.62, .62, 1.3, .62, .05); g.cbox(0, 1.3, 0, 1.45, .14, 1.45); }); g.put('urn', 17, yy + 1.44, z, 0, 1.35, BLOOMS[Math.round(z) % 5]); }
+    // 台阶体外侧墙：两道穿行拱洞
+    const X = 17.6, arches = [{ z: 143.4, w: 4.2, y0: 11.3, ys: 14.9 }, { z: 103.2, w: 5, y0: 24.8, ys: 30.6 }], Z = [164.4, 80.1, 139.2, ...PRF.map(p => p[0])]; for (const a of arches) for (let i = 0; i <= 14; i++) Z.push(a.z + Math.cos(PI * i / 14) * a.w / 2); Z.push(...Array.from({ length: 16 }, (_, i) => lerp(164.4, 80.1, i / 15))); Z.sort((p, q) => p - q);
+    g.mat(L.MASONRY, 1.02, .35); for (let i = 0; i < Z.length - 1; i++) { const a = Z[i], b = Z[i + 1]; if (b - a < 1e-3) continue; const m = (a + b) / 2, A = arches.find(q => Math.abs(m - q.z) < q.w / 2), base = m > 139.2 ? 5.4 : 24.4, lo = z => A ? A.ys + Math.sqrt(Math.max(0, A.w * A.w / 4 - (z - A.z) ** 2)) : base; g.quad([X, lo(a), a], [X, lo(b), b], [X, yS(b) + .5, b], [X, yS(a) + .5, a]); if (A) { g.mat(L.ASHLAR, .92, .3); g.quad([X, lo(a), a], [X, lo(b), b], [0, lo(b), b], [0, lo(a), a]); g.mat(L.MASONRY, 1.02, .35); } }
+    for (const a of arches) { g.mat(L.ASHLAR, .92, .3); for (const e of [-1, 1]) g.quad([X, a.y0 - .6, a.z + e * a.w / 2], [0, a.y0 - .6, a.z + e * a.w / 2], [0, a.ys, a.z + e * a.w / 2], [X, a.ys, a.z + e * a.w / 2]); g.with(chain(T(X, 0, a.z), RY(PI / 2)), () => { g.mat(L.STONE, 1.03, .2); voussoirs(g, 0, a.ys, a.w, 'round', 1, .75, -.1, .22, 13, { key: true }); for (const e of [-1, 1]) g.box(e * (a.w / 2 + .4) - .4, a.y0 - .5, -.05, e * (a.w / 2 + .4) + .4, a.ys, .2); }); g.mat(L.PAVING, 1, .1); g.quad([0, a.y0 + .1, a.z - a.w / 2], [X, a.y0 + .1, a.z - a.w / 2], [X, a.y0 + .1, a.z + a.w / 2], [0, a.y0 + .1, a.z + a.w / 2]); g.put('lamp', X + .4, a.y0 + .1, a.z + a.w / 2 + .9); }
+    g.mat(L.STONE, 1.02, .3); for (let i = 0; i < PRF.length - 1; i++) { const a = PRF[i], b = PRF[i + 1]; for (const [h0, h1, d] of [[-.1, .5, .22]]) { g.quad([X + d, a[1] + h0, a[0]], [X + d, b[1] + h0, b[0]], [X + d, b[1] + h1, b[0]], [X + d, a[1] + h1, a[0]]); g.quad([X, a[1] + h1, a[0]], [X, b[1] + h1, b[0]], [X + d, b[1] + h1, b[0]], [X + d, a[1] + h1, a[0]]); g.quad([X, a[1] + h0 - .25, a[0]], [X, b[1] + h0 - .25, b[0]], [X + d, b[1] + h0, b[0]], [X + d, a[1] + h0, a[0]]); } }
+    // 水阶：一级级浅盆跌落
+    const x0 = H + 1.2, x1 = 16.4, xm = (x0 + x1) / 2; for (let i = PRF.length - 1; i > 0; i--) { const top = PRF[i], bot = PRF[i - 1], dz = bot[0] - top[0], dy = top[1] - bot[1]; if (dy < .1) { g.mat(L.STONE, .95, .4); g.q(x0, top[1] - .25, top[0], x1, top[1] - .25, top[0], x1, top[1] - .25, bot[0], x0, top[1] - .25, bot[0]); flow(g, [[xm, top[1] - .05, top[0]], [xm, top[1] - .05, (top[0] + bot[0]) / 2], [xm, top[1] - .05, bot[0]]], 3.2, { speed: 1.6, foam: .35, foamAt: k => .2 + .7 * Math.exp(-k * 5) }); continue; }
+      const n = Math.round(dz / 1.55), run = dz / n, rs = dy / n; for (let k = 0; k < n; k++) { const z = top[0] + run * k, y = top[1] - rs * k - .1, yn = y - rs; g.mat(L.STONE, .98, .45); g.q(x0, y - .16, z, x1, y - .16, z, x1, y - .16, z + run - .16, x0, y - .16, z + run - .16); g.box(x0, yn - .3, z + run - .2, x1, y - .06, z + run, 56); flow(g, [[xm, y, z], [xm, y, z + run * .5], [xm, y, z + run]], 3.2, { speed: 1.9, foam: .5, foamAt: q => .22 + 1.0 * Math.exp(-q * 4) }); fall(g, [x0, y, z + run], [x1, y, z + run], [0, 0, 1], rs + .02, { v: .55, ny: 5, nx: 4, foam: .8 }); } }
+  });
+  // 顶端：两座高座火盆灯与门槛石
+  return { ...g.finish('grandStair'), frame: 'city' };
+}
+
+// ------------------------------------------------------------ 礼仪广场
+export function plaza() {
+  const g = new Geo(), cz = 65.4, y = 50, w = [1.06, 1.0, .9], blue = [.42, .52, .70], rose = [.90, .66, .52], cream = [1.08, 1.02, .92], dark = [.40, .40, .44];
+  g.at(0, y, cz, 0, () => {
+    const wedge = (r0, r1, n, cols, h, a0 = 0, gap = 0) => { for (let i = 0; i < n; i++) { const c = cols[i % cols.length]; g.mat(L.MARBLE, c, .04); const s0 = a0 + TAU * (i + gap) / n, s1 = a0 + TAU * (i + 1 - gap) / n, m = Math.max(1, Math.round((s1 - s0) * r1 / 1.6)); for (let k = 0; k < m; k++) { const a = lerp(s0, s1, k / m), b = lerp(s0, s1, (k + 1) / m), P = (t, r) => [Math.sin(t) * r, h, Math.cos(t) * r]; g.quad(P(a, r0), P(a, r1), P(b, r1), P(b, r0)); } } };
+    const ring = (r0, r1, c, h, l = L.MARBLE) => { g.mat(l, c, .04); disc(g, r0, r1, h, 96); };
+    ring(14.1, 14.7, dark, .022); wedge(10.4, 14.1, 48, [cream, rose, cream, blue], .02); ring(9.8, 10.4, dark, .024); ring(9.95, 10.12, [1, 1, 1], .034, L.GOLD); wedge(4.6, 9.8, 24, [cream, [.86, .82, .76]], .02); ring(4.1, 4.6, dark, .024); ring(0, 4.1, blue, .022);
+    // 光芒：由星向外延伸的长楔
+    for (let i = 0; i < 16; i++) { const a = TAU * i / 16, l = i % 2 ? 8.6 : 9.6, hw = i % 2 ? .06 : .085; g.mat(L.MARBLE, i % 2 ? rose : [.98, .82, .46], .02); const P = (t, r) => [Math.sin(t) * r, .032, Math.cos(t) * r]; g.tri(P(a - hw, 4.7), P(a, l), P(a + hw, 4.7)); }
+    // 八角星嵌饰：金与白两色棱面
+    for (let i = 0; i < 16; i++) { const a = TAU * i / 16, big = i % 2 === 0, r = big ? 3.95 : 2.7, da = PI / 16, ri = 1.35, P = (t, R, h = .045) => [Math.sin(t) * R, h, Math.cos(t) * R], h = big ? .05 : .04; g.mat(big ? L.GOLD : L.MARBLE, big ? 1 : cream, 0); g.tri([0, h, 0], P(a, r, h), P(a - da * 1.6, ri, h)); g.mat(big ? L.GOLD : L.MARBLE, big ? [.62, .56, .50] : [.80, .74, .66], 0); g.tri([0, h, 0], P(a, r, h), P(a + da * 1.6, ri, h)); } g.mat(L.GOLD, 1); lathe(g, [[.62, .05], [.6, .09], [.3, .14], [0, .15]], 24);
+    // 广场外缘的方格铺装带
+    g.mat(L.MARBLE, dark, .05); for (const s of [-1, 1]) { g.q(s * 16.2, .02, -15, s * 16.7, .02, -15, s * 16.7, .02, 14.2, s * 16.2, .02, 14.2); }
+  });
+  // 两列高台座立像，形态各异
+  for (const s of [-1, 1]) for (let i = 0; i < 6; i++) { const z = 53.2 + i * 5.7, x = s * 19.6; g.at(x, y, z, s > 0 ? -PI / 2 : PI / 2, () => { g.mat(L.STONE, 1.04, .15); g.cbox(0, 0, 0, 3.5, .28, 3.5); g.cbox(0, .28, 0, 3.0, .28, 3.0); rectMold(g, -1.2, -1.2, 1.2, 1.2, .56, PROF.plinth(.7, .2)); g.mat(L.ASHLAR, 1.06, .12); g.bbox(-1.12, .56, -1.12, 1.12, 4.0, 1.12, .05); g.mat(L.STONE, 1.05, .12); rectMold(g, -1.12, -1.12, 1.12, 1.12, 3.75, PROF.cornice(.55)); g.cbox(0, 4.0, 0, 2.7, .3, 2.7); for (let k = 0; k < 4; k++) g.with(RY(k * PI / 2), () => { g.mat(L.STONE, 1, .1); bar(g, [[-.75, 1.5], [.75, 1.5], [.75, 3.3], [-.75, 3.3]], .12, 1.1, 1.2, { closed: true }); g.mat(L.GOLD, 1); bar(g, circle2(.34, 16, 0, 2.4), .08, 1.1, 1.17, { closed: true }); }); g.put('statue' + (s > 0 ? i : (i + 6)), 0, 4.34, 0, 0, 3.15, 1.06); }); }
+  for (const s of [-1, 1]) { for (const z of [55.9, 67.3, 78.7]) { g.put('urn', s * 19.6, y, z + .2, 0, 1.5, BLOOMS[(z | 0) % 5]); } g.at(s * 24.8, y, 78, 0, () => mast(g)); g.at(s * 24.8, y, 57, 0, () => mast(g)); g.put('bench', s * 23.4, y, 62, -s * PI / 2); g.put('bench', s * 23.4, y, 72, -s * PI / 2); }
+  return { ...g.finish('plaza'), frame: 'city' };
+}
+/** 旗杆：石座、铜座与高杆，挂长幡 */
+function mast(g) { g.mat(L.STONE, 1.03, .15); lathe(g, [[1.2, 0], [1.2, .3], [.95, .35], [.95, 1.0], [1.05, 1.1], [1.05, 1.25], [.5, 1.3], [.4, 1.7]], 8, { crease: .1 }); g.mat(L.IRON, 1.2); lathe(g, [[.2, 1.6], [.13, 5], [.09, 14.6]], 10); finialG(g, 0, 14.5, 0, .7); g.mat(L.GOLD, 1); rod(g, [-1.35, 13.4, 0], [1.35, 13.4, 0], .06, 6); (g.data.banners = g.data.banners || []).push([...g.world(0, 13.35, .02), 0, 1, 2.4, 8.4, 0]); }
+
+// ------------------------------------------------------------ 蓄水池、叠瀑
+/** 从蓄水池向一侧的叠瀑：每级一座石盆 */
+const CASC = [ // 目标角度与各级半径
+  { a: 157 * DEG, r: [5.2, 5.6, 6.0, 6.4], y: [44.6, 38.2, 31.9, 25.55] }, { a: -150 * DEG, r: [5, 5.4, 5.8, 6.3, 7.2], y: [46, 41, 36, 31, 25.55] }
+];
+export function cistern() {
+  const g = new Geo(), { x: cx, z: cz, r, y } = CIST, ro = r + 1.6, y0 = 24.4;
+  g.at(cx, 0, cz, 0, () => {
+    g.mat(L.MASONRY, 1.03, .38); lathe(g, [[ro + 1.4, y0], [ro + 1.2, y0 + 2], [ro + .1, y0 + 4], [ro, y0 + 5], [ro, y + .4]], 72); g.mat(L.STONE, 1.02, .28); lathe(g, [[ro, y - 1.4], [ro + .7, y - .4], [ro + .9, y - .3], [ro + .9, y + .5], [ro + .6, y + .62], [ro + .6, y + 1.05], [ro + .7, y + 1.1], [ro + .7, y + 1.3], [r, y + 1.3], [r, y - 2.4], [0, y - 2.4]], 72); lathe(g, [[ro, y0 + 11.6], [ro + .4, y0 + 11.9], [ro + .4, y0 + 12.3], [ro, y0 + 12.6]], 72);
+    const nb = 14; for (let i = 0; i < nb; i++) { const a = TAU * (i + .5) / nb; g.at(Math.sin(a) * ro, 0, Math.cos(a) * ro, a, () => { g.mat(L.MASONRY, 1.02, .4); g.box(-.8, y0, -.3, .8, y0 + 17, 1.7, 35); g.quad([-.8, y0 + 17, 1.7], [.8, y0 + 17, 1.7], [.8, y0 + 20.5, 0], [-.8, y0 + 20.5, 0]); for (const s of [-1, 1]) g.tri([s * .8, y0 + 17, 1.7], [s * .8, y0 + 17, 0], [s * .8, y0 + 20.5, 0]); }); const b = TAU * i / nb; g.at(Math.sin(b) * (ro - .14), 0, Math.cos(b) * (ro - .14), b, () => { for (const [q0, q1, w] of [[y0 + 4.5, y0 + 9, 3.2], [y0 + 14.4, y0 + 19.6, 3.2]]) { g.mat(L.IRON, [.5, .52, .55]); polyV(g, openLine(w, q0, q1, 'round', 1, 14), .06); g.mat(L.STONE, 1, .3); ribbon(g, openLine(w, q0, q1, 'round', 1, 14), [[-.2, 0], [-.2, .45], [.35, .5], [.45, .1]]); g.box(-w / 2 - .4, q0 - .3, 0, w / 2 + .4, q0, .6); } g.put('vine', .4, y0 + 22, .9, 0, [2, 4 + (i * 7 % 5), 1.2]); }); }
+    pool(g, 0, y, 0, r + .05, { seg: 64, rings: 8, foam: .05, src: [[1, -11.5, 2.6]] });
+    // 池心石亭：四柱托小穹顶
+    g.mat(L.STONE, 1.02, .3); lathe(g, [[2.9, y - 2.4], [2.9, y + .2], [2.6, y + .5], [0, y + .5]], 32); for (let i = 0; i < 6; i++) { const a = TAU * i / 6; column(g, Math.sin(a) * 1.9, y + .5, Math.cos(a) * 1.9, 4.2, .24, { seg: 10 }); } g.mat(L.STONE, 1.02, .2); lathe(g, [[1.6, y + 4.7], [2.25, y + 4.7], [2.3, y + 5.2], [2.55, y + 5.5], [2.55, y + 5.7], [2.2, y + 5.75]], 32); const t = dome(g, 2.2, 2.3, y + 5.75, { seg: 32, rows: 10, ribs: 8, ribW: .16, ribD: .1 }); finialG(g, 0, t - .05, 0, .8); g.put('statue10', 0, y + .5, 0, PI, 1.7);
+    for (let i = 0; i < 24; i++) { const a = TAU * i / 24; g.at(Math.sin(a) * (ro + .15), y + 1.3, Math.cos(a) * (ro + .15), a, () => { g.mat(L.STONE, 1.03, .2); g.bbox(-.3, 0, -.3, .3, .5, .3, .04); if (i % 3 === 0) { g.with(T(0, .5, 0), () => { g.mat(L.STONE, 1.03, .2); lathe(g, [[.3, 0], [.12, .1], [.3, .35], [.22, .6], [0, .68]], 10); }); } }); }
+  });
+  for (const C of CASC) {
+    const e = pol(C.a, 139, 0), dx = e[0] - cx, dz = e[2] - cz, l = Math.hypot(dx, dz), d = [dx / l, 0, dz / l], sd = [d[2], 0, -d[0]], ry = Math.atan2(d[0], d[2]); let cd = 0, pr = ro - .4, py = y; const at = (u, x, h) => [cx + d[0] * u + sd[0] * x, h, cz + d[2] * u + sd[2] * x];
+    const lip = (u, yy, w) => { g.at(cx + d[0] * u, 0, cz + d[2] * u, ry, () => { g.mat(L.STONE, 1.02, .4); g.box(-w / 2 - .5, yy - .5, -1.6, w / 2 + .5, yy - .14, .55); for (const s of [-1, 1]) g.box(s * (w / 2 + .25) - .28, yy - .5, -1.6, s * (w / 2 + .25) + .28, yy + .55, .5); }); };
+    C.r.forEach((q, i) => {
+      const w = Math.min(5.4, pr * 1.05), u = cd + pr; lip(u, py, w); flow(g, [at(u - 1.7, 0, py + .02), at(u - .6, 0, py + .02), at(u + .5, 0, py + .01)], w, { speed: 2.2, foam: .35 }); const yy = C.y[i]; fall(g, at(u + .5, -w / 2, py), at(u + .5, w / 2, py), d, py - yy + .05, { v: 1.5, foam: .9, nx: 6, spread: .25, curve: .12 }); fall(g, at(u + .55, -w * .42, py - .1), at(u + .55, w * .42, py - .1), d, py - yy, { v: 1.05, foam: 1.1, nx: 4, alpha: .7, t0: .37 });
+      const c = u + q - 1.0, ro2 = q + .75; g.at(cx + d[0] * c, 0, cz + d[2] * c, ry, () => {
+        g.mat(L.MASONRY, 1.02, .5); lathe(g, [[ro2 + .7, y0], [ro2 + .6, y0 + Math.min(1.4, (yy - y0) * .4)], [ro2, y0 + Math.min(2.4, (yy - y0) * .6)], [ro2, yy - .3]], 40); g.mat(L.STONE, 1.02, .4); lathe(g, [[ro2, yy - .9], [ro2 + .4, yy - .4], [ro2 + .5, yy - .3], [ro2 + .5, yy + .28], [ro2 + .3, yy + .42], [q, yy + .42], [q, yy - 1.2], [0, yy - 1.2]], 40); pool(g, 0, yy, 0, q + .04, { seg: 36, rings: 5, foam: .16, src: [[0, -q + 2.3, 2.4]] });
+        if (yy - y0 > 5) for (let k = 0; k < 9; k++) { const a = TAU * k / 9 + .35; g.at(Math.sin(a) * ro2, 0, Math.cos(a) * ro2, a, () => { const h = yy - y0; g.mat(L.IRON, [.42, .44, .46]); polyV(g, openLine(1.9, y0 + h * .3, y0 + h * .62, 'round', 1, 10), .05); g.mat(L.STONE, 1, .35); ribbon(g, openLine(1.9, y0 + h * .3, y0 + h * .62, 'round', 1, 12), [[-.1, 0], [-.1, .3], [.3, .34], [.36, 0]]); g.put('vine', .8, yy + .3, .5, 0, [1.6, h * .4, 1.2]); }); }
+        for (let k = 0; k < 7; k++) { const a = (k - 3) * .5 + PI; g.put(k % 2 ? 'bloom' : 'bush', Math.sin(a) * (q + 1.8), y0 + .5, Math.cos(a) * (q + 1.8), k, 1.3, BLOOMS[k % 5]); }
+      }); cd = c; pr = q; py = yy;
+    });
+    // 末级越过挡土墙，落进外圈水潭
+    { const u = cd + pr, a = C.a, yo = cityGround(Math.sin(a) * 146, Math.cos(a) * 146) + .5, w = 4.6, q = pol(a, 1, 0), s = [Math.cos(a), 0, -Math.sin(a)], P = (R, x, h) => [q[0] * R + s[0] * x, h, q[2] * R + s[2] * x], st = at(u - 1, 0, py); flow(g, [st, [lerp(st[0], q[0] * 139, .5), py, lerp(st[2], q[2] * 139, .5)], P(139, 0, py), P(140.9, 0, py - .02)], w, { speed: 2, foam: .3 }); fall(g, P(140.9, -w / 2, py), P(140.9, w / 2, py), q, py - yo, { v: 1.9, foam: .95, nx: 6, spread: .4, curve: .2 }); fall(g, P(140.8, -w * .4, py - .1), P(140.8, w * .4, py - .1), q, py - yo - .1, { v: 1.3, foam: 1.1, alpha: .7, nx: 4, t0: .4 });
+      g.at(q[0] * 139.6, 0, q[2] * 139.6, a, () => { g.mat(L.STONE, 1.02, .4); g.box(-w / 2 - .7, py - .9, -4, w / 2 + .7, py - .25, 1.4); for (const e of [-1, 1]) { g.box(e * (w / 2 + .35) - .35, py - .9, -4, e * (w / 2 + .35) + .35, py + .6, 1.3); g.with(T(e * (w / 2 + .35), py + .6, .9), () => { g.mat(L.STONE, 1.02, .2); g.bbox(-.45, 0, -.45, .45, 1, .45, .04); }); g.put('urn', e * (w / 2 + .35), py + 1.6, .9, 0, 1.3, BLOOMS[2]); } g.mat(L.STONE, 1, .4); for (const e of [-1, 1]) for (let k = 0; k < 3; k++) g.box(e * 1.7 - .35, py - 1.9 - k * .7, 0, e * 1.7 + .35, py - .9 - k * .7, 1.3 - k * .4); });
+      const pc = P(146, 0, 0); g.mat(L.STONE, 1, .4); lathe(g, [[6.7, yo - 1.4], [6.7, yo - .1], [6.5, yo], [6.5, yo + .2], [5.7, yo + .2], [5.7, yo - 1.2], [0, yo - 1.2]], 44, { cx: pc[0], cz: pc[2] }); pool(g, pc[0], yo - .05, pc[2], 5.74, { seg: 40, rings: 6, foam: .2, src: [[P(143.4, 0, 0)[0], P(143.4, 0, 0)[2], 2.8]] }); }
+  }
+  // 分向台面水渠的两道小石槽
+  for (const s of [-1, 1]) { const a = [s * 8.4, 51.1, -97.4], b = [s * 13.4, 50.35, -91.3], d = norm([b[0] - a[0], 0, b[2] - a[2]]), q = [d[2], 0, -d[0]], P = (p, x, h) => [p[0] + q[0] * x, p[1] + h, p[2] + q[2] * x]; flow(g, [a, [(a[0] + b[0]) / 2, 50.72, (a[2] + b[2]) / 2], b, [b[0] + d[0], 50.16, b[2] + d[2]]], 1.1, { speed: 2.4, foam: .5 }); g.mat(L.STONE, 1.02, .35); for (const e of [-1, 1]) { g.quad(P(a, e * .55, .25), P(b, e * .55, .25), P(b, e * .95, .25), P(a, e * .95, .25)); g.quad(P(a, e * .95, .25), P(b, e * .95, .25), P(b, e * .95, -1), P(a, e * .95, -1)); g.quad(P(a, e * .55, .25), P(b, e * .55, .25), P(b, e * .55, -.5), P(a, e * .55, -.5)); } g.quad(P(a, -.95, -1), P(b, -.95, -1), P(b, .95, -1), P(a, .95, -1)); }
+  return { ...g.finish('cistern'), frame: 'city' };
+}

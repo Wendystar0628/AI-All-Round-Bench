@@ -1,0 +1,9 @@
+import fs from 'node:fs'; import path from 'node:path'; import { bootstrap, compileWith, ROOT } from '../nlc.mjs'; import { newRoot, run, toNL, toJS } from '../../src/machine/vm.js'; import { terrain, pads, obstacles, trees } from './world.mjs'; import { flight } from './craft.mjs';
+export const TUNE = { end: 15, lift: 2.3, fault: 7.6, kind: 1, lag: 0.2, lagr: 0.09,
+  alt: [[2.2, 0], [3.8, 5], [7.4, 12], [9, 12], [12, 7]], vel: [[3.5, 0], [5.6, 11], [8, 12.5], [12, 9]], hdg: [[3.1, 90], [4.6, 101], [7.0, 64]], side: [[4, 0], [15, 0]], cut: [[8.9, 1], [10, 0.8], [11, 0.55]], jlon: [[8.4, 0], [9.4, 0.12], [10.4, 0.35]], jlat: [[8.4, 0], [9.6, -0.1], [10.6, 0.3]] };
+export function world() { return { terrain, pads, obstacles, trees: trees(), flight }; }
+let img = null; export function fly(tune = TUNE, sc = world()) {
+  img = img || bootstrap().img; const src = fs.readFileSync(path.join(ROOT, 'tools/scene/pilot.nl'), 'utf8'); const c = newRoot(compileWith(img, '/pilot.nl', src), 1e10, null); c.priv = false; let n = 0;
+  for (;;) { const r = run(c, 1e9); n += c.last; if (r === 1) { const [call] = c.trap; c.st = 0; c.stack[c.stack.length - 1].r.push(toNL(call === 'scene' ? sc : tune)); c.trap = null; continue; } if (r === 3) throw new Error(c.err); if (r === 2) { const o = toJS(c.result); o.cost = n; return o; } }
+}
+if (process.argv[1].endsWith('fly.mjs')) { const t0 = performance.now(), o = fly(); console.log('t     x     高    z     前速  升速   航向  前倾  右倾  偏航  转速 爆 脱落 桨 静'); for (const r of o.out) console.log(r.map((v, i) => (i === 11 ? (v < 0 ? '-' : (v / 120).toFixed(2)) : v.toFixed(i > 11 ? 0 : i === 0 ? 2 : i > 6 && i < 11 ? 2 : 1)).padStart(5)).join(' ')); console.log('未静止', o.mv, JSON.stringify(o.wh).slice(0, 400), '指令', (o.cost / 1e6).toFixed(1) + 'M', '撞击', o.hit.toFixed(1), '记录', o.log, (performance.now() - t0).toFixed(0) + 'ms', o.at.join('')); }

@@ -1,0 +1,2 @@
+export { flat, strokeShape, boundsOf, offsetShapes } from '../geo/path.js';
+export class LRUShim { constructor(n, del) { this.n = n; this.del = del; this.m = new Map(); } get(k) { const v = this.m.get(k); if (v) { this.m.delete(k); this.m.set(k, v); } return v; } set(k, v) { this.m.set(k, v); if (this.m.size > this.n) { const a = this.m.keys().next().value; this.del?.(this.m.get(a)); this.m.delete(a); } return v; } }

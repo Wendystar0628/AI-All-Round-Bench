@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>积云图集烘焙</title>
+<style>body{margin:0;background:#4fb0f0}canvas{width:100vw}</style>
+<!-- 在 GPU 上对一团团"花椰菜"状的球体做光线步进，烘成 4×3 的积云图集，存为 assets/clouds.webp。
+     用法：node gen/serve.mjs 后打开 /gen/clouds.html，等标题变成 done。 -->
+<canvas id="c"></canvas>
+<script type="module">
+import { SUN } from '../shared/layout.js';
+import { CELLS } from '../src/sky.js';
+const CW = 1024, CH = 512, NX = 4, NY = 3, SS = 1, cv = document.getElementById('c'); cv.width = CW * NX; cv.height = CH * NY;
+const gl = cv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false });
+const VS = `#version 300 es
+in vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }`;
+const FS = `#version 300 es
+precision highp float; precision highp int; out vec4 o; uniform vec4 B[40]; uniform int nB; uniform vec2 org, size; uniform float asp, seed, flatY; uniform vec3 L;
+float h31(vec3 p){ uvec3 v = uvec3(ivec3(p) + 4096) * uvec3(73856093u, 19349663u, 83492791u); uint n = v.x ^ v.y ^ v.z; n ^= n >> 13; n *= 0x85ebca6bu; n ^= n >> 16; n *= 0xc2b2ae35u; n ^= n >> 13; return float(n >> 8) / 16777215.0; }
+vec3 h33(vec3 p){ return vec3(h31(p), h31(p + 57.0), h31(p + 113.0)); }
+float vn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(mix(h31(i), h31(i + vec3(1,0,0)), f.x), mix(h31(i + vec3(0,1,0)), h31(i + vec3(1,1,0)), f.x), f.y), mix(mix(h31(i + vec3(0,0,1)), h31(i + vec3(1,0,1)), f.x), mix(h31(i + vec3(0,1,1)), h31(i + vec3(1,1,1)), f.x), f.y), f.z); }
+float bump(vec3 p){ vec3 i = floor(p), f = fract(p); float m = 1.0; for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec3 g = vec3(x, y, z), d = g + 0.15 + 0.7 * h33(i + g) - f; m = min(m, dot(d, d)); } return 1.0 - m; }
+float smin(float a, float b, float k){ float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
+float sdf(vec3 p, int q){ float d = 9.0; for (int i = 0; i < nB; i++) d = smin(d, length((p - B[i].xyz) * vec3(1.0, 1.0, 0.9)) - B[i].w, 0.035); if (d > 0.22) return d - 0.10; vec3 s = p + seed; float a = 0.085 * (bump(s * 4.2) - 0.45) + (q > 0 ? 0.042 * (bump(s * 9.3 + 3.0) - 0.45) : 0.0) + (q > 1 ? 0.021 * (bump(s * 20.0 + 7.0) - 0.45) + 0.010 * (bump(s * 43.0 + 11.0) - 0.45) : 0.0); d -= a;
+  float fl = flatY + 0.018 * (vn(vec3(p.x * 5.0, 0.0, p.z * 5.0) + seed) - 0.5) + 0.010 * (vn(p * 16.0 + seed) - 0.5); return max(d, -(p.y - fl) * 0.9 - 0.012); }
+float dens(vec3 p, int q){ return smoothstep(0.004, -0.030, sdf(p, q)); }
+void main(){
+  vec2 uv = (gl_FragCoord.xy - org) / size; vec3 ro = vec3((uv.x - 0.5) * asp, uv.y, 0.62), rd = vec3(0.0, 0.0, -1.0); vec3 col = vec3(0.0); float T = 1.0, t = 0.0; float j = h31(vec3(gl_FragCoord.xy, 3.0));
+  float ed = min(min(uv.x, 1.0 - uv.x), 1.0 - uv.y); if (ed <= 0.0) { o = vec4(0.0); return; }
+  for (int i = 0; i < 150 && t < 1.24 && T > 0.01; i++) { vec3 p = ro + rd * t; float d = sdf(p, 2); if (d > 0.012) { t += max(d * 0.8, 0.008); continue; } float de = smoothstep(0.004, -0.030, d); float st = 0.0075; if (de > 0.0) {
+      float od = 0.0, s = 0.018; vec3 q = p; for (int k = 0; k < 7; k++) { q += L * s; od += dens(q, k < 3 ? 1 : 0) * s; s *= 1.55; } float x = od * 13.0; float li = 0.62 * exp(-x) + 0.38 * exp(-x * 0.22); float up = clamp(-sdf(p + vec3(0.0, 0.10, 0.0), 0) / 0.10, 0.0, 1.0); float hgt = smoothstep(flatY - 0.02, flatY + 0.42, p.y);
+      vec2 e = vec2(0.012, 0.0); vec3 n = normalize(vec3(sdf(p + e.xyy, 1), sdf(p + e.yxy, 1), sdf(p + e.yyx, 1)) - sdf(p, 1) + 1e-5); float nl = dot(n, L), cav = clamp(sdf(p + n * 0.055, 1) / 0.055, 0.0, 1.0);
+      float base = smoothstep(flatY + 0.005, flatY + 0.17 + 0.10 * vn(vec3(p.x * 4.0, 1.0, 2.0) + seed), p.y); float lit = smoothstep(0.10, 0.92, li) * smoothstep(-0.55, 0.50, nl) * mix(0.42, 1.0, smoothstep(0.05, 0.75, cav)) * mix(0.10, 1.0, base); vec3 sh = mix(vec3(0.600, 0.735, 0.900), vec3(0.830, 0.915, 0.990), clamp(hgt * 1.05 + (1.0 - up) * 0.35, 0.0, 1.0)); sh = mix(vec3(0.560, 0.700, 0.875), sh, 0.35 + 0.65 * base); vec3 c = mix(sh, vec3(1.0, 0.998, 0.985), lit); c += vec3(0.10, 0.09, 0.07) * smoothstep(0.45, 0.0, x) * smoothstep(-0.03, 0.0, d); float a = 1.0 - exp(-de * st * 165.0); col += T * a * min(c, 1.0); T *= 1.0 - a; } t += st; }
+  float al = 1.0 - T, e = smoothstep(0.0, 0.03, ed); o = vec4(col, al) * e;
+}`;
+const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
+const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr); gl.useProgram(pr); const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.bindAttribLocation(pr, 0, 'p'); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); const U = n => gl.getUniformLocation(pr, n);
+const rng = s => () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.SCISSOR_TEST); let t0 = performance.now();
+for (let n = 0; n < CELLS.length; n++) {
+  const [az, asp] = CELLS[n], r = rng(311 + n * 97), blobs = [], small = n > 8, fy = 0.13, A = asp / 2;
+  // 平底上排一列大球，再向上堆出几座塔：主塔偏在一侧
+  const main = (r() - 0.5) * 0.7 * A, sec = main + (main > 0 ? -1 : 1) * (0.55 + 0.25 * r()) * A; const top = x => { const g = (c, s, a) => a * Math.exp(-(((x - c) / s) ** 2)); return Math.max(g(main, 0.34 * A, small ? 0.44 : 0.66), g(sec, 0.26 * A, small ? 0.34 : 0.42), g(0, 0.62 * A, 0.24)); };
+  const N0 = small ? 9 : 12; for (let i = 0; i < N0; i++) { const x = (i / (N0 - 1) * 2 - 1) * A * 0.76 + (r() - 0.5) * 0.08, R = 0.10 + 0.05 * r() + 0.05 * (1 - Math.abs(x / A)); blobs.push([x, fy + R * 0.55, (r() - 0.5) * 0.25, R]); }
+  for (let i = 0; i < (small ? 12 : 26); i++) { const c = i % 3 === 0 ? sec : i % 3 === 1 ? main : (r() * 2 - 1) * A * 0.6, x = c + (r() - 0.5) * 0.5 * A * 0.7, H = top(x), u = Math.pow(r(), 0.6), R = Math.min(0.17, (0.07 + 0.10 * (1 - u * 0.6)) * (small ? 0.8 : 1)); if (Math.abs(x) > A * 0.78) continue; blobs.push([x, Math.min(fy + 0.05 + H * u, 0.93 - R), (r() - 0.5) * 0.36, R]); }
+  const D = Math.PI / 180, th = az * D, right = [Math.cos(th), 0, Math.sin(th)], fwd = [Math.sin(th), 0, -Math.cos(th)], dt = (a, c) => a[0] * c[0] + a[1] * c[1] + a[2] * c[2]; let L = [dt(SUN, right), SUN[1], -dt(SUN, fwd)]; L[1] = Math.max(L[1], 0.5); const l = Math.hypot(...L); L = L.map(v => v / l);
+  gl.uniform4fv(U('B'), new Float32Array(160).map((_, i) => blobs[i >> 2]?.[i & 3] ?? 0)); gl.uniform1i(U('nB'), Math.min(40, blobs.length)); gl.uniform1f(U('asp'), asp); gl.uniform1f(U('seed'), 5.7 + n * 13.1); gl.uniform1f(U('flatY'), fy); gl.uniform3fv(U('L'), L); const ox = (n % NX) * CW, oy = (NY - 1 - Math.floor(n / NX)) * CH; gl.uniform2f(U('org'), ox, oy); gl.uniform2f(U('size'), CW, CH); gl.viewport(0, 0, cv.width, cv.height);
+  const TS = 128; for (let y = 0; y < CH; y += TS) for (let x = 0; x < CW; x += TS) { gl.scissor(ox + x, oy + y, TS, TS); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.finish(); } document.title = `cloud ${n + 1}/${CELLS.length}`; await new Promise(r => setTimeout(r));
+}
+const blob = await new Promise(r => cv.toBlob(r, 'image/webp', 0.93)); const res = await fetch('/__save?p=assets/clouds.webp', { method: 'POST', body: blob }); window.__info = { ok: res.ok, kb: blob.size >> 10, ms: Math.round(performance.now() - t0), err: gl.getError() }; document.title = 'done';
+</script>

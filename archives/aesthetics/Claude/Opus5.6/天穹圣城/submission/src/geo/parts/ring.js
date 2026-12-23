@@ -1,0 +1,57 @@
+// 外环道路：统一的白石拱桥、栏杆、等距路灯、观景湾、踏步与平台；每次登岛与离岛都穿过一座带穹顶的门亭
+import { Geo, L, T, S, RX, RY, RZ, chain } from '../builder.js';
+import { PI, TAU, lerp, clamp, sat, smooth, rng, hash3, pathSampler } from '../util.js';
+import { lathe, disc, sweep, circPath, panel, openLine, archivolt, voussoirs, polyV, ribbon, bar, circle2, dome, finialG, pinnacle, pilaster, rectMold, balustrade, PROF, prism, ngon } from '../kit.js';
+import { RING, SAT, ROAD, ROAD_W } from '../layout.js';
+import { strips, archX, hangCone, bay } from './bridges.js';
+
+const PW = 3, HW = ROAD_W / 2 + .2, LA = 2.8;
+/** 桥面剖面：两端是平台，中间是坡道或踏步 */
+const deck = (Lx, y0, y1) => x => x <= LA ? y0 : x >= Lx - LA ? y1 : lerp(y0, y1, (x - LA) / (Lx - 2 * LA));
+const mats = (g, old) => old > .35 ? { ash: () => g.mat(L.OLDSTONE, [1.22, 1.19, 1.12], .45), sof: () => g.mat(L.OLDSTONE, 1.0, .5), st: (k = 1) => g.mat(L.OLDSTONE, [1.26 * k, 1.23 * k, 1.16 * k], .35), lay: L.OLDSTONE } : { ash: () => g.mat(L.ASHLAR, 1.15, .14 + old * .5), sof: () => g.mat(L.ASHLAR, 1.02, .25), st: (k = 1) => g.mat(L.STONE, 1.12 * k, .14 + old * .4), lay: L.STONE };
+
+function pier(g, y, long, old) {
+  const M = mats(g, old), yb = y - (long ? 21 : 16.5), h = HW - .1; M.ash(); g.box(-PW / 2, yb, -h, PW / 2, y - .8, h, 51); for (const s of [-1, 1]) g.at(0, 0, s * h, s > 0 ? 0 : PI, () => { M.st(1); g.box(-.95, yb, 0, .95, y - 1.5, .42, 43); g.quad([-.95, y - 1.5, .42], [.95, y - 1.5, .42], [.95, y - .85, .1], [-.95, y - .85, .1]); }); M.st(); rectMold(g, -PW / 2, -h, PW / 2, h, yb + 1.0, PROF.string(.6)); rectMold(g, -PW / 2, -h, PW / 2, h, y - 9.4, PROF.string(.5)); hangCone(g, 0, yb, PW + .1, 2 * h, long ? 19 : 12.5, { layer: old > .35 ? L.OLDSTONE : L.ASHLAR, trim: M.lay, tint: old > .35 ? 1.15 : 1.12, weather: .3 + old * .4 });
+}
+/** 一跨：x 从 0 到 Lx；bays 为 [起端左, 起端右, 末端左, 末端右] 的观景湾标记 */
+function spanModule(g, Lx, y0, y1, o) {
+  const { R, old, bays, id } = o, M = mats(g, old), D = deck(Lx, y0, y1), w = Lx - PW, rise = w * .43, c = Lx / 2, hw = HW, dy = y1 - y0, steep = Math.abs(dy) / (Lx - 2 * LA) > .115; let ys = 1e9;
+  for (let i = 1; i < 24; i++) { const u = i / 12 - 1; ys = Math.min(ys, D(c + u * w / 2) - 1.2 - rise * Math.sqrt(1 - u * u)); } const Y = x => ys + rise * Math.sqrt(Math.max(0, 1 - ((x - c) / (w / 2)) ** 2));
+  strips(g, [0, PW / 2, ...archX(c, w, 18), Lx - PW / 2, Lx, LA, Lx - LA], (x, m) => Math.abs(m - c) < w / 2 ? Y(x) : ys - .5, x => D(x) - .7, -hw + .25, hw - .25, M.ash, M.sof);
+  for (const s of [-1, 1]) g.with(chain(T(c, ys, s * (hw - .25)), RY(s > 0 ? 0 : PI), S(1, rise * 2 / w, 1)), () => { M.st(1.03); voussoirs(g, 0, 0, w, 'round', 1, .95, -.05, .14, 17, { key: true, rnd: old > .35 ? R : undefined, gap: old > .35 ? .04 : .02 }); });
+  for (const s of [-1, 1]) { const P = [[Lx, y1], [Lx - LA, y1], [LA, y0], [0, y0]].map(p => [p[0], p[1] - .82, s * (hw - .25)]); M.st(1.02); sweep(g, PROF.cornice(.8), P, { side: s }); g.det(() => { const n = Math.round(Lx / .95); for (let i = 0; i < n; i++) { const x = Lx * (i + .5) / n; g.box(x - .13, D(x) - 1.02, Math.min(s * (hw - .25), s * (hw + .16)), x + .13, D(x) - .62, Math.max(s * (hw - .25), s * (hw + .16)), 55); } }); }
+  // 桥面
+  const strip = (a, b, ya, yb) => { for (const [z0, z1, l, t, e] of [[-hw - .42, -2.3, L.PAVING, 1.1, 0], [-2.3, 2.3, L.COBBLE, 1.12, .012], [2.3, hw + .42, L.PAVING, 1.1, 0]]) { if (old > .35) g.mat(L.OLDSTONE, 1.15, .4); else g.mat(l, t, .1); g.quad([a, ya + e, z0], [b, yb + e, z0], [b, yb + e, z1], [a, ya + e, z1]); } };
+  strip(0, LA, y0, y0); strip(Lx - LA, Lx, y1, y1); if (!steep) strip(LA, Lx - LA, y0, y1); else { const n = Math.max(4, Math.round(Math.abs(dy) / .155)), run = (Lx - 2 * LA) / n, up = dy > 0; for (let i = 0; i < n; i++) { const a = LA + i * run, b = a + run, h0 = y0 + dy * i / n, h1 = y0 + dy * (i + 1) / n, top = up ? h1 : h0; M.st(i % 2 ? 1.0 : 1.05); g.quad([a, top, -hw - .42], [b, top, -hw - .42], [b, top, hw + .42], [a, top, hw + .42]); const xr = up ? a : b; g.quad([xr, h0, -hw - .42], [xr, h0, hw + .42], [xr, h1, hw + .42], [xr, h1, -hw - .42]); } }
+  M.st(1.06); g.box(-.55, y0 - .3, -hw - .4, .55, y0 + .03, hw + .4, 11); for (const s of [-1, 1]) { const P = [[LA, y0], [Lx - LA, y1]].map(p => [p[0], p[1] + .005, s * (hw - .28)]); if (steep) { g.quad([P[0][0], P[0][1], s * (hw - .55)], [P[1][0], P[1][1], s * (hw - .55)], [P[1][0], P[1][1] + .3, s * (hw - .55)], [P[0][0], P[0][1] + .3, s * (hw - .55)]); g.quad([P[0][0], P[0][1] + .3, s * (hw - .55)], [P[1][0], P[1][1] + .3, s * (hw - .55)], [P[1][0], P[1][1] + .3, s * hw], [P[0][0], P[0][1] + .3, s * hw]); } }
+  // 栏杆与路灯
+  for (const s of [-1, 1]) { const j = s > 0 ? 1 : 0, xa = bays[j] ? 2.35 : 0, xb = Lx - (bays[2 + j] ? 2.35 : 0), z = s * (hw + .14); const P = [[xa, y0, z], [LA, y0, z], [Lx - LA, y1, z], [xb, y1, z]]; balustrade(g, P, { post: 3.05, tint: old > .35 ? 1.18 : 1.12, layer: M.lay, weather: .1 + old * .4, skip: old > .35 ? d => hash3(Math.round(d * 3), id, s + 3) < .42 * old : null }); if (R.chance(.18 + old)) g.put('vine', R.r(3, Lx - 3), D(Lx / 2) - .9, s * (hw + .5), s > 0 ? 0 : PI, [R.r(1.6, 3), R.r(2.5, 6), 1.2], 1, R()); }
+  if (old > .35) for (let i = 0; i < 5; i++) { const x = R.r(1, Lx - 1), z = R.sgn() * R.r(2.2, 3.1); M.st(.95); g.with(chain(T(x, D(x) + .16, z), RY(R() * 6), RZ(R.r(-.3, .3))), () => g.bbox(-R.r(.2, .5), -.2, -.22, R.r(.2, .5), R.r(.05, .25), .22, .05)); }
+}
+
+// ------------------------------------------------------------ 门亭
+export function gatehouse(g, o = {}) {
+  const { old = 0, flag = 0 } = o, A = 4.4, B = 4.7, H = 6.9, M = mats(g, old); M.ash(); g.box(-A - 1.3, -5.6, -B - 1, A + 1.3, -.4, B + 1, 51); M.st(1.02); rectMold(g, -A - 1.3, -B - 1, A + 1.3, B + 1, -1.0, PROF.cornice(.95)); hangCone(g, 0, -5.6, 2 * A + 2.2, 2 * B + 1.6, 15, { layer: old ? L.OLDSTONE : L.ASHLAR, trim: M.lay, tint: 1.12 }); if (old) g.mat(L.OLDSTONE, 1.15, .4); else g.mat(L.PAVING, 1.1, .1); g.q(-A - 1.6, .02, -B - 1.3, A + 1.6, .02, -B - 1.3, A + 1.6, .02, B + 1.3, -A - 1.6, .02, B + 1.3); if (!old) { g.mat(L.MARBLE, [.82, .74, .62]); disc(g, 1.9, 2.3, .035, 32); g.mat(L.MARBLE, [.92, .72, .42]); for (let i = 0; i < 8; i++) { const a = TAU * i / 8; g.tri([Math.sin(a - .22) * .5, .035, Math.cos(a - .22) * .5], [Math.sin(a) * 1.8, .035, Math.cos(a) * 1.8], [Math.sin(a + .22) * .5, .035, Math.cos(a + .22) * .5]); } }
+  for (let k = 0; k < 4; k++) g.with(RY(k * PI / 2), () => { const pass = k % 2, h = pass ? B : A, d = pass ? A : B, ow = pass ? 5.0 : 4.6, os = pass ? 3.5 : 3.7; M.ash(); panel(g, -h, h, 0, H, [{ x: 0, w: ow, y0: 0, ys: os, type: 'round', n: 16 }], { z: d, reveal: 1.25, sill: false }); panel(g, -h + 1.25, h - 1.25, 0, H, [{ x: 0, w: ow, y0: 0, ys: os, type: 'round', n: 16 }], { z: d - 1.25, reveal: 0, sill: false }); M.st(1.03); archivolt(g, 0, 0, os, ow, 'round', 1, [[0, d - .1], [0, d + .14], [.12, d + .2], [.42, d + .2], [.52, d + .1], [.52, d - .1]], { n: 16 }); g.bbox(-.3, os + ow / 2 - .1, d, .3, os + ow / 2 + .85, d + .34, .05); for (const s of [-1, 1]) { pilaster(g, s * (h - .55), 0, .95, H, .2, { z: d, tint: 1.12, layer: M.lay }); g.mat(L.GOLD, 1); if (!old) g.with(chain(T(s * (ow / 2 + .62), os + ow / 2 + .15, d + .05), RX(PI / 2)), () => lathe(g, [[0, .02], [.2, .06], [.26, .02], [.3, 0]], 12)); } if (!pass) balustrade(g, [[-ow / 2 + .05, 0, d - .6], [ow / 2 - .05, 0, d - .6]], { post: 2.3, ends: false, layer: M.lay, tint: 1.12 }); });
+  M.st(1.05); rectMold(g, -A, -B, A, B, H - .1, PROF.cornice(1.05)); M.ash(); g.box(-A + .3, H + .9, -B + .3, A - .3, H + 1.7, B - .3, 51); M.st(1.05); rectMold(g, -A + .3, -B + .3, A - .3, B - .3, H + 1.45, PROF.string(.45)); g.q(-A + .2, H + 1.75, -B + .2, A - .2, H + 1.75, -B + .2, A - .2, H + 1.75, B - .2, -A + .2, H + 1.75, B - .2); g.mat(L.MARBLE, .95, .05); g.q(-A + 1, H - .25, -B + 1, A - 1, H - .25, -B + 1, A - 1, H - .25, B - 1, -A + 1, H - .25, B - 1);
+  for (const x of [-1, 1]) for (const z of [-1, 1]) { if (old && x > 0 && z > 0) continue; pinnacle(g, x * (A - .75), H + 1.7, z * (B - .75), .8, 3.1, { tint: old ? 1 : 1.1, gold: !old }); }
+  const yd = H + 1.7; M.ash(); prism(g, ngon(8, 3.45, PI / 8), yd, yd + 1.9, { top: false }); for (let i = 0; i < 8; i++) g.with(RY(i * PI / 4), () => { const z = 3.45 * Math.cos(PI / 8); g.mat(L.IRON, .3); polyV(g, openLine(.7, yd + .5, yd + 1.05, 'round', 1, 8), z + .02); M.st(1.05); ribbon(g, openLine(.7, yd + .5, yd + 1.05, 'round', 1, 10), [[0, z], [0, z + .1], [.14, z + .1], [.16, z]]); }); M.st(1.05); lathe(g, [[3.3, yd + 1.75], [3.75, yd + 2.0], [3.75, yd + 2.2], [3.3, yd + 2.3]], 8, { a0: PI / 8, a1: PI / 8 + TAU, crease: .01 });
+  if (!old) { const t = dome(g, 3.3, 3.3, yd + 2.2, { seg: 32, rows: 10, ribs: 8, ribW: .26, ribD: .16, layer: L.COPPER, a0: PI / 8, r0: .5 }); M.st(1.05); lathe(g, [[.75, t - .05], [.75, t + .15], [.5, t + .25], [.48, t + 1.1], [.68, t + 1.2], [.68, t + 1.35]], 8); g.mat(L.COPPER, 1); lathe(g, [[.7, t + 1.35], [.42, t + 1.75], [.08, t + 2.2]], 8); finialG(g, 0, t + 2.05, 0, .85); (g.data.flags = g.data.flags || []).push([...g.world(0, t + 4.4, 0), 2.0, .9, flag]); }
+  else { const pr = [[3.3, 0], [3.2, .7], [2.85, 1.5], [2.3, 2.2]].map(p => [p[0], p[1] + yd + 2.2]); g.mat(L.OLDSTONE, 1.1, .5); lathe(g, pr, 20, { a0: .5, a1: 4.1, crease: 1.2 }); lathe(g, pr.map(p => [p[0] - .3, p[1]]), 20, { a0: .5, a1: 4.1, crease: 1.2 }); for (let i = 0; i < 4; i++) g.put('vine', [-2.5, 1.5, 3, -3][i], H + 1.6, [B, B, -B, -B][i] * 1.02, i < 2 ? 0 : PI, [2.4, 3.6 + i, 1.2]); }
+  for (const x of [-1, 1]) for (const z of [-1, 1]) g.put('lampS', x * (A + .85), .02, z * (B + .4), 0, .95);
+}
+
+// ------------------------------------------------------------ 六段环桥
+const OLD = (key, t) => key === 'clock>ruins' ? smooth(.62, .92, t) : key === 'ruins>light' ? 1 - smooth(.10, .46, t) : 0;
+export function ring(k) {
+  const seg = RING[k], ps = pathSampler(seg.pts), key = seg.from + '>' + seg.to, m0 = 4.3, Ls = ps.len - 2 * m0, n = Math.round(Ls / 18.2), out = [], P = Array.from({ length: n + 1 }, (_, i) => ps.at(m0 + Ls * i / n).p), R = rng(170 + k);
+  P[0][1] = SAT[seg.from].y; P[n][1] = SAT[seg.to].y; const bayAt = i => i > 0 && i < n && i % 4 === 2 ? (i % 8 === 2 ? 1 : 2) : 0, CH = 4;
+  for (let c = 0; c < n; c += CH) {
+    const g = new Geo(); for (let i = c; i < Math.min(n, c + CH); i++) {
+      const a = P[i], b = P[i + 1], dx = b[0] - a[0], dz = b[2] - a[2], Lx = Math.hypot(dx, dz), old = OLD(key, (i + .5) / n), ry = Math.atan2(-dz, dx), ba = bayAt(i), bb = bayAt(i + 1);
+      g.at(a[0], 0, a[2], ry, () => { spanModule(g, Lx, a[1], b[1], { R, old, id: k * 100 + i, bays: [ba === 1, ba === 2, bb === 1, bb === 2] }); if (i) pier(g, a[1], i % 2 === 0, old); if (ba) bay(g, 0, a[1], (ba === 2 ? 1 : -1) * (HW + .14), ba === 2 ? 1 : -1, 2.55, { layer: old > .35 ? L.OLDSTONE : L.STONE, tint: 1.12, weather: .15 + old * .4 }); if (i) for (const s of [-1, 1]) { if (old > .6 && s > 0) continue; if ((ba === 1 && s < 0) || (ba === 2 && s > 0)) continue; g.put('lampS', 0, a[1] + .03, s * (HW - .32), 0, 1); } });
+    } out.push(g.finish('ring' + k + '_' + c / CH));
+  }
+  // 两端门亭
+  const g = new Geo(); for (const [q, kk] of [[0, seg.from], [ps.len, seg.to]]) { const p = ps.at(q), y = SAT[kk].y; g.at(p.p[0], y, p.p[2], Math.atan2(-p.t[2], p.t[0]), () => gatehouse(g, { old: kk === 'ruins' ? 1 : 0, flag: { harbor: 0, monastery: 2, wheel: 1, clock: 2, light: 0 }[kk] ?? 0 })); } out.push(g.finish('gatehouse' + k)); return out;
+}

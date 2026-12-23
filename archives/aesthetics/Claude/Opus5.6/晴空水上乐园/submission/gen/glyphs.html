@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>glyphs</title><script>
+// 用本机字体把标牌文字栅格成点阵，结果保存到 gen/glyphs.json（在浏览器里打开一次即可重建）
+const LIST = [
+  ['title', '晴空水上乐园', '荆南波波黑', 34, 400, 138], ['title24', '晴空水上乐园', '荆南波波黑', 24, 400, 135], ['title18', '晴空水上乐园', 'HarmonyOS Sans SC', 18, 700, 140],
+  ...['更衣室·储物柜', '游客中心·泳圈租借', '游客中心', '泳圈租借', '更衣室', '储物柜'].map(t => ['b20:' + t, t, '荆南波波黑', 20, 400, 140]),
+  ...['售票', '入口', '出口', '冰淇淋', '刨冰', '果汁', '汉堡', '烧烤', '纪念品', '急救站', '饮水点', '导览图', '垂直高速', '回环滑道', '双螺旋', '彩虹竞速', '山林滑道', '巨型漏斗', '巨碗', 'U型滑板', '黑洞管道', '家庭筏', '亲子管道', '短波浪', '水上过山车', '冲浪模拟器', '戏水城堡', '浮板跳跳', '温泉', '私人凉亭', '漂流河', '造浪池', '晴空塔', '美食街', '码头', '攀岩跳水', '造浪倒计时'].map(t => ['t16:' + t, t, 'HarmonyOS Sans SC', 16, 700, 142]),
+  ...'0123456789'.split('').map(t => ['n24:' + t, t, '荆南波波黑', 24, 400, 130]), ...'0123456789'.split('').map(t => ['n16:' + t, t, '荆南波波黑', 17, 400, 132]), ...'0123456789'.split('').map(t => ['n12:' + t, t, 'HarmonyOS Sans SC', 13, 900, 140]),
+];
+async function run() { const out = {}; for (const [k, t, f, px, w, th] of LIST) { const cv = document.createElement('canvas'), W = cv.width = px * (t.length + 2), H = cv.height = Math.ceil(px * 1.6), g = cv.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.fillStyle = '#000'; g.font = `${w} ${px}px "${f}"`; g.textBaseline = 'middle'; g.fillText(t, px * 0.5, H / 2); const d = g.getImageData(0, 0, W, H).data; let x0 = W, x1 = 0, y0 = H, y1 = 0; const on = (x, y) => d[(y * W + x) * 4] < th; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (on(x, y)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } const r = []; for (let y = y0; y <= y1; y++) { let s = ''; for (let x = x0; x <= x1; x++) s += on(x, y) ? '#' : '.'; r.push(s); } out[k] = r; } await fetch('/__save?p=gen/glyphs.json', { method: 'POST', body: JSON.stringify(out) }); document.title = 'saved ' + Object.keys(out).length; }
+run();
+</script>
