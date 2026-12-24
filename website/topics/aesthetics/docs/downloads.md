@@ -114,4 +114,4 @@ python website/topics/aesthetics/tools/package.py --force                       
 
 ## 本机单页查看
 
-十项全能和审美全能的网页题可用 `python orchestrator/single_page_view.py <专题 id> --model <型号>` 生成查看版。未通过比对时查看同名 `.检查.txt`。没能合成新页面时会标明旧版，保留原文件。源目录被清理后重跑不会删除已有页面。十项高难当前没有网页交付题，浏览器渲染引擎交源程序，不走这个命令。
+十项全能和审美全能的网页题可用 `python orchestrator/single_page_view.py <专题 id> --model <型号>` 生成查看版。未通过比对时查看同名 `.检查.txt`。没能合成新页面时会标明旧版，保留原文件。源目录被清理后重跑不会删除已有页面。
