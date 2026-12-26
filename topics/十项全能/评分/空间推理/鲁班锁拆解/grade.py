@@ -21,14 +21,20 @@ FULL_FLOOR = 0.6   # 完整拆开的保底比例
 PARTIAL_SHARE = 0.5  # 没拆完时按完成阶段线性计分的比例，最高 50%
 
 
+def parse_puzzle(data, record):
+    # references.json 的题目摘要按 CRLF 生成。只统一换行，保留其余字节不变。
+    canonical = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    if hashlib.sha256(canonical).hexdigest() != record["input_sha256"]:
+        raise ValueError(f"出题端第 {record['id']} 题结构与参考记录不一致")
+    return json.loads(data)
+
+
 def grade(directories):
     records = checker.load(HERE / "references.json")["records"]
     puzzles = {}
     for record in records:
         path = PUBLIC / (record["id"] + ".json")
-        if hashlib.sha256(path.read_bytes()).hexdigest() != record["input_sha256"]:
-            raise ValueError(f"出题端第 {record['id']} 题结构与参考记录不一致")
-        puzzles[record["id"]] = checker.load(path)
+        puzzles[record["id"]] = parse_puzzle(path.read_bytes(), record)
     results = []
     baselines = {r["id"]: r["best_moves"] for r in records}  # 已知最优步数，固定不变
     stage_moves = {r["id"]: r["reference_stage_moves"] for r in records}

@@ -61,11 +61,11 @@
     <div class="pair"><span class="eyebrow slash">Schedule</span><h2 class="title">测试赛程</h2></div>
     <i class="lead"></i>
   </header>
-  <p class="desc">13 道题分两批测试。前一批全部到时、清理残留进程后，才开始下一批；第二批两题各占一组处理器。条长按限时绘制，颜色分两类题，深浅分类别。</p>
+  <p class="desc">第一批每题交卷后即可评分，全部结案并清理后开始第二批。条长表示作答时限，批间等待和评分耗时不计入横轴。</p>
   <div class="legend">
     <span><i class="k std"></i>标准评判题</span>
     <span><span class="star k des"></span>主动设计题</span>
-    <span><i class="hatch"></i>已到时，等本批其他题</span>
+    <span><i class="hatch"></i>作答结束，可开始评分</span>
   </div>
   <div class="plot" id="plot"></div>
 </div>
@@ -148,9 +148,9 @@ const [b1, b2] = BATCHES;
 const yS = y;   // scoring head
 put('hand', `left:${x(100) - 0.5}px;top:24px;height:${b2.bottom - 24}px`);
 put('hand', `left:${x(160) - 0.5}px;top:24px;height:${yS + 20 - 24}px`);
-put('note', `left:${x(100) - 28}px;top:${b2.top + 9}px`, '11 题全部到时');
+put('note', `left:${x(100) - 28}px;top:${b2.top + 9}px`, '首批结案');
 put('tag solid', `left:${x(100)}px;top:${b2.top + 9}px`, '清理');
-put('note', `left:${x(160) - 28}px;top:${yS + 9}px`, '13 题全部到时');
+put('note', `left:${x(160) - 28}px;top:${yS + 9}px`, '第二批交卷');
 put('tag solid', `left:${x(160)}px;top:${yS + 9}px`, '清理');
 
 // Faint guides every 30 minutes behind the bars.
@@ -162,17 +162,17 @@ for (const m of [30, 60, 90, 120, 150]) {
 // Scoring: not on the time axis.
 put('hr ink', `top:${yS}px`);
 put('ghead', `left:0;top:${yS + 9}px`,
-    `<span class="eyebrow slash">Scoring</span><h3>评分</h3>${facts(['19 个会话', '不限时', '主体全部评完后，再评性能'])}`);
+    `<span class="eyebrow slash">Scoring</span><h3>评分</h3>${facts(['独立评分', '收卷后使用交卷副本'])}`);
 const judge = n => `<span class="judge">${n}</span>`;
 const A = put('stage panel', `left:0;top:${yS + 48}px`,
-  `<div class="t"><h3>主体</h3><span class="field">16 个会话同时评</span></div>
+  `<div class="t"><h3>第一批</h3><span class="field">逐题交卷，逐题送评</span></div>
    <div class="r"><span class="scope">${shape('game')}设计题</span>
      <span class="who">${judge('Claude Opus 5.5')}${judge('GPT 6.1 Sol')}<span class="then">取平均</span></span></div>
-   <div class="r"><span class="scope">${shape('reason')}形式化、数学竞赛、鲁班锁、结构重建</span>
+   <div class="r"><span class="scope">${shape('reason')}数学两题、攻城、鲁班锁、结构重建</span>
      <span class="who">${judge('GPT 6.1 Sol')}</span></div>`);
 const B = put('stage panel', `left:0;top:${yS + 48 + 116}px`,
-  `<div class="t"><h3>性能</h3><span class="field">3 个会话依次评，独占机器</span></div>
-   <div class="r"><span class="scope">${shape('algo')}光线追踪、电路、攻城略地</span>
+  `<div class="t"><h3>第二批</h3><span class="field">依次评，独占机器</span></div>
+   <div class="r"><span class="scope">${shape('algo')}光线追踪、电路</span>
      <span class="who">${judge('GPT 6.1 Sol')}</span></div>`);
 const T = put('total solid', `left:684px;top:0`, '<div class="s">合成每题得分</div><div class="t">按权重加权汇总</div>');
 plot.style.height = `${yS + 48 + 116 + 84}px`;

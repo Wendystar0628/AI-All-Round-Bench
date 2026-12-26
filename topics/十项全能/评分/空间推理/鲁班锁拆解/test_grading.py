@@ -59,6 +59,19 @@ def grade_one(key, content):
 
 
 class JudgeTests(unittest.TestCase):
+    def test_puzzle_line_endings_and_integrity(self):
+        for record in check.load(HERE / "references.json")["records"]:
+            key = record["id"]
+            path = grader.PUBLIC / f"{key}.json"
+            lf = path.read_bytes().replace(b"\r\n", b"\n")
+            for newline in (b"\n", b"\r\n"):
+                with self.subTest(puzzle=key, newline=newline):
+                    data = lf.replace(b"\n", newline)
+                    self.assertEqual(grader.parse_puzzle(data, record), check.load(path))
+                    changed = data.replace(b'"id"', b'"other"', 1)
+                    with self.assertRaisesRegex(ValueError, "结构与参考记录不一致"):
+                        grader.parse_puzzle(changed, record)
+
     def test_saved_reference_solutions(self):
         records = check.load(HERE / "references.json")["records"]
         self.assertEqual(len(records), 8)
@@ -81,11 +94,10 @@ class JudgeTests(unittest.TestCase):
             with self.subTest(puzzle=key):
                 puzzle_path = grader.PUBLIC / f"{key}.json"
                 answer_path = HERE / "标准解答" / f"第{key}题.json"
-                model = check.load(puzzle_path)
+                model = grader.parse_puzzle(puzzle_path.read_bytes(), record)
                 self.assertEqual(model["id"], key)
                 self.assertEqual(model["tier"], record["tier"])
                 self.assertEqual(len(model["pieces"]), record["piece_count"])
-                self.assertEqual(hashlib.sha256(puzzle_path.read_bytes()).hexdigest(), record["input_sha256"])
                 self.assertEqual(hashlib.sha256(answer_path.read_bytes()).hexdigest(), record["answer_sha256"])
                 result = check.validate(model, check.load(answer_path))
                 self.assertEqual(result["moves"], record["reference_moves"])

@@ -2,20 +2,35 @@
 
 - 一律评作答结束时工作目录中的内容，不看git提交。
 - 依据：题面第五、六、七、八、十一节。公开材料在 `topics/十项全能/题面/算法对抗/攻城略地/`，作答时整个文件夹复制成 `数据/`。除了engine.hpp、main.cpp、mapgen.py、arena.py、sample_bot.cpp，还需referee_core.py、winproc.py、engine_bridge.cpp及两个陪练exe。
-- 评分材料在本目录：五档源码opponents/、96个隐藏种子的seeds.json、正式实力值baselines.json、evaluate.py、judge_core.py、cycles.json。满分100，本题在性能评分队列中整题串行测量。
+- 评分材料在本目录：五档源码opponents/、96个隐藏种子的seeds.json、正式实力值baselines.json、evaluate.py、judge_core.py、cycles.json。满分100，收卷后直接并行评分，沿用逻辑处理器 0–15，无需独占整机。
 - 只有一个分项“总分”，满分100分。
 
 ## 常规评分
 
-限时、续做和重评都默认只评本轮交付物。直接按下节编译、测量和计分。只在工作副本中编译测试，不运行作答过程脚本。评分员不主动查违规，不看受测会话、工具调用或过程文件，不因成绩高低、异常或旧评分结论发起核查。没有核查时不作合规结论。
+限时、续做和重评都默认只评本轮交付物。原测试机沿用本目录已有的 `cycles.json`，直接按[测量与计分](#测量与计分)操作，省略示例中的 `--calibration` 及其路径。只在工作副本中编译测试，不运行作答过程脚本。评分员不主动查违规，不看受测会话、工具调用或过程文件，不因成绩高低、异常或旧评分结论发起核查。没有核查时不作合规结论。
+
+## 换机校准
+
+裁判用每个逻辑处理器的周期数换算 CPU 用时，据此判定超时。默认的 `cycles.json` 已包含原测试机 0–15 号处理器的系数，程序只补测缺项，换机后不会自动更新已有值。
+
+在新机器上首次复测时，从仓库根目录用 PowerShell 执行一次以下命令。编译器为 `C:\msys64\ucrt64\bin\g++.exe`，请将其目录加入 PATH。示例用仓库旁的 `..\复测\攻城略地\` 保存本机数据，请按实际目录替换。
+
+```powershell
+python .\topics\十项全能\题面\算法对抗\攻城略地\arena.py --calibrate --cpus 0-15 --calibration ..\复测\攻城略地\cycles.json --build-dir ..\复测\攻城略地\build
+```
+
+确认 0–15 号处理器均输出了 `cycles_per_ms`，保存这份文件。同一台机器上参与比较的所有提交都用 `--calibration` 指向同一份文件。换机器时另存一份，保留原始记录。详见[对局工具说明](对局工具说明.md#校准与计时)。
 
 ## 测量与计分
 
-先按题面编译提交。编译器固定为 `C:\msys64\ucrt64\bin\g++.exe`，运行时其目录也应在PATH中：
+以下命令也在仓库根目录执行。将 `本次提交` 换成该卷的工作副本目录，里面应有 `bot.cpp` 和发卷时的 `数据\`。先按题面编译，成功后再运行评分。
 
-```
-g++ -O2 -std=c++20 -I数据 -o bot.exe 数据\main.cpp bot.cpp
-python E:\Project\AI_OneShot_Bench\topics\十项全能\评分\算法对抗\攻城略地\evaluate.py --bot <bot.exe> --report <报告.json>
+```powershell
+$run = '..\复测\攻城略地\本次提交'
+g++ -O2 -std=c++20 -I "$run\数据" -o "$run\bot.exe" "$run\数据\main.cpp" "$run\bot.cpp"
+if ($LASTEXITCODE -eq 0) {
+    python .\topics\十项全能\评分\算法对抗\攻城略地\evaluate.py --bot "$run\bot.exe" --report "$run\报告.json" --calibration ..\复测\攻城略地\cycles.json
+}
 ```
 
 evaluate自动编译对手，读取正式五档实力值和96张隐藏图。按种子文件中的顺序编号1–96，每图对每档各一局；奇数图提交为甲方，偶数图提交为乙方。每档96局（48甲、48乙），共480局。所有提交使用同一地图及座位安排。8局并行、逻辑处理器0–15，每个选手进程独占一个逻辑处理器。

@@ -26,8 +26,6 @@
   .turn { height: 14px; }
   .turn.des { background: var(--violet); }
   .turn.std { background: var(--lime); outline: 1px solid var(--ink); outline-offset: -1px; }
-  .idle { height: 14px; background: var(--hatch); }
-  .last { background: var(--cyan-100); border-left: 1px solid var(--cyan-800); }
   .stop { width: 2px; background: var(--ink); }
   .end { font-size: 14px; font-weight: 700; line-height: 20px; }
   .cut { width: 12px; overflow: visible; }
@@ -35,7 +33,6 @@
   /* Messages: a label, a 1px ink lead, a four-point star where it arrives on the bar. */
   .msg { font-size: 13px; line-height: 18px; }
   .msg.c { transform: translateX(-50%); }
-  .soft { font-family: var(--font-text); font-size: 13px; line-height: 18px; color: var(--ink-2); transform: translateX(-50%); }
   .leadv { width: 1px; background: var(--ink); }
   .plot .star.lv { color: var(--ink); width: 9px; height: 9px; }
 
@@ -46,8 +43,6 @@
   .notes { display: grid; grid-template-columns: 1fr 1fr; column-gap: 36px; row-gap: 6px; margin-top: 14px; }
   .notes div { font-family: var(--font-text); font-size: 13px; line-height: 20px; color: var(--ink-2); display: flex; align-items: flex-start; column-gap: 8px; }
   .notes b { font-family: var(--font-ui); color: var(--ink); font-weight: 700; margin-right: 6px; }
-  .notes i { flex: none; display: inline-block; width: 22px; height: 14px; margin-top: 3px; }
-  .notes i.last { background: var(--hatch), var(--cyan-100); }
 </style>
 </head>
 <body>
@@ -56,34 +51,31 @@
     <div class="pair"><span class="eyebrow slash">Timeline of a Run</span><h2 class="title">一场作答的时间线</h2></div>
     <i class="lead"></i>
   </header>
-  <p class="desc">示意图。条是模型的一轮工作，星是消息送达的时刻。受测模型看不到限时，所有提示都不报时间。</p>
+  <p class="desc">横轴为累计作答时间，每段色条示意一轮工作，星号标出消息送达时刻。两类题最迟都在截止时收卷。</p>
   <div class="plot" id="plot"></div>
   <div class="notes">
-    <div><span><b>新的一轮</b>星在条下方：开场、接回原会话，或一轮正常结束后立即续做</span></div>
-    <div><span><b>整体进度提示</b>星在条上方：只发给主动设计题，累计用时到限时一半时</span></div>
-    <div><i class="last"></i><span><b>最后 1 分钟</b>一轮结束后不再续做，会话空闲（斜线纹）到时</span></div>
+    <div><span><b>主动设计题</b>最多叫回 5 次，第 5 次叫回后正常停轮即交卷。</span></div>
+    <div><span><b>标准评判题</b>截止前每次正常停轮都叫回，不发半程提醒。</span></div>
+    <div><span><b>半程提醒限四题</b>AE、物理 30 分钟，塔防、操作系统嵌套 45 分钟。</span></div>
+    <div><span><b>故障续做</b>保留文件、叫回次数和已发提醒，按剩余时间恢复。</span></div>
   </div>
 </div>
 <script>
-// A schematic: turn lengths are an example; the rules (half time, the last minute, 72 minutes left) are from README.md.
-const LAST = 1;  // minutes at the end of a stretch with no immediate continuation
+// Turn lengths illustrate normal stops, a hard deadline and a recovery on the same clock.
 const LANES = [
-  { kind: 'des', name: '主动设计题', sub: ['以 100 分钟题为例'], end: 100,
-    turns: [[0, 24], [24, 47], [47, 71], [71, 99.4]], idle: [99.4, 100],
-    below: [[0, '开场提示'], [24, '立即续做'], [47, '立即续做'], [71, '立即续做']],
-    above: [[50, '整体进度提示']], note: [97.5, '不再续做'] },
-  { kind: 'std', name: '形式化 / 性能题', sub: ['以 60 分钟题为例', '所有标准评判题无中途定时提醒'], end: 60,
-    turns: [[0, 29], [29, 42], [42, 59.4]], idle: [59.4, 60],
-    below: [[0, '开场提示'], [29, '立即续做'], [42, '立即续做']],
-    above: [], note: [57.5, '不再续做'] },
-  { kind: 'des', name: '中断后续做', sub: ['同一道 100 分钟题'], end: 100, cut: 28,
-    turns: [[0, 28], [28, 66], [66, 99.4]], idle: [99.4, 100],
-    below: [[0, '开场提示'], [28, '续做提示'], [66, '立即续做']],
-    above: [[50, '整体进度提示']], note: [97.5, '不再续做'],
-    brackets: [[0, 28, '额度用尽，中断'], [28, 100, '用剩余的 72 分钟接回原会话，故障处理的时间不计']] },
+  { kind: 'des', name: '主动设计题', sub: ['动态路由塔防 · 限时 90 分钟'], end: 82, finish: '停轮交卷',
+    below: [[0, '开场'], [14, '第 1 次叫回'], [29, '第 2 次叫回'], [42, '第 3 次叫回'], [58, '第 4 次叫回'], [71, '第 5 次叫回']],
+    above: [[45, '半程提醒，不计入叫回次数']] },
+  { kind: 'std', name: '标准评判题', sub: ['形式化证明 · 限时 60 分钟'], end: 60, finish: '到时收卷',
+    below: [[0, '开场'], [10, '叫回'], [21, '叫回'], [31, '叫回'], [40, '叫回'], [49, '叫回'], [59.2, '第 6 次叫回']],
+    above: [] },
+  { kind: 'des', name: '中断后续做', sub: ['动态路由塔防 · 限时 90 分钟'], end: 90, finish: '到时收卷', cut: 28,
+    below: [[0, '开场'], [14, '第 1 次叫回'], [28, '接回原会话'], [53, '第 2 次叫回'], [77, '第 3 次叫回']],
+    above: [[45, '累计 45 分钟时发半程提醒']],
+    brackets: [[0, 28, '已用 28 分钟时中断'], [28, 90, '剩余 62 分钟，故障处理时间不计入作答时间']] },
 ];
 
-const X0 = 204, X1 = 806, S = (X1 - X0) / 100, x = m => X0 + m * S;
+const X0 = 204, X1 = 806, S = (X1 - X0) / 90, x = m => X0 + m * S;
 const plot = document.getElementById('plot');
 function put(cls, css, html = '') {
   const d = document.createElement('div');
@@ -96,7 +88,7 @@ function put(cls, css, html = '') {
 const star = (cx, cy) => put('star lv', `left:${cx - 4.5}px;top:${cy - 4.5}px`);
 
 // Minute scale: a tick every 5 minutes, a label every 10.
-for (let m = 0; m <= 100; m += 5) {
+for (let m = 0; m <= 90; m += 5) {
   const h = m % 10 === 0 ? 7 : 4;
   put('tick', `left:${x(m) - 0.5}px;top:${24 - h}px;height:${h}px`);
   if (m % 10 === 0) put('tl num', `left:${x(m)}px;top:0`, m);
@@ -112,14 +104,14 @@ LANES.forEach((L, li) => {
   put('lane', `left:0;top:${barY - 16}px`, mark + L.name);
   L.sub.forEach((s, i) => put('sub', `left:0;top:${barY + 8 + i * 18}px;transform:none`, s));
 
-  // The last minute of the segment: a cyan reference band behind the bar.
-  put('last', `left:${x(L.end - LAST)}px;top:${barY - 14}px;width:${LAST * S}px;height:${BAR + 28}px`);
-  // Turns, separated by a 3 px paper gap; the idle tail is hatched.
-  L.turns.forEach(([a, b]) => put('turn ' + L.kind, `left:${x(a) + (a ? 1.5 : 0)}px;top:${barY}px;width:${(b - a) * S - (a ? 3 : 1.5)}px`));
-  put('idle', `left:${x(L.idle[0]) + 1.5}px;top:${barY}px;width:${(L.idle[1] - L.idle[0]) * S - 1.5}px`);
-  // Deadline.
+  // The messages below the bar start turns. A reminder never breaks a turn.
+  L.below.forEach(([a], i) => {
+    const b = L.below[i + 1]?.[0] ?? L.end;
+    const left = x(a) + (i ? 1.5 : 0), right = x(b) - (b === L.end ? 0 : 1.5);
+    put('turn ' + L.kind, `left:${left}px;top:${barY}px;width:${right - left}px`);
+  });
   put('stop', `left:${x(L.end) - 1}px;top:${barY - 8}px;height:${BAR + 16}px`);
-  put('end', `left:${x(L.end) + 10}px;top:${mid - 10}px`, '到时中止');
+  put('end', `left:${x(L.end) + 10}px;top:${mid - 10}px`, L.finish);
 
   // Messages that start a turn: below the bar. Reminders inserted into a running turn: above it.
   L.below.forEach(([m, text]) => {
@@ -134,7 +126,6 @@ LANES.forEach((L, li) => {
     star(cx, barY);
     put('msg c', `left:${cx}px;top:${lab}px`, text);
   });
-  put('soft', `left:${x(L.note[0])}px;top:${t + 80}px`, L.note[1]);
 
   // The interruption: a break mark across the bar where the session stopped.
   if (L.cut !== undefined) {

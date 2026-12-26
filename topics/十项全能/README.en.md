@@ -186,7 +186,7 @@ Tests adversarial strategy algorithms. Write a game-playing program that moves s
 - Each game: win 1, draw 0.5, loss 0; a crash loses that game, and a timed-out turn counts as issuing no commands.
 - Use the five frozen ratings in [baselines.json](评分/算法对抗/攻城略地/baselines.json). Determine the model's rating from the total points over 480 games, bounded by 200 below the weakest tier and 200 above the strongest.
 - A rating 200 below tier 1 scores 0; ratings equal to tiers 1–5 score 10, 20, 40, 60 and 80 respectively; 200 above tier 5 scores 100; scores are linearly interpolated between adjacent anchors.
-- Computed by the grading-side match tool, run at the very end of all grading with the performance cores to itself, 8 games at a time.
+- Grading can start after submission, with eight games running at a time on logical processors 0–15. On a new machine, [calibrate CPU timing](评分/算法对抗/攻城略地/AI评分指南.md#换机校准) first and use the same calibration file for all submissions on that machine.
 
 </details>
 
@@ -253,7 +253,7 @@ Read national-standard (GB) engineering drawings, work out the 3D shapes of part
 
 Tests building a large professional tool: dozens of features must give correct results in any combination, and every view must stay consistent.
 
-<p align="center"><img src="assets/readme/tasks-design-interact.png" width="100%" alt="Scoring directions of the AE-Style Motion Design Editor: timeline, curves and expressions 14; shapes, text and procedural geometry 19; compositing, precomposition and motion blur 14; 3D scenes and rendering 17; particles and collisions 12; editing and project 5; interface design 5; showcase animation 14"></p>
+<p align="center"><img src="assets/readme/tasks-design-interact.png" width="100%" alt="The AE-Style Motion Design Editor — timeline, curves and expressions (14), shapes, text and procedural geometry (19), compositing, precomposition and motion blur (14), 3D scenes and rendering (17), particles and collisions (11), editing and project consistency (6), interface design (5), showcase animation (14)"></p>
 
 #### [AE-Style Motion Design Editor](题面/复杂交互应用/AE风味动效设计编辑器.md) (AE风味动效设计编辑器)
 > Build a motion design editor structured around compositions and layers: keyframes, curves, expressions, procedural geometry, deformation, 3D solids, materials and lights, and particle collisions all really work in an ordinary project; then use it to make a 15-second showcase animation on the theme 「锻字」 (forging a character): one character is written, becomes a block, is forged and cools.
@@ -279,10 +279,10 @@ Tests building a large professional tool: dozens of features must give correct r
 | Shapes, text and procedural geometry | 19 | Path and shape operations 5, text and per-character animation 4, nodes and geometry output 5, fields and geometric deformation 5 |
 | Compositing, precomposition and motion blur | 14 | Masks, mattes, effects and blending 6, precomposition and time remapping 5, motion blur 3 |
 | 3D scenes and rendering | 17 | Extruded solids 4, materials, lights and shadows 5, camera and depth of field 4, 3D space and editing 4 |
-| Particles and collisions | 12 | Emission and force fields 4, collisions and events 6, trails 2 |
-| Editing and project | 5 | Layer and transform editing 2, consistent sampling 2, undo/redo and saving 1 |
+| Particles and collisions | 11 | Emission and force fields 4, collisions and events 6, trails 1 |
+| Editing and project consistency | 6 | Layer and transform editing 3, consistent sampling 2, undo/redo and saving 1 |
 | Interface design | 5 | Interface concept and visual hierarchy 2, workspace and operation feedback 3 |
-| Showcase animation | 14 | Theme and section arrangement 4, visual design and rendering 4, motion, camera, sound and picture 4, engineering and editability 2 |
+| Showcase animation | 14 | Theme and section arrangement 4, visual design and rendering 3, motion, camera, sound and picture 3, engineering and editability 4 |
 
 - The 26 items are scored separately by the two graders.
 - The showcase animation is judged on theme and viewing quality, not on the number of features it uses; whether each feature really works is judged only under its own direction.
@@ -328,14 +328,14 @@ Tests the art and design thinking of a 3D game: the statement sets a cybersecuri
 
 Tests a 3D physics simulation piece: ready-made physics libraries may be used, and which one is up to the model. The interactions among soft bodies, rigid bodies and fluid must be convincing, with coherent motion and a clear picture.
 
-<p align="center"><img src="assets/readme/tasks-design-physics.png" width="100%" alt="Scoring directions of Jelly Impact and Wave Tank: phenomena and layers of motion 47, materials and lighting 17, interactions 24, demo and delivery 12"></p>
+<p align="center"><img src="assets/readme/tasks-design-physics.png" width="100%" alt="Jelly Impact and Wave Tank — phenomena and layers of motion (44), materials and lighting (17), interactions (27), demo and delivery (12)"></p>
 
 #### [Jelly Impact and Wave Tank](题面/物理模拟/果冻冲击与造浪水槽.md) (果冻冲击与造浪水槽)
 > Build two 3D physics simulation scenes in a web page: heavy balls strike jellies on a table, deforming them hard and letting them spring back, and a heavy blow cracks them; equal-sized balls of several densities float and sink in a transparent wave tank, whose waves grow steeper and steeper until they curl over and break.
 
 | Time limit | Deliverable | Weight | Scoring |
 |:---:|---|:---:|---|
-| 60 min | Web project, serve `index.html` from a local web server | 10% | 4 directions, 24 items |
+| 60 min | Web project, serve `index.html` from a local web server | 10% | 4 directions, 23 items |
 
 **What it tests**
 - **Base technical approach**: the water is solved with a 3D particle–grid hybrid method (PIC/FLIP, APIC or the material point method family) in WebGPU compute shaders, with the free surface, splashes and whitewater derived from particle state, not replaced by height fields, shallow-water equations or analytic waveforms; the jelly is a volumetric soft body discretized internally into tetrahedra or voxels and solved with FEM, XPBD or the material point method, and its cracks come from the material's fracture criterion, not from swapping in pre-cut pieces. This is only the base approach; grading does not check it as a separate item.
@@ -349,9 +349,9 @@ Tests a 3D physics simulation piece: ready-made physics libraries may be used, a
 
 | Scoring direction | Points | Items (points) |
 |---|:---:|---|
-| Phenomena and layers of motion | 47 | Contact indentation and wrapping 5, overall large deformation 8, oscillation propagation and layered rebound 5, cracking and fragments 5, entry splash 5, wave development and breaking 10, contrast of layered motion 6, settling of residual motion 3 |
+| Phenomena and layers of motion | 44 | Contact indentation and wrapping 5, overall large deformation 8, oscillation propagation and layered rebound 5, cracking and fragments 5, entry splash 6, wave development and breaking 12, settling of residual motion 3 |
 | Materials and lighting | 17 | Jelly translucency 5, heavy-ball material 2, water look 5, glass appearance 1, lighting that shapes form 4 |
-| Interactions | 24 | Response to heavy-ball contact 5, density and buoyancy 4, response to the wave source 2, response to being pushed by water 5, rigid-body contact response 4, response to parameters 4 |
+| Interactions | 27 | Response to heavy-ball contact 6, density and buoyancy 4, response to the wave source 2, layered motion and forces from water flow 7, rigid-body contact response 4, response to parameters 4 |
 | Demo and delivery | 12 | Demo arrangement 4, demo camera and framing 2, demo controls 2, video export 2, sound effects 2 |
 
 </details>
@@ -415,14 +415,14 @@ Items and points:
 
 Tests a recursive system that actually runs: a child system's kernel is itself a program that is scheduled, metered and modifiable, and messages, files, windows and data all work across levels and still hold after snapshot restores and independent forks.
 
-<p align="center"><img src="assets/readme/tasks-design-system.png" width="100%" alt="Scoring directions of Nested Operating Systems: the kernel is a program 28, shared resources and isolation 12, recursive system tree 8, cross-level projection and live data 10, subtree snapshot, restore and fork 6, closed-loop flight and replay 14, desktop apps 5, interface design and graphics 17"></p>
+<p align="center"><img src="assets/readme/tasks-design-system.png" width="100%" alt="Nested Operating Systems — kernel as a program (28), shared resources and isolation (12), recursive system tree (8), cross-level projection and live data (10), subtree snapshot, restore and fork (6), closed-loop flight and replay (14), desktop apps (9), interface design and graphics (13)"></p>
 
 #### [Nested Operating Systems](题面/系统架构与实现/操作系统嵌套.md) (操作系统嵌套)
 > Build a nested graphical desktop operating system: systems can launch further systems inside them, forming a system tree at least four levels deep; a child system's kernel, scheduling, window management and apps are all programs stored in files and run by the system itself, and rewriting them changes the behavior. Data in the root system's spreadsheet is drawn live as charts in child systems; a child system plays a 3D helicopter takeoff-and-crash sequence, and can also have a flight-control process fly the helicopter under the scheduler to rehearse flights; both the charts and the player can project interactive windows onto ancestor desktops.
 
 | Time limit | Deliverable | Weight | Scoring |
 |:---:|---|:---:|---|
-| 90 min | Windows desktop project (Electron 45.2.1 or another host environment that can embed Chromium), single launch entry | 10% | 8 directions, 30 items |
+| 90 min | Windows desktop project (Electron 45.2.1 or another host environment that can embed Chromium), single launch entry | 10% | 8 directions, 32 items |
 
 **What it tests**
 - **The kernel is a program**: a child system's kernel is a program stored in its parent system, scheduled and metered by the parent; the process table, scheduling, messages and files are all written inside it, and window management, the file manager, the player and the chart workbench are also programs it launches; edit the source file and restart, and the behavior changes; breaking it affects only that subtree.
@@ -445,9 +445,9 @@ Tests a recursive system that actually runs: a child system's kernel is itself a
 | Recursive system tree | 8 | Recursive creation and direct management 2, ancestor run state and fault scope 2, instance context and local time 2, ownership of multi-level operations and file transfer 2 |
 | Cross-level projection and live data | 10 | Replicable cross-level display boundary 3, input and lifecycle of projected windows 3, consistent version publishing from the workbook 2, data processing and charts inside child systems 2 |
 | Subtree snapshot, restore and fork | 6 | Complete subtree state and deterministic continuation 3, scope of restore and fork 3 |
-| Closed-loop flight and replay | 14 | Flight control as a scheduled program 4, budget and timing change the flight outcome 4, scene playback, recording and continued runs 4, contact and part outcomes 2 |
-| Desktop apps | 5 | Spreadsheet 2, browser, common tools and launch entry 3 |
-| Interface design and graphics | 17 | Visuals and information of each level's desktop 8, regular windows and web page occlusion 3, helicopter design and 3D visuals 3, arc and watchability of the default sequence 3 |
+| Closed-loop flight and replay | 14 | Flight control as a scheduled program 4, budget and timing change the flight outcome 4, system-driven media player 2, scene playback and resumption 2, contact and part outcomes 2 |
+| Desktop apps | 9 | Spreadsheet 2, Chromium browser 2, file management, widgets and settings 2, regular windows and web page occlusion 3 |
+| Interface design and graphics | 13 | Visuals and information of each level's desktop 7, helicopter design and 3D visuals 3, arc and watchability of the default sequence 3 |
 
 - Smoothness and frame rate are not scored; the correctness of execution quotas and logical time is judged by system behavior, not by actual running speed on the machine.
 
@@ -459,18 +459,18 @@ The run flow, calls to continue and submission, failure handling, the isolated e
 
 ### Opening, Continuation and Reminders
 
-- **Opening prompt**: besides the platform's general opening prompt, open design tasks are also told that web works can be checked with the browser MCP and desktop projects through the debugging port, and to keep refining the work against the statement.
+- Use the [original Chinese prompts and reminders](../../测试说明.md#三开场与计时). Agents can check web projects with the browser MCP and desktop projects through the debugging port.
 - Each open design task allows up to five continuation prompts. The host collects the work when the turn following the fifth prompt ends normally. On standard-judged tasks, the host prompts the agent to continue after every normal turn until time runs out. The deadline applies to both groups.
 - **Standard-judged tasks**: receive no timed reminders midway; only the immediate continuation remains.
 
-<p align="center"><img src="assets/readme/test-timeline.png" width="100%" alt="Timeline of a run: opening prompt, immediate continuation, overall-progress hint, stop at time, and resuming with the remaining time after an interruption"></p>
+<p align="center"><img src="assets/readme/test-timeline.png" width="100%" alt="Design tasks allow five continuation prompts. Standard tasks continue until the deadline. Recovery preserves elapsed time and the prompt count."></p>
 
 The messages are actually sent in Chinese; the texts quoted below are English translations.
 
 | Message | Sent to | When | Text |
 |---|---|---|---|
 | Immediate continuation | Both kinds | After a normal turn ends before the deadline, standard-judged tasks continue immediately. Open design tasks continue only if fewer than five prompts have been sent. | Open design tasks: "Check against the full design content item by item and improve the quality of the work."<br>Standard-judged tasks, one line each (quoted in translation): Formal Proofs "Keep proving the theorems not yet done."; Olympiad problems "Keep working on the problems not yet solved or not fully proved."; Ray tracing "Optimize first what raises the speedup most."; Circuit "Optimize first the circuits that raise the score most."; Siege & Conquest "Keep raising the bot's win rate."; Luban locks "Keep working out the locks not yet taken apart."; Mechanical reconstruction "Keep improving the problems not yet reconstructed accurately." |
-| Overall-progress hint | Physics, AE, tower defense, nested OS | Halfway through the full time limit: minute 30 for physics and AE, minute 45 for tower defense and nested OS; not sent for the harbor or the battle fleet | One dedicated hint per task. Tower defense, physics and nested OS begin with "[Reminder] Prioritize overall progress and the content that can earn points, while covering every direction of the statement's scoring criteria", then ask for the whole work to run end to end first and for details to be deepened afterwards (nested OS also asks that the child systems' kernels, window management and apps really run as programs from the child systems' files); AE begins with "[Reminder] Prioritize the overall completeness and quality of the work, while covering every scoring direction", then asks for every feature to have real behavior as the statement describes, and notes that the 「锻字」 showcase is judged on theme and viewing quality, not on the number of features it uses |
+| Overall-progress hint | Physics, AE, tower defense, nested OS | Halfway through the full time limit: minute 30 for physics and AE, minute 45 for tower defense and nested OS; not sent for the harbor or the battle fleet | Send the [original Chinese reminder](../../测试说明.md#四停轮叫回与交卷) once per task. It does not count toward the five continuation prompts. |
 
 ### The Two Test Batches
 
@@ -481,9 +481,9 @@ The messages are actually sent in Chinese; the texts quoted below are English tr
 | ① Parallel batch | Formal Proofs, Original Math Olympiad Problems, AE editor, tower defense, harbor, battle fleet, physics, nested OS, Luban lock, structure reconstruction, Siege & Conquest | 11 tasks answered at the same time | Answering does not need the machine to itself; Siege & Conquest is timed by process CPU time. AE, tower defense, physics, nested OS, the harbor and the battle fleet are not scored on smoothness or frame rate |
 | ② Performance batch | Ray tracing, circuit simulation | One model's two tasks answered at the same time: ray tracing restricted to logical processors 16–27, circuits to 0–15; different models do not run in parallel | Answering involves timing over and over, and other load would disturb it |
 
-- **Cleanup between batches:** once a whole batch is out of time, the tested account's leftover processes are ended first (keeping each session's host), and then the next batch starts.
+- After the first 11 tasks have been graded or otherwise closed, use process IDs to stop any remaining processes started by those tasks. Keep the session hosts running. Then start the next batch.
 - **Exclusive machine use:** a task is not started while tasks that cannot run alongside it are still being answered on the machine; while the performance batch is answering, no work that uses the CPU or GPU runs.
-- **Grading:** grading starts only after all 13 tasks are out of time and cleaned up.
+- Each first-batch submission can be graded on a separate copy as soon as it is archived. This includes Siege & Conquest, which does not require exclusive use of the machine.
 
 ### Tool and Network Rules
 
@@ -512,14 +512,14 @@ Requirements the works themselves must also meet, as set out in each statement:
 |---|---|
 | Graders | Claude Opus 5.5 and GPT 6.1 Sol; reasoning effort `xhigh` for the original math olympiad problems and formal proofs, `high` for everything else |
 | Sessions | Under the administrator account, each grading job opens a new session; graders know which model is being tested |
-| Order | The 16 main sessions grade at the same time; after they have all finished, the 3 performance sessions (ray tracing, circuit, Siege & Conquest) run one at a time in task-table order, with the machine to themselves |
+| Order | Grade first-batch submissions as they arrive. Reviews can run in parallel if they do not interfere with each other. For the second batch, follow the [performance measurement schedule](../../测试说明.md#五并行与性能测量). |
 | Version graded | Use a copy of the work folder at submission. If the final ray tracing program scores zero, [review](评分/性能优化/性能工程/光线追踪渲染加速/AI评分指南.md) up to three earlier versions in reverse chronological order and stop at the first positive score. |
 | Web works | Using the local headless Chrome, operated and screenshotted through the DevTools protocol, with `index.html` served by a local web server |
 | Desktop works | Nested OS is launched following its launch instructions and `automation.json`, with its data directory placed in the grader's own work folder, and operated and screenshotted through the DevTools protocol; only the work's own windows are opened, and the desktop is never controlled or captured |
 | Luban lock | First read the tested session's record to confirm that only the two tools provided with the task were run, then verify the disassembly tree and count steps with the grading-side checker |
 | Structure reconstruction | Review tool usage against the task rules and grading guide, then use the grader to build solids and compare their surfaces with the originals. |
 | Submission format | If file names, locations or formats are slightly off, the matching content is found and graded as usual |
-| Keep it simple | Score from actual performance against the guide's points; the main stage does not measure performance; in the performance stage, ray tracing runs the baseline and the submission 5 times each and takes the minimum, the circuit runs each input 3 times and takes the median, and Siege & Conquest plays one pass of 480 games (8 at a time) |
+| Keep it simple | Siege & Conquest plays 480 games once, eight at a time. Ray tracing uses the minimum of five runs each for the baseline and submission. The circuit task uses the median of three runs per input. |
 | Delivery | Fill in the grading sheet in the work folder and write the result file; the total is summed from the items by a program |
 
 ## Scoring
@@ -649,7 +649,7 @@ Assemblies are compared by item number in the parts list; at each level P and R 
 
 <p align="center"><img src="assets/readme/design-scoring.png" width="100%" alt="Design tasks: the guide lists only directions, items, points and a one-line scoring note; the two graders score each item directly within its points, the item scores are averaged, and the items add up to the task total; no tiers, no deductions, no zeroing"></p>
 
-Each task's guide has 4–8 directions and 19–30 items, giving only the points and a one-line scoring note for each, with points totaling 100; graders give a score within the points based on how well that point is achieved, where full marks mean excellent quality on that point; decimals are allowed, kept to one decimal place.
+Each design task has 4–8 scoring directions and 19–32 items worth a total of 100 points. Graders assess the quality of each item against its criteria, awarding full marks for excellent work. Scores are recorded to one decimal place.
 
 ## Topic Folder
 

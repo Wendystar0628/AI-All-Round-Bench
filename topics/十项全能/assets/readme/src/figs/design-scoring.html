@@ -41,7 +41,7 @@
     <div class="pair"><span class="eyebrow slash">Design Task Scoring</span><h2 class="title">设计题：每个分项在分值内直接打分</h2></div>
     <i class="lead"></i>
   </header>
-  <p class="desc">指南只列方向、分项、分值和一行打分点，不写评判标准。下例取物理题的一个方向，分数为示意。</p>
+  <p class="desc">两位评分员各自按指南逐项打分。下面以果冻冲击与造浪水槽的“作用关系”为例，演示如何合成分数。</p>
 
   <svg class="chart" id="chart" width="960" height="790"></svg>
 
@@ -90,21 +90,21 @@ const gauge = (x, cy, value, score) => {
   }
 };
 
-const DIR = { name: '作用关系', value: 24 };
+const DIR = { name: '作用关系', value: 27 };
 const ITEMS = [
-  { name: '重球接触反应', value: 5, point: '重球接触后的减速、被包住、弹起、吞住或滚落，随接触状态改变', s: [4.0, 4.5] },
-  { name: '密度与浮沉', value: 4, point: '同尺寸各组球的浮沉方向与浸入深度符合密度关系', s: [3.0, 3.5] },
-  { name: '造浪源响应', value: 2, point: '水体扰动来自可见造浪装置的运动，装置停止后不再输入扰动', s: [1.5, 2.0] },
-  { name: '水流推动响应', value: 5, point: '球被浪峰托起前推、在破碎处抛起、随水流和底流移动', s: [3.5, 4.0] },
-  { name: '刚体接触响应', value: 4, point: '球与球、台面、槽壁、果冻和碎块相碰后的分离、转向与滚动', s: [3.0, 3.5] },
-  { name: '参数响应', value: 4, point: '改软硬、结实程度、质量、造浪和密度后，现象相应改变', s: [2.5, 3.0] },
+  { name: '重球接触反应', value: 6, point: '重球接触后的减速、被包住、弹起、吞住或滚落，随接触状态改变', s: [4.0, 4.4] },
+  { name: '密度与浮沉', value: 4, point: '同尺寸各组球的浮沉方向与浸入深度符合密度关系', s: [3.0, 3.6] },
+  { name: '造浪源响应', value: 2, point: '水体扰动来自可见造浪装置的运动，装置停止后不再输入扰动', s: [1.6, 2.0] },
+  { name: '分层运动与水流推动', value: 7, point: '水面、水中和槽底的球随水流运动，轨迹随深度分化', s: [3.4, 4.0] },
+  { name: '刚体接触响应', value: 4, point: '球与球、台面、槽壁、果冻和碎块相碰后的分离、转向与滚动', s: [3.0, 3.6] },
+  { name: '参数响应', value: 4, point: '改软硬、结实程度、质量、造浪和密度后，现象相应改变', s: [2.4, 3.0] },
 ];
 
 // Column heads between an ink rule and a hairline.
 const H0 = 142;
 hr(H0, L, R, true);
 el('image', { href: '../../icon-physics.svg', x: L, y: H0 + 11, width: 16, height: 16 }, svg);
-txt(svg, L + 22, H0 + 24, 'colh', '评分指南（物理题共 4 个方向、24 个分项）');
+txt(svg, L + 22, H0 + 24, 'colh', '评分指南（物理题共 4 个方向、23 个分项）');
 COLS.forEach(c => txt(svg, c.gauge - 46, H0 + 24, 'who', c.head));
 txt(svg, R, H0 + 24, 'colh', '逐项取平均', 'end');
 hr(H0 + 36, L, R);
@@ -132,6 +132,7 @@ ITEMS.forEach((it, i) => {
 
 // Sum line: the items add up to the direction's subtotal, for each grader and for the average.
 const SUMY = ROW0 + ITEMS.length * ROWH + 6;
+const avg = ITEMS.reduce((a, it) => a + (it.s[0] + it.s[1]) / 2, 0);
 {
   hr(SUMY, COLS[0].numR - 52, R, true);
   txt(svg, COLS[0].numR - 64, SUMY + 24, 'lb', '相加', 'end');
@@ -140,14 +141,13 @@ const SUMY = ROW0 + ITEMS.length * ROWH + 6;
     txt(svg, c.numR, SUMY + 24, 'sum n', f1(s), 'end');
     txt(svg, c.gauge, SUMY + 24, 'lb n', `/ ${DIR.value}`);
   });
-  const avg = ITEMS.reduce((a, it) => a + (it.s[0] + it.s[1]) / 2, 0);
   txt(svg, R, SUMY + 25, 'avg n', f1(avg), 'end');
 }
 
 /* Lower block: the whole task. Four directions side by side, length by value (100 in all), each filled to its
    averaged subtotal; the direction worked through above is violet 500, the others violet 300. */
 const DIRS = [
-  ['现象形态与运动层次', 47, 37.5], ['材质与光影', 17, 13.5], ['作用关系', 24, 19.0], ['演示与交付', 12, 9.5],
+  ['现象形态与运动层次', 44, 37.5], ['材质与光影', 17, 13.5], [DIR.name, DIR.value, avg], ['演示与交付', 12, 9.5],
 ];
 {
   const yR = SUMY + 46, yH = yR + 34, yBar = yH + 46, BH = 24, SG = 4, BR = 740;

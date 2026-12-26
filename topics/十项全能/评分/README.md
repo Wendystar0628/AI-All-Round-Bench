@@ -10,7 +10,7 @@
 
 ## 评分入口
 
-命令中的占位符换成绝对路径。编译参数、判分细节和提交限制按各题指南执行。
+除表中另有说明外，在对应评分目录执行命令。将尖括号占位符连同尖括号一起换成实际路径，路径中含空格时加引号。编译参数、判分细节和提交限制按各题指南执行。
 
 | 题目 | 操作 |
 |---|---|
@@ -19,7 +19,7 @@
 | [鲁班锁](空间推理/鲁班锁拆解/AI评分指南.md)、[机械结构重建](几何建模/机械结构重建/AI评分指南.md) | 核对工具日志，违规只将涉及的题记零。运行 `python grade.py <作答目录> --output <报告.json>` |
 | [光追](性能优化/性能工程/光线追踪渲染加速/AI评分指南.md) | `python evaluate.py --source <solution.cu> --output <报告目录>`。最终版为零分时倒序回查最多 3 个前序版本，遇到首个正分即停 |
 | [电路](性能优化/性能工程/数字电路仿真器加速/AI评分指南.md) | 在[上级目录](性能优化/性能工程/README.md)运行 `python evaluate.py --task circuit --exe <提交.exe> --reference <基线.exe> --report <报告.json>` |
-| [攻城略地](算法对抗/攻城略地/AI评分指南.md) | `python evaluate.py --bot <bot.exe> --report <报告.json>`。按 [baselines.json](算法对抗/攻城略地/baselines.json) 跑 480 局 |
+| [攻城略地](算法对抗/攻城略地/AI评分指南.md) | 换机先[校准 CPU 计时](算法对抗/攻城略地/AI评分指南.md#换机校准)。`python evaluate.py --bot <bot.exe> --report <报告.json> --calibration <本机校准文件>`。同一台机器的各份提交复用同一校准文件，按 [baselines.json](算法对抗/攻城略地/baselines.json) 跑 480 局 |
 | 主动设计题 | 用本地静态服务和无头 Chrome 检查网页，桌面题按 `automation.json` 启动，按表逐项验证 |
 
 光追和电路分别使用 RTX 4080、i7-14700KF。硬件差异会影响测速，按[性能测量](../../../测试说明.md#五并行与性能测量)同机重测。
