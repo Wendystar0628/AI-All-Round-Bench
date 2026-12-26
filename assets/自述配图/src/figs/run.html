@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="size" content="960x694">
 <meta name="size-en" content="960x712">
-<title>一场作答怎样进行</title>
+<title>计时与交卷</title>
 <link rel="stylesheet" href="../../../../topics/十项全能/assets/readme/src/tokens.css">
 <link rel="stylesheet" href="../platform.css">
 <style>
@@ -54,7 +54,7 @@
 <body>
 <div class="frame">
   <header class="head">
-    <div class="pair"><span class="eyebrow slash">A Timed Run</span><h2 class="title"><span class="zh">一场作答怎样进行</span><span class="en">How a timed run goes</span></h2></div>
+    <div class="pair"><span class="eyebrow slash">A Timed Run</span><h2 class="title"><span class="zh">计时与交卷</span><span class="en">Timing and submission</span></h2></div>
     <i class="lead"></i>
   </header>
   <p class="desc"><span class="zh">横条代表模型的一轮工作，星标代表收到消息的时刻。下图以 60 分钟为例，展示停轮、叫回和中断续做怎样影响作答时间。各题的时限和报时规则以所属专题为准。</span><span class="en">Bars show turns and stars mark messages. These 60-minute examples illustrate how time limits, reminders and prompts to continue can vary by task.</span></p>
@@ -69,16 +69,16 @@ const T = (zh, en) => EN ? en : zh;
 const LANES = [
   { name: T('只设最长时长', 'Maximum time only'), sub: [T('以 60 分钟为例', 'e.g. 60 minutes')], end: 60,
     turns: [[0, 21], [21, 38], [38, 60]],
-    below: [[0, T('开场提示', 'Opening prompt')], [21, T('叫回', 'Call back')], [38, T('叫回', 'Call back')]],
+    below: [[0, T('开场提示', 'Opening prompt')], [21, T('叫回', 'Continue')], [38, T('叫回', 'Continue')]],
     above: [[30, T('半程提醒（专题可设）', 'Halfway reminder (if set)')]], note: [55, T('叫回至截止', 'Until deadline')],
     endText: T('到时中止', 'Stopped') },
-  { name: T('另设最短时长', 'With a minimum time'), sub: [T('最长 60、最短 40 分钟为例', 'e.g. max 60, min 40'), T('未满最短时长最多叫回 5 次', 'at most 5 call backs before it')], end: 47, min: 40,
+  { name: T('另设最短时长', 'With a minimum time'), sub: [T('最长 60、最短 40 分钟为例', 'e.g. max 60, min 40'), T('未满最短时长最多叫回 5 次', 'at most 5 prompts before it')], end: 47, min: 40,
     turns: [[0, 24], [24, 47]],
-    below: [[0, T('开场提示', 'Opening prompt')], [24, T('叫回', 'Call back')]],
+    below: [[0, T('开场提示', 'Opening prompt')], [24, T('叫回', 'Continue')]],
     above: [], endText: T('一轮正常结束即交卷', 'Round ends: submitted') },
   { name: T('中断后续做', 'Resumed after a failure'), sub: [T('同一道 60 分钟题', 'the same 60-minute task')], end: 60, cut: 22,
     turns: [[0, 22], [22, 45], [45, 60]],
-    below: [[0, T('开场提示', 'Opening prompt')], [22, T('续做提示', 'Resume prompt')], [45, T('叫回', 'Call back')]],
+    below: [[0, T('开场提示', 'Opening prompt')], [22, T('续做提示', 'Resume prompt')], [45, T('叫回', 'Continue')]],
     above: [[30, T('半程提醒', 'Halfway reminder')]], note: [55, T('叫回至截止', 'Until deadline')],
     endText: T('到时中止', 'Stopped'),
     brackets: [[0, 22, T('API 错误、额度用尽或宿主崩溃', 'API error, quota out or host crash')],
@@ -158,7 +158,7 @@ put('hr ink', `top:${y}px`);
 plot.style.height = `${y + 1}px`;
 
 const NOTES = [
-  ['<span class="sw"><span class="star"></span></span>', T('叫回', 'Call back'),
+  ['<span class="sw"><span class="star"></span></span>', T('叫回', 'Continue'),
    T('星标在横条下方。十项全能的标准评判题每次正常停轮都叫回，直至截止。',
      'On timed Decathlon tasks with standard judging, every normal turn ends with a prompt to continue until time runs out.')],
   ['<span class="sw"><span class="star"></span></span>', T('提醒', 'Reminder'),

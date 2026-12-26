@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="size" content="960x544">
-<meta name="size-en" content="960x626">
+<meta name="size-en" content="960x606">
 <title>AI审美全能</title>
 <link rel="stylesheet" href="../../../../topics/十项全能/assets/readme/src/tokens.css">
 <link rel="stylesheet" href="../platform.css">
@@ -40,7 +40,7 @@
     <div class="pair"><span class="eyebrow slash">AI Aesthetics</span><h2 class="title"><span class="zh">AI审美全能</span><span class="en">AI Aesthetics</span></h2></div>
     <i class="lead"></i>
   </header>
-  <p class="desc"><span class="zh">十个创作方向，每个方向给所有模型同一份题面。作品并排展示，由观众投票。</span><span class="en">Models get the same brief in each of ten design categories. View their entries side by side and vote for your favorites.</span></p>
+  <p class="desc"><span class="zh">十个创作方向，各模型按同一份题面完成作品。作品并排展示，由观众投票。</span><span class="en">Models get the same brief in each of ten design categories. View their entries side by side and vote for your favorites.</span></p>
   <div class="grid" id="grid"></div>
   <div class="foot">
     <span class="legend" id="legend"></span>
@@ -50,18 +50,18 @@
 <script>
 const EN = document.documentElement.lang === 'en';
 const T = (zh, en) => EN ? en : zh;
-// Order, names and taglines from topics/审美全能/展示文案.json; minimum and maximum minutes from topics/审美全能/专题.json.
+// Order and names from topics/审美全能/展示文案.json; each line states the deliverable, as in the root README; minimum and maximum minutes from topics/审美全能/专题.json.
 const WORKS = [
-  [T('MV设计', 'Music Video'), T('ヒバナ -Reloaded-', 'Hibana -Reloaded-'), T('为指定歌曲片段制作 MV', 'A music video for the supplied song excerpt'), null, null],
-  [T('卡通渲染', 'Toon Rendering'), T('秋庭观星画室', 'Stargazing Studio in an Autumn Garden'), T('一帧能转着看的动画背景', 'An anime backdrop you can turn in your hands'), 90, 150],
-  [T('白模渲染', 'Whitebox Rendering'), T('玻璃温室与花艺工作室', "Glass Greenhouse and Florist's Workshop"), T('把白模渲染成夏日黄昏', 'From bare geometry to golden hour'), 60, 120],
-  [T('创意网页设计', 'Creative Web Design'), T('NVIDIA B200 网页艺术', 'NVIDIA B200 Web Art'), T('所有画面都从一颗芯片长出', 'Every image grows from a single chip'), 60, 90],
-  [T('大型场景建模', 'Large-Scale Scene Modeling'), T('天穹圣城', 'Holy City in the Sky'), T('云海之上，一座货真价实的城', 'A real, working city above a sea of clouds'), 90, 150],
-  [T('SVG动画', 'SVG Animation'), T('鹈鹕的二十二种画法', 'Twenty-Two Ways to Draw a Pelican'), T('一路骑过二十二种画风', 'One ride through twenty-two art styles'), 90, 150],
-  [T('体素建模', 'Voxel Modeling'), T('晴空水上乐园', 'Clear Sky Water Park'), T('一格一格搭出的盛夏', 'Midsummer, built one block at a time'), 90, 150],
-  [T('硬表面建模', 'Hard-Surface Modeling'), T('雨夜港口的巨型机甲', 'Giant Mecha in a Rain-Swept Harbor'), T('远看剪影厚重，近看装甲分层', 'A massive silhouette from afar, layered armor up close'), 90, 150],
-  [T('游戏UI设计', 'Game UI Design'), T('浮空群岛传说游戏UI', 'Legend of the Floating Isles: Game UI'), T('还没有游戏，先有了界面', "A full interface for a game that doesn't exist"), 60, 90],
-  [T('字体与Logo设计', 'Type & Logo Design'), T('二次元游戏Logo', 'Anime Game Logo'), T('游戏名，重新写一遍', "Each game's name, lettered anew"), 60, 120],
+  [T('MV设计', 'Music Video'), T('ヒバナ -Reloaded-', 'Hibana -Reloaded-'), T('为全曲制作<br>在网页中播放的 MV', 'A music video for the full song, played in the browser'), null, null],
+  [T('卡通渲染', 'Toon Rendering'), T('秋庭观星画室', 'Stargazing Studio in an Autumn Garden'), T('可旋转查看的<br>三渲二画室庭院场景', 'An interactive cel-shaded studio and garden'), 90, 150],
+  [T('白模渲染', 'Whitebox Rendering'), T('玻璃温室与花艺工作室', "Glass Greenhouse and Florist's Workshop"), T('为白模设计材质与光照，<br>渲染六张静帧', 'Materials, lighting and six stills for a supplied model'), 60, 120],
+  [T('创意网页设计', 'Creative Web Design'), T('NVIDIA B200 网页艺术', 'NVIDIA B200 Web Art'), T('以 B200 GPU 为题材的<br>可交互网页艺术', 'An interactive web artwork about the B200 GPU'), 60, 90],
+  [T('大型场景建模', 'Large-Scale Scene Modeling'), T('天穹圣城', 'Holy City in the Sky'), T('可自由浏览的<br>天空之城三维场景', 'An explorable 3D city above a sea of clouds'), 90, 150],
+  [T('SVG动画', 'SVG Animation'), T('鹈鹕的二十二种画法', 'Twenty-Two Ways to Draw a Pelican'), T('穿越 22 种画风的<br>配乐动画短片', 'An animated short with music, crossing 22 art styles'), 90, 150],
+  [T('体素建模', 'Voxel Modeling'), T('晴空水上乐园', 'Clear Sky Water Park'), T('设施持续运转的<br>大型体素水上乐园', 'A large voxel water park with its rides in motion'), 90, 150],
+  [T('硬表面建模', 'Hard-Surface Modeling'), T('雨夜港口的巨型机甲', 'Giant Mecha in a Rain-Swept Harbor'), T('暴雨港口中的<br>巨型人形机甲场景', 'A giant humanoid mecha in a stormy harbor'), 90, 150],
+  [T('游戏UI设计', 'Game UI Design'), T('浮空群岛传说游戏UI', 'Legend of the Floating Isles: Game UI'), T('动作角色扮演游戏的<br> 7 个可操作界面', 'Seven interactive screens for an action RPG'), 60, 90],
+  [T('字体与Logo设计', 'Type & Logo Design'), T('二次元游戏Logo', 'Anime Game Logo'), T('为三款二次元游戏<br>重新设计中文 Logo', 'New Chinese logos for three anime-style games'), 60, 120],
 ];
 const S = 0.9;   // px per minute; the longest maximum, 150, fills the bar column
 const unit = T('分钟', 'min');
