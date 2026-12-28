@@ -1,6 +1,6 @@
 # 观测者票选的函数
 
-审美全能网站观测者票选的后端，设计见 [`website/topics/aesthetics/docs/votes.md`](../../topics/aesthetics/docs/votes.md)（第二、八、九、十、十一、十二节）。函数计算 3.0（杭州）的一个 Web 函数，Node.js 写，票存在表格存储实例 `octathlon-votes`。网站的 Vite 开发服务器跑的是同一份请求处理代码，配内存票箱。
+十项审美网站观测者票选的后端，设计见 [`website/topics/aesthetics/docs/votes.md`](../../topics/aesthetics/docs/votes.md)（第二、八、九、十、十一、十二节）。函数计算 3.0（杭州）的一个 Web 函数，Node.js 写，票存在表格存储实例 `octathlon-votes`。网站的 Vite 开发服务器跑的是同一份请求处理代码，配内存票箱。
 
 - **接口地址**：`https://api.wendystars.com/api/votes/v1/aesthetics/`。`api.wendystars.com` 是函数计算的自定义域名，只开 HTTPS（`http://` 由函数计算 301 到 `https://`），路由 `/*` → `octathlon-votes`，证书见下文「接口域名与证书」
 - **函数**：`octathlon-votes`（自定义运行时 `custom.debian10`，Node 20）

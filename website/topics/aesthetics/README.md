@@ -1,6 +1,6 @@
-# AI审美全能 网站
+# AI十项审美 网站
 
-「AI审美全能」专题的展示网站：每个模型按同一份题面做十个方向的作品，这里只放从作品里截下的静帧和作品下载，不打分、不排名、不计时计费。线上挂在 `/aesthetics/`（英文 `/aesthetics/en/`），专题清单 `website_status: online`。
+「AI十项审美」专题的展示网站：每个模型按同一份题面做十个方向的作品，这里只放从作品里截下的静帧和作品下载，不打分、不排名、不计时计费。线上挂在 `/aesthetics/`（英文 `/aesthetics/en/`），专题清单 `website_status: online`。
 
 Vite 多页静态站：页面在构建时由 `src/render/` 画成静态 HTML，浏览器脚本只管交互（看图器、页签、卷目的主角卷、随版面画的线、语言）。设计方案和代码怎么写见 [docs/design.md](docs/design.md)，数据字段见 [docs/data.md](docs/data.md)，下载包见 [docs/downloads.md](docs/downloads.md)，站点项目的七条约定见 [网站说明](../../README.md)。
 
@@ -39,7 +39,7 @@ $env:ONESHOT_SITE_BASE="/aesthetics/"; npm run preview                          
 | 作答关闭后刷新实时数据（不打包，平台自动跑） | `python website/tools/export.py --topic aesthetics --live` |
 
 - 公开型号的实时数据在 `data/`（进 git，其中的 `media/`、`downloads/` 不进，随时可以从 `website/.build-cache/aesthetics/` 重新拷出）；`data-local/` 另含本机私有型号，不进 git。
-- 题目、方向的顺序和展示文案来自 `topics/审美全能/展示文案.json`，评委来自 `videos/topics/aesthetics/judges/judges.json`，型号来自参测登记；作品图由 `tools/shots.py` 挑，下载包由 `tools/package.py` 打。细节见 `docs/data.md`、`docs/downloads.md`。
+- 题目、方向的顺序和展示文案来自 `topics/十项审美/展示文案.json`，评委来自 `videos/topics/aesthetics/judges/judges.json`，型号来自参测登记；作品图由 `tools/shots.py` 挑，下载包由 `tools/package.py` 打。细节见 `docs/data.md`、`docs/downloads.md`。
 - 评语数据里有了，页面自己会显示，不用改代码；没有时的空状态见 `docs/design.md` 4.2。
 
 ## 设计素材怎么同步
@@ -48,13 +48,13 @@ $env:ONESHOT_SITE_BASE="/aesthetics/"; npm run preview                          
 
 | 来源（相对仓库根） | 用来做什么 |
 |---|---|
-| `topics/审美全能/设计/tokens.css`、`tokens.json` | 令牌（颜色、字号、栅格、缓动）；十个方向各自的一套配色（世界色、点亮色、墨、光色）和票根动作，网站各题的颜色只从这里读 |
-| `topics/审美全能/设计/ae.js`、`logo/glyphs.js`、`logo/wordmark/wordmark.js`、`ornaments/ornaments.js` | 构建时在 Node 里画字标（`wordmark.js`）、题名字形、锁定的几何线、星座、吊星（`src/render/design.mjs`） |
-| `topics/审美全能/设计/logo/lockups/` | 十个题名锁定：清单 `lockups.js` 和网页用的 WebP 图层（视频和网站同一份；不拷 PNG 和 `build/`） |
-| `topics/审美全能/设计/portraits/` | 预渲的进光立绘：清单 `portraits.json`（按型号 id、评委 id 记来源）和 `players/`、`judges/` 里的图（不拷 `build.mjs`、`render.html`）；设计师或评委的默认立绘变了，重跑 `node topics/审美全能/设计/portraits/build.mjs` |
-| `topics/审美全能/设计/stills/` | 代表画面的静图（题目页页首）和几何线的落点 `links.json`（有的话）；静图还没有时页首画缺省画面 |
-| `topics/审美全能/设计/textures/textures.css`、`logo/favicon.svg` | 颗粒、网站图标（标签栏） |
-| `scripts/fonts.mjs` 的 `FONT_FILES` | 字体：Libre Bodoni、Tangerine 取设计系统的 `fonts/`；中文用 Noto Serif SC（思源宋体的同一设计，没有保留字名），先找 `topics/审美全能/设计/fonts/NotoSerifSC-VF.ttf`，没有时用本机装的那一份（Windows 的 `C:/Windows/Fonts/NotoSerifSC-VF.ttf`） |
+| `topics/十项审美/设计/tokens.css`、`tokens.json` | 令牌（颜色、字号、栅格、缓动）；十个方向各自的一套配色（世界色、点亮色、墨、光色）和票根动作，网站各题的颜色只从这里读 |
+| `topics/十项审美/设计/ae.js`、`logo/glyphs.js`、`logo/wordmark/wordmark.js`、`ornaments/ornaments.js` | 构建时在 Node 里画字标（`wordmark.js`）、题名字形、锁定的几何线、星座、吊星（`src/render/design.mjs`） |
+| `topics/十项审美/设计/logo/lockups/` | 十个题名锁定：清单 `lockups.js` 和网页用的 WebP 图层（视频和网站同一份；不拷 PNG 和 `build/`） |
+| `topics/十项审美/设计/portraits/` | 预渲的进光立绘：清单 `portraits.json`（按型号 id、评委 id 记来源）和 `players/`、`judges/` 里的图（不拷 `build.mjs`、`render.html`）；设计师或评委的默认立绘变了，重跑 `node topics/十项审美/设计/portraits/build.mjs` |
+| `topics/十项审美/设计/stills/` | 代表画面的静图（题目页页首）和几何线的落点 `links.json`（有的话）；静图还没有时页首画缺省画面 |
+| `topics/十项审美/设计/textures/textures.css`、`logo/favicon.svg` | 颗粒、网站图标（标签栏） |
+| `scripts/fonts.mjs` 的 `FONT_FILES` | 字体：Libre Bodoni、Tangerine 取设计系统的 `fonts/`；中文用 Noto Serif SC（思源宋体的同一设计，没有保留字名），先找 `topics/十项审美/设计/fonts/NotoSerifSC-VF.ttf`，没有时用本机装的那一份（Windows 的 `C:/Windows/Fonts/NotoSerifSC-VF.ttf`） |
 | `assets/厂商图标/mark/*.svg` | 厂商图标；缺了某个图标时构建照常，只打一行提示、页面上不画它 |
 
 - 设计系统改了（字形、锁定、立绘重新生成），重新跑一次 `npm run dev` 或 `npm run build` 就同步过来，不用改站点代码。开发服务器开着时同步了新素材，要重启它（`design.mjs` 在启动时读这些文件）。

@@ -15,7 +15,7 @@
 | 用当前确认数据发布 | `python website/tools/publish.py` |
 | 用户确认一个型号后更新该专题快照并发布 | `python website/tools/publish.py --confirm <id> "厂商/型号"` |
 
-根目录的 `打开成绩网站.cmd` 依次构建并打开预览。已有开发启动项为 `site-preview`（5181，整站）、`decathlon-dev`（5188，十项全能）、`hub-dev`（5189，总站）、`aesthetics-dev`（5195，审美全能）。开发服务器优先读各自的 `data-local/`。在沙盒测试整站时可显式指定 `preview.py --port 28150`。
+根目录的 `打开成绩网站.cmd` 依次构建并打开预览。已有开发启动项为 `site-preview`（5181，整站）、`decathlon-dev`（5188，十项全能）、`hub-dev`（5189，总站）、`aesthetics-dev`（5195，十项审美）。开发服务器优先读各自的 `data-local/`。在沙盒测试整站时可显式指定 `preview.py --port 28150`。
 
 ## 数据去向
 
@@ -65,7 +65,7 @@
 
 该插件按清单顺序输出类别和题目。评分读取专题评法的题分、类别分与总分，按一位小数排同分名次。`scores.json` 保留逐题缺分原因和匿名异常说明，只给题分、不给各评分员的分。`stems/` 依据题面标题摘录正文和材料中的分题，`search.json` 含型号、题目、类别、说明页的名称、别名、拼音全拼和首字母。详见 [题干规则](../topics/decathlon/docs/tasks.md) 和 [0 分原因](../topics/decathlon/docs/zeros.md)。
 
-审美全能的插件不打分，数据约定见 [审美全能数据](../topics/aesthetics/docs/data.md)，下载包见 [作品下载包](../topics/aesthetics/docs/downloads.md)，站点怎么开发、预览见 [审美全能网站](../topics/aesthetics/README.md)。作品图在导出时按素材自动挑（有缓存）；下载包在完整导出时先自动打好（有缓存，`--live` 不打包）。
+十项审美的插件不打分，数据约定见 [十项审美数据](../topics/aesthetics/docs/data.md)，下载包见 [作品下载包](../topics/aesthetics/docs/downloads.md)，站点怎么开发、预览见 [十项审美网站](../topics/aesthetics/README.md)。作品图在导出时按素材自动挑（有缓存）；下载包在完整导出时先自动打好（有缓存，`--live` 不打包）。
 
 ## 发布时的 Git 提交范围
 
@@ -88,7 +88,7 @@
 1. `publish.py` 为每个上线专题分别构建中英文成品，连同卡片和摘要一起缓存。构建参数包括 `ONESHOT_SITE_DATA_DIR`、`ONESHOT_SITE_BASE=/<id>/` 和 `ONESHOT_VOTES_API`。
    - `--confirm` 只接受上线专题。确认记录保存后，指定专题必须本次成功构建才能推送。若构建失败，先修复，再直接运行 `python website/tools/publish.py`，不用重复确认。
    - 普通构建失败时，只有确认快照、公示设置、参测登记和已登记型号的网址 ID 都与缓存版本一致才沿用旧包。老缓存缺少核对信息时须成功重建一次。正式推送要求所有上线专题都有可用成品。只有 `--no-upload` 本地预览可以跳过首次构建失败且无旧成品的其他专题。已经挂载的专题丢了缓存或拼站期间公开范围变化时停止，保留原站点。
-   - 审美全能发布时从 `<votes_api>/api/votes/v1/<id>/tally` 取计票快照。`--no-upload` 或接口不可用时沿用本机上一次快照，没有就不带票数。启动失败、只有发卷材料的目录不计为已交作品，缺失、字节数不符或超过发布上限的文件不挂下载。
+   - 十项审美发布时从 `<votes_api>/api/votes/v1/<id>/tally` 取计票快照。`--no-upload` 或接口不可用时沿用本机上一次快照，没有就不带票数。启动失败、只有发卷材料的目录不计为已交作品，缺失、字节数不符或超过发布上限的文件不挂下载。
 2. 总站从 `ONESHOT_SITE_DATA_DIR` 读本次实际采用的专题卡片。拼好的整站在 `website/dist/`，总站挂在 `/`，专题挂在 `/<id>/`。专题可声明根下需要保留的旧网址，跳转保留查询参数和锚点。至多一个专题承接未知网址的 404 兜底。
 3. `website/tools/site.json` 中 `"hold": true` 暂停推送，仍可构建。在 `--confirm` 后追加 `--no-upload` 也可单次只构建。公示提示须重新正式发布后才对访客生效。
 4. 远端 Pages 的目标分支和域名在 `publish.json`。推送会将整站连同 `CNAME` 和 `.nojekyll` 发布到该分支。托管使用 GitHub Pages 分支根目录，并由阿里云 DCDN 代理自定义域名。源站为 `wendystar0628.github.io`，回源 HOST 设为加速域名；HTML/JSON 缓存 5 分钟，静态 assets 缓存 365 天。域名 CNAME 到 DCDN，HTTPS 和用量封顶在 DCDN 配置。推送后 `publish.py` 用 `gh` 等 `pages_repo` 部署完这次提交，再用本机 aliyun CLI 的 `dcdn_profile` 配置刷新整站目录缓存（每天 100 次目录刷新额度），发布结束即是新版；部署超时或刷新失败时只打印提示和手动刷新命令，推送照常算完成。

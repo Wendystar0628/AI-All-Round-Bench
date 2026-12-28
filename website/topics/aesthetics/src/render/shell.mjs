@@ -70,7 +70,7 @@ function volumeDrop(ctx) {
     </div></div>`;
 }
 
-/** 左上：「AI全能测评 ╱ AI审美全能」。后半中文页是字标的小字号形态（logo/wordmark），英文页是 Bodoni 的 AI Aesthetics；点了回首页 */
+/** 左上：「AI全能测评 ╱ AI十项审美」。后半中文页是字标的小字号形态（logo/wordmark），英文页是 Bodoni 的 AI Aesthetics；点了回首页 */
 function brand(ctx) {
   const name = ctx.lang === 'zh'
     ? wordmark(ctx, { form: 'small' })

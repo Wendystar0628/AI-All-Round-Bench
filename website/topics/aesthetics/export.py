@@ -1,4 +1,4 @@
-"""审美全能网站的数据：方向与题目、评委、型号、作品图与下载包、观测者票选能投的名单，以及公开确认快照。字段见 docs/data.md。
+"""十项审美网站的数据：方向与题目、评委、型号、作品图与下载包、观测者票选能投的名单，以及公开确认快照。字段见 docs/data.md。
 
 图片由 tools/shots.py 做好放在 website/.build-cache/aesthetics/media/，下载包由 tools/package.py 放在同级的
 packages/；这里按本次导出的型号和作品把用到的文件拷进数据目录的 media/ 和 downloads/。完整导出先把下载包
@@ -51,11 +51,11 @@ def read_optional(path: Path, what: str):
 # ---------- 方向、题目、评委 ----------
 
 def load_copy(ctx):
-    """共用展示文案 topics/审美全能/展示文案.json 的 directions：展示顺序、展示用的中英文名、点题短语、主要内容、看点。"""
+    """共用展示文案 topics/十项审美/展示文案.json 的 directions：展示顺序、展示用的中英文名、点题短语、主要内容、看点。"""
     data = read_optional(ctx.topic.content_dir / '展示文案.json', '展示文案.json ')
     rows = data.get('directions') if isinstance(data, dict) else None
     if not isinstance(rows, list):
-        warn('还没有展示文案 topics/审美全能/展示文案.json：方向先按专题清单的顺序排，名字用登记名，题目没有介绍')
+        warn('还没有展示文案 topics/十项审美/展示文案.json：方向先按专题清单的顺序排，名字用登记名，题目没有介绍')
         return None
     return rows
 

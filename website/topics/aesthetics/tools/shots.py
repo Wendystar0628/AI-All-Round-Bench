@@ -1,4 +1,4 @@
-"""审美全能网站的图片：作品图从作品素材里挑，立绘直接转，都做成网页用的 WebP（大图加缩略图），
+"""十项审美网站的图片：作品图从作品素材里挑，立绘直接转，都做成网页用的 WebP（大图加缩略图），
 缓存在 website/.build-cache/aesthetics/media/，导出时再拷进数据目录。
 
 每组图一个目录，里面的 shots.json 记着来源文件的大小和修改时间、图片清单（第一张是封面）。来源和参数
@@ -452,7 +452,7 @@ def sheet(manifest: dict, folder: Path, out: Path, title: str):
 def main(argv=None):
     from topic import topic as registered_topic
     import models
-    ap = argparse.ArgumentParser(description='做审美全能网站的作品图和立绘（有缓存，来源没变不重做）')
+    ap = argparse.ArgumentParser(description='做十项审美网站的作品图和立绘（有缓存，来源没变不重做）')
     ap.add_argument('--model', action='append', default=[], help='厂商/型号 或网址标识，可重复；不给就全做')
     ap.add_argument('--task', action='append', default=[], help='题 key，可重复；不给就全做')
     ap.add_argument('--force', action='store_true', help='来源没变也重做')

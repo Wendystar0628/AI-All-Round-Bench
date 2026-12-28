@@ -1,7 +1,7 @@
 // 设计系统的运行时，在 Node 里构建页面时用：把同步来的 logo/glyphs.js、logo/wordmark/wordmark.js、ornaments/ornaments.js、ae.js
 // 放进一个 vm 沙箱执行，取出 AE（题名字形、字标）和 AEOrn（四角星、吊星、星座）；
 // 再从 tokens.json 取颜色和十个方向的皮（题材色、票根实底、票根动作、英文类别、明暗基调）。
-// 这些文件都是 scripts/sync.mjs 从 topics/审美全能/设计/ 拷来的副本，这里只读、不改。
+// 这些文件都是 scripts/sync.mjs 从 topics/十项审美/设计/ 拷来的副本，这里只读、不改。
 //
 // 锁定、进光立绘、代表画面静图是可选的同步项：lockupItem / litPortrait / stillOf 找得到就用，
 // 某一题没有时页面用各自的退路（docs/design.md 9.5）。
@@ -46,7 +46,7 @@ const luminance = (hex) => {
 
 /**
  * 每个方向的配色与材质：颜色一律取 tokens.json 的 directions[]（字段见
- * topics/审美全能/设计/质感与题名.md），网站不另写色值。directions 按题 key 登记：
+ * topics/十项审美/设计/质感与题名.md），网站不另写色值。directions 按题 key 登记：
  * 先按这个方向页面上那道题的 key 找；对不上时（题面定稿后 key 变了）按方向的中文名找；都对不上（以后新加的方向）用母版的夜色。
  *   world / worldDeep / worldPale  世界色三档：书脊的布、题目页页首；最深一档给票根和书脊暗面
  *   lit                            点亮色：全屏唯一饱和的那一处（书签带、当前星、选中页签的短线、评语记号）
@@ -76,7 +76,7 @@ export function skinOf(taskKey, categoryName) {
 }
 
 /**
- * 题名有没有现成的字形：字形按题 key 登记（topics/审美全能/设计/logo/build_glyphs.py 生成），
+ * 题名有没有现成的字形：字形按题 key 登记（topics/十项审美/设计/logo/build_glyphs.py 生成），
  * 还要和要画的题名一字不差——题名改了而字形没重新生成时，退回纯文字，不画旧名字。
  */
 export const hasGlyph = (key, text) => Boolean(key && GLYPHS.titles[key] && GLYPHS.titles[key].text === text);
@@ -92,7 +92,7 @@ export function lockupItem(taskKey) {
 }
 
 /**
- * 预渲的进光立绘（topics/审美全能/设计/portraits/build.mjs 用视频的进光算法渲好，清单 portraits/portraits.json）：选手按型号 id
+ * 预渲的进光立绘（topics/十项审美/设计/portraits/build.mjs 用视频的进光算法渲好，清单 portraits/portraits.json）：选手按型号 id
  * （gpt-6-2-astra）在 players 里，站在日前；评委按 id（gpt）在 judges 里，各在自己的灯下。两边取的是同一身份的同一张立绘（选手「设计师」、
  * 评委「评委」的默认那张），透明底，和数据里的立绘同尺寸、同构图（头部框照用）。
  * 返回网址或 null（还没有时页面用数据里的立绘，CSS 先压暗、染一层灯色、脚下化进雾）。

@@ -81,16 +81,16 @@ Each of the ten creative directions has one task, and all models work from the s
 
 | Work | Direction | Time (min–max) | Deliverable |
 |---|---|:---:|---|
-| [Hibana -Reloaded-](topics/审美全能/题面/MV设计/ヒバナ-Reloaded-MV.md) | MV Design | No limit | A music video for the full song, played in the browser ([half-length brief](topics/审美全能/题面/MV设计/ヒバナ-Reloaded-MV（半曲版）.md)) |
-| [Stargazing Studio in an Autumn Garden](topics/审美全能/题面/卡通渲染/秋庭观星画室.md) | Toon Rendering | 90–150&nbsp;min | An interactive cel-shaded diorama of a studio and garden |
-| [Glass Greenhouse and Florist's Workshop](topics/审美全能/题面/白模渲染/玻璃温室与花艺工作室.md) | Whitebox Rendering | 60–120&nbsp;min | Materials, lighting and atmosphere for a supplied whitebox model, rendered as six stills |
-| [NVIDIA B200 Web Art](topics/审美全能/题面/创意网页设计/NVIDIA_B200网页艺术.md) | Creative Web Design | 60–90&nbsp;min | A scrolling, interactive web artwork about the B200 data center GPU |
-| [Holy City in the Sky](topics/审美全能/题面/大型场景建模/天穹圣城.md) | Large-Scale Scene Modeling | 90–150&nbsp;min | An explorable 3D city above a sea of clouds |
-| [Twenty-Two Ways to Draw a Pelican](topics/审美全能/题面/SVG动画/鹈鹕的二十二种画法.md) | SVG Animation | 90–150&nbsp;min | An animated short with music, following a pelican through 22 art styles to deliver a letter |
-| [Clear Sky Water Park](topics/审美全能/题面/体素建模/晴空水上乐园.md) | Voxel Modeling | 90–150&nbsp;min | A large voxel water park with its rides in motion |
-| [Giant Mecha in a Rain-Swept Harbor](topics/审美全能/题面/硬表面建模/雨夜港口的巨型机甲.md) | Hard-Surface Modeling | 90–150&nbsp;min | A 3D scene of a giant humanoid mecha in a stormy harbor |
-| [Legend of the Floating Isles: Game UI](topics/审美全能/题面/游戏UI设计/浮空群岛传说游戏UI.md) | Game UI Design | 60–90&nbsp;min | Seven interactive screens with motion for an action RPG |
-| [Anime Game Logo](topics/审美全能/题面/字体与Logo设计/二次元游戏Logo.md) | Type & Logo Design | 60–120&nbsp;min | New logos for three anime-style games, built around their Chinese titles |
+| [Hibana -Reloaded-](topics/十项审美/题面/MV设计/ヒバナ-Reloaded-MV.md) | MV Design | No limit | A music video for the full song, played in the browser ([half-length brief](topics/十项审美/题面/MV设计/ヒバナ-Reloaded-MV（半曲版）.md)) |
+| [Stargazing Studio in an Autumn Garden](topics/十项审美/题面/卡通渲染/秋庭观星画室.md) | Toon Rendering | 90–150&nbsp;min | An interactive cel-shaded diorama of a studio and garden |
+| [Glass Greenhouse and Florist's Workshop](topics/十项审美/题面/白模渲染/玻璃温室与花艺工作室.md) | Whitebox Rendering | 60–120&nbsp;min | Materials, lighting and atmosphere for a supplied whitebox model, rendered as six stills |
+| [NVIDIA B200 Web Art](topics/十项审美/题面/创意网页设计/NVIDIA_B200网页艺术.md) | Creative Web Design | 60–90&nbsp;min | A scrolling, interactive web artwork about the B200 data center GPU |
+| [Holy City in the Sky](topics/十项审美/题面/大型场景建模/天穹圣城.md) | Large-Scale Scene Modeling | 90–150&nbsp;min | An explorable 3D city above a sea of clouds |
+| [Twenty-Two Ways to Draw a Pelican](topics/十项审美/题面/SVG动画/鹈鹕的二十二种画法.md) | SVG Animation | 90–150&nbsp;min | An animated short with music, following a pelican through 22 art styles to deliver a letter |
+| [Clear Sky Water Park](topics/十项审美/题面/体素建模/晴空水上乐园.md) | Voxel Modeling | 90–150&nbsp;min | A large voxel water park with its rides in motion |
+| [Giant Mecha in a Rain-Swept Harbor](topics/十项审美/题面/硬表面建模/雨夜港口的巨型机甲.md) | Hard-Surface Modeling | 90–150&nbsp;min | A 3D scene of a giant humanoid mecha in a stormy harbor |
+| [Legend of the Floating Isles: Game UI](topics/十项审美/题面/游戏UI设计/浮空群岛传说游戏UI.md) | Game UI Design | 60–90&nbsp;min | Seven interactive screens with motion for an action RPG |
+| [Anime Game Logo](topics/十项审美/题面/字体与Logo设计/二次元游戏Logo.md) | Type & Logo Design | 60–120&nbsp;min | New logos for three anime-style games, built around their Chinese titles |
 
 The website shows images of every work. Works can be downloaded in eight directions, all except MV Design and Whitebox Rendering.
 
@@ -101,7 +101,7 @@ The website shows images of every work. Works can be downloaded in eight directi
 | Audience voting and results by direction | [Vote](https://octathlon.wendystars.com/aesthetics/en/vote/) · [Results](https://octathlon.wendystars.com/aesthetics/en/votes/) |
 | AI judges and the directions they review | [Judges](https://octathlon.wendystars.com/aesthetics/en/judges/) |
 | How the showcase runs, how stills are chosen and how to open a downloaded work | [Notes](https://octathlon.wendystars.com/aesthetics/en/about/) |
-| Original statements, times and ports | [Topic README (Chinese)](topics/审美全能/README.md) |
+| Original statements, times and ports | [Topic README (Chinese)](topics/十项审美/README.md) |
 
 ## AI Decathlon Hard (In Preparation)
 
@@ -161,7 +161,7 @@ The [replication guide (Chinese)](测试说明.md) covers the full setup: enviro
 | Content | Location |
 |---|---|
 | Topic manifest: tasks, times, answering resources, evaluation and weights | `topics/<topic>/专题.json` |
-| Original statements and public materials given to tested models | `topics/<topic>/题面/`, e.g. [AI Decathlon](topics/十项全能/题面/), [AI Aesthetics](topics/审美全能/题面/) |
+| Original statements and public materials given to tested models | `topics/<topic>/题面/`, e.g. [AI Decathlon](topics/十项全能/题面/), [AI Aesthetics](topics/十项审美/题面/) |
 | Grading guides, blank score sheets, reference answers, hidden data and evaluation scripts | [topics/十项全能/评分/](topics/十项全能/评分/) |
 | Tested models, their agents and reasoning effort | `topics/<topic>/参测.json` |
 | Submissions, costs, score sheets and evidence per model, with SHA256 for each file | [archives/](archives/)`<topic id>/<vendor>/<model>/` |

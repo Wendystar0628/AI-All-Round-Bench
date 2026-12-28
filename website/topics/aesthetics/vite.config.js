@@ -1,4 +1,4 @@
-// AI审美全能 网站：Vite 多页静态站。每一页由 src/render/ 在构建时画好（scripts/site.mjs），浏览器端脚本只管交互。
+// AI十项审美 网站：Vite 多页静态站。每一页由 src/render/ 在构建时画好（scripts/site.mjs），浏览器端脚本只管交互。
 // 站点项目契约（website/README.md）：站内根路径取 ONESHOT_SITE_BASE（线上是 /aesthetics/，publish.py 构建时给），
 // 数据目录取 ONESHOT_SITE_DATA_DIR。开发服务器没有 ONESHOT_SITE_BASE 时挂在 /；看成品（vite preview）要和构建时给同一个根路径。
 import { defineConfig } from 'vite';

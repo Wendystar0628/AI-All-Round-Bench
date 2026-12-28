@@ -24,7 +24,7 @@ export function glyph(ctx, key, text) {
 }
 
 /**
- * 字标「AI审美全能」（设计系统 logo/wordmark/，AE.wordmarkSVG）：铜版宋的汉字纸白、AI 浅金，「审」的屋顶开一道观测缝，锈橙星落在缝里。
+ * 字标「AI十项审美」（设计系统 logo/wordmark/，AE.wordmarkSVG）：铜版宋的汉字纸白、AI 浅金，「审」的屋顶开一道观测缝，锈橙星落在缝里。
  * form：'display' 大字（首页、≥48px），'small' 小字号（页头、页脚：发丝加粗、不开缝、星放大一点）。字号跟着外层的 font-size 走。
  * en 为真时下面跟一根短发丝线和 AI AESTHETICS。
  */

@@ -1,4 +1,4 @@
-"""审美全能网站的作品下载包：每个型号每道题一个包。
+"""十项审美网站的作品下载包：每个型号每道题一个包。
 
 网页作品打成双击就能看的单个 html（脚本、样式、图片、字体全部内联，模块脚本先用 esbuild 打成一个包），
 打好后在无头 Chrome 里和原作品逐帧比对；比对不过的退回压缩包，只收打开作品要用的文件并附打开说明，
@@ -318,7 +318,7 @@ def package(ident, task, answer: Path, force):
 
 
 def main():
-    ap = argparse.ArgumentParser(description='打审美全能网站的作品下载包，写 manifest.json。')
+    ap = argparse.ArgumentParser(description='打十项审美网站的作品下载包，写 manifest.json。')
     ap.add_argument('--model', action='append', default=[], help='厂商/型号 或网址标识，可重复；不给就全做')
     ap.add_argument('--task', action='append', default=[], help='题 key 或题名，可重复；不给就全做')
     ap.add_argument('--force', action='store_true', help='来源没变也重做')
