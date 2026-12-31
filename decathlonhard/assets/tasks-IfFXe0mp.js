@@ -1,0 +1,1 @@
+var e={title:`十道|题`,video:`逐题详解视频`,time:`限时`,min:`分钟`,index:`十题索引`};export{e as default};

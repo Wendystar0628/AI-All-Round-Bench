@@ -1,0 +1,1 @@
+var e={title:`Ten |Tasks`,video:`Task-by-task video (Chinese)`,time:`Time limit`,min:`min`,index:`Task index`};export{e as default};

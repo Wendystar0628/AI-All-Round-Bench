@@ -1,0 +1,1 @@
+var e={description:`AI十项高难十道题的单题排名，各型号每题的得分和作答结果。`,jump:`十道题`,minutes:`限时 {n} 分钟`,task:`题目详情`,elo:`模拟段位由 KataGo 官方给出，Elo 由本机循环赛制定，不等同人类棋手绝对实力。`,view:{label:`看法`,task:`逐题`,matrix:`矩阵`}};export{e as default};

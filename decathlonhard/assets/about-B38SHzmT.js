@@ -1,0 +1,1 @@
+var e={limits:`Time limits`,minutes:`{n} min`,month:`month`,tie:`Tied`,run:{start:`Opening prompt`,half:`Halfway`,back:`Sent back`,end:`Collected`,score:`Scored`},token:{in:`Input`,cache:`Cached`,out:`Out`,think:`Think`}};export{e as default};

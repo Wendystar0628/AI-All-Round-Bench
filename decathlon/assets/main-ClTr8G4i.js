@@ -1,0 +1,1 @@
+import{Yt as e,t,z as n}from"./core-BBYpkVuw.js";import{n as r,t as i}from"./mount-CH0_n6xw.js";t(async({data:t})=>{if(!t)return r(e(`leaderboard.empty.noData`));i({data:t,unl:await n()})});

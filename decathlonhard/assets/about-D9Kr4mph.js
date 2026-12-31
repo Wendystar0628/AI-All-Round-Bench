@@ -1,0 +1,1 @@
+var e={limits:`十题限时`,minutes:`{n} 分钟`,month:`月`,tie:`同分`,run:{start:`开场提示`,half:`时间过半`,back:`叫回继续`,end:`自动收卷`,score:`程序评分`},token:{in:`输入`,cache:`缓存`,out:`输出`,think:`推理`}};export{e as default};
