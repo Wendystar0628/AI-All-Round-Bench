@@ -281,7 +281,9 @@ def calibrate(args):
                 continue
             run = out / "runs" / key
             try:
-                api.prepare(argparse.Namespace(task=key, plan=out / "plan.json", out=run))
+                api.prepare(argparse.Namespace(task=key, plan=out / "plan.json", out=run,
+                            shared_account=getattr(args, "shared_account", False),
+                            forbid_dir=getattr(args, "forbid_dir", None)))
                 verify_run(run)
                 states[key]["prepared"] = "checked"
                 print(f"{key} 本地副本已通过静态检查。")

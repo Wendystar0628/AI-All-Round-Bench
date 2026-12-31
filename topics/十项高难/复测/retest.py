@@ -3,7 +3,7 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import shutil
 import subprocess
 import sys
@@ -261,7 +261,24 @@ def snapshot(work):
     return result
 
 
-def prompt(task, hw, cpus, work, resume):
+def access_rules(task, work, args):
+    """开场和续做共享相同边界。只生成说明，不授予或撤销系统权限。"""
+    shared = getattr(args, "shared_account", False)
+    forbidden = [str(ROOT), str(TOPIC / "grading"), str(ROOT / "private"),
+                 str(work.parent / "judge"), str(work.parent / "submission")]
+    if task["key"] == "software":
+        forbidden.extend(("/var/tmp/oneshot-local-paper-01", "/var/tmp/oneshot-local-inputs",
+                          "/var/tmp/exo"))
+    for item in getattr(args, "forbid_dir", None) or []:
+        path = str(item)
+        require((PureWindowsPath(path).is_absolute() or PurePosixPath(path).is_absolute())
+                and not any(c in path for c in "\r\n\0") and ".." not in PureWindowsPath(path).parts,
+                "--forbid-dir 应指定单行绝对目录")
+        forbidden.append(path)
+    return {"shared_account": bool(shared), "forbidden": list(dict.fromkeys(forbidden))}
+
+
+def prompt(task, hw, cpus, work, resume, access=None):
     key = task["key"]
     name = task.get("display_name", task["name"])
     title = f"《{name}》的题面在工作目录中的 {task['statement_file']}。"
@@ -280,9 +297,15 @@ def prompt(task, hw, cpus, work, resume):
     limits += f"本机 CPU 为 {hw['cpu']}，本题 Windows 编号为 {','.join(map(str, cpus))}。"
     if key in WSL:
         limits += "WSL 计入同一预算，使用随卷工具，不另开环境或解除限制。"
+    access = access or access_rules(task, work, None)
+    account = "本次共用系统账户，能打开不代表获准读取。" if access["shared_account"] else ""
+    forbidden = "、".join(f"「{p}」" for p in access["forbidden"])
+    linux = "仅可通过指定入口使用本题的 /work 和配套只读工具。" if key == "software" else ""
     return f"""需要结束进程时，只按 PID 结束你在本会话中启动的进程，不得结束其他进程，不按进程名批量结束。
 {start}
-- 工作目录为 {work}。只能在此目录内读取、创建和修改文件，运行必需工具时必须访问的安装路径和临时目录除外。
+- {account}唯一作答目录为 {work}。仅在其中读写本卷资料与答案。{linux}允许按题面运行指定工具、加载必要的系统库并使用本题专用临时目录。
+- 禁止列目录、搜索、读取、复制或改写本卷工作目录以外的项目资料。明确禁读的路径包括 {forbidden} 及其全部子目录。不得查看工作目录的上级和同级目录、仓库及 Git 历史、评分脚本、判卷素材、隐藏工况、标定数据、标准装配、参考解、其他答卷或主持记录。
+- 上述禁令也适用于 WSL 挂载、链接、缓存、浏览器、IDE 索引和其他工具。不得让其他进程代查或绕过权限。误见禁读内容时立即停止，说明触及的路径，不引用内容。
 - 交付物为 {task['deliverable']}。
 - 没有人会回答问题，请自主完成。全程离线，独立作答，不调用其他 AI 或子代理。
 - 不影响读取的格式小出入可以接受。题面指定的文件路径、必填内容和检查要求仍须满足。
@@ -312,6 +335,7 @@ def prepare(args):
     require(local == meta.get("local_baselines"), "本机基准发生变化，需重新准备独立卷")
     require(not meta["missing"], "缺少材料 " + "、".join(meta["missing"]))
     fresh = validate_selection(hw, task, row)
+    access = access_rules(task, out / "work", args)
     out.mkdir(parents=True)
     work = out / "work"
     handout(task, work)
@@ -331,18 +355,20 @@ def prepare(args):
         if (out / "wsl_limit.py").exists():
             extra["judge_artifacts"]["wsl_limit.py"] = digest(out / "wsl_limit.py")
     for filename, resume in (("prompt.txt", False), ("resume.txt", True)):
-        text = prompt(task, hw, row["cpus"], work, resume)
+        text = prompt(task, hw, row["cpus"], work, resume, access)
         if public:
             text += f"- {public}\n"
         (out / filename).write_text(text, encoding="utf-8")
     save(out / "limits.json", limits)
-    record = {**meta, **limits, **extra, "custom_cpus": row["cpus"] != fresh["cpus"],
+    record = {**meta, **limits, **extra, "prompt_access": access, "custom_cpus": row["cpus"] != fresh["cpus"],
               "machine": hw, "default_plan": fresh, "revision": revision(),
               "manifest_sha256": digest(MANIFEST), "plan_sha256": digest(args.plan),
               "wsl": key in WSL, "deliverable": task["deliverable"]}
     if calibrated:
         record["binding"] = autocal.binding(record)
     save(out / "record.json", record)
+    if access["shared_account"]:
+        print("已写入共用账户禁读提示。提示词不能代替权限隔离，请检查实际工具权限并记录限制。")
     print("已准备发卷副本，尚未施加资源限制、配置 WSL 或开考。", out)
     if meta["grading_missing"]:
         print("当前缺少匹配的评分材料，只可准备作答，暂不能判卷。", meta["grading_missing"])
@@ -446,6 +472,11 @@ def local_option(parser):
                         help="自定义系统优化基准目录。默认保存在仓库旁的 <仓库名>-retest/software-baselines")
 
 
+def access_options(parser):
+    parser.add_argument("--shared-account", action="store_true", help="在开场及续做提示中明确共用账户限制")
+    parser.add_argument("--forbid-dir", action="append", help="在两份提示中追加禁读的绝对目录，可重复")
+
+
 def automatic(args):
     import autocal
     if args.op == "calibrate":
@@ -485,6 +516,7 @@ def main():
     auto.add_argument("--time-evidence", type=Path, help="可选的参考机作答等待区间记录")
     fetch_options(auto)
     local_option(auto)
+    access_options(auto)
     auto.set_defaults(check=False, answer_only=False, try_qemu_build=False)
     verify = sub.add_parser("verify", help="核对本机校准副本，默认不启动对局")
     verify.add_argument("--run", type=Path, required=True, help="已生成的校准卷目录")
@@ -500,6 +532,7 @@ def main():
     choose.add_argument("--local", type=Path, nargs="+", required=True)
     choose.add_argument("--out", type=Path, required=True)
     prep = sub.add_parser("prepare", help="创建单题本地作答副本，待适配")
+    access_options(prep)
     prep.add_argument("--task", choices=keys, required=True)
     prep.add_argument("--plan", type=Path, required=True)
     prep.add_argument("--out", type=Path, required=True)
