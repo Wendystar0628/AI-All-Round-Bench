@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="size" content="960x440">
+<title>AI长工程</title>
+<link rel="stylesheet" href="../../../../topics/十项全能/assets/readme/src/tokens.css">
+<link rel="stylesheet" href="../platform.css">
+<link rel="stylesheet" href="../upcoming.css">
+</head>
+<body>
+<script src="../upcoming.js"></script>
+<script>
+// Facts from topics/长工程/README.md. Tasks, time limits and scoring are undecided: the long bar has no end and no number.
+upcoming({
+  name: { zh: 'AI长工程', en: ['AI Long-Horizon', 'Engineering'] },
+  about: ['给受测模型较长的作答时间，<br>开放各类工具和联网，<br>测试它在真实复杂任务中的表现。',
+          'Gives models long time limits, a wide range of tools and internet access, and tests how they handle real, complex tasks.'],
+  foot: [['AI十项高难的题目会持续完善，作为长工程的考核方向', 'AI Decathlon Hard tasks will keep improving and guide this topic'],
+         ['题目、作答时长和评分方式尚未确定，欢迎提 issue 给建议', 'Tasks, time limits and scoring undecided. Suggestions welcome in Issues']],
+  draw(c) {
+    const { U } = c, x0 = 2 * U, bar = 22;                          // time starts at x0, 60 minutes a square up to 180, no scale beyond
+    c.path('scale', `M${x0 + .5} -10.5H${5 * U + .5}` + [2, 3, 4, 5].map((k) => `M${k * U + .5} -2V-10.5`).join(''));
+    ['0', '60', '120', '180'].forEach((s, k) => c.text((2 + k) * U, -17, s, 't-num t-out', 'middle'));
+    c.text(5 * U + 18, -17, T('分钟', 'min'), 't-2 t-out');
+
+    // the time limits of today against an open-ended one that runs off the page
+    const y1 = .75 * U, y2 = 1.75 * U;
+    c.text(10, (y1 + y2) / 2 + 5, T('作答时间', 'Time limit'), 't-b');
+    c.path('b-range', `M${x0} ${y1 - bar / 2}h${3 * U}v${bar}h${-3 * U}Z`);
+    c.path('b-set', `M${x0} ${y1 - bar / 2}h${U}v${bar}h${-U}Z`);
+    c.text(5 * U + 10, y1 + 5, T('现有限时题 60–180 分钟', 'Current timed tasks, 60–180 min'), 't-b');
+    c.path('b-open', `M${c.W + 60} ${y2 - bar / 2}H${x0}v${bar}H${c.W + 60}`);
+    c.text(x0 + 10, y2 + 5, T('AI长工程 作答时长待定', 'AI Long-Horizon Engineering, time limit to be decided'), 't-open');
+
+    // the work inside it, round after round
+    const lanes = [T('调研', 'Research'), T('实现', 'Build'), T('测试', 'Test'), T('改进', 'Improve')];
+    lanes.forEach((s, k) => c.text(10, (3 + k) * U + 5, s, 't-b'));
+    const steps = [.7, .8, .7, .8], pts = [];
+    for (let x = x0 + .4 * U, k = 0; x < c.W - 10; x += steps[k++ % 4] * U) pts.push([x, (3 + k % 4) * U]);
+    pts.forEach((p, k) => k && c.line(pts[k - 1], p, { part: k === pts.length - 1 ? .55 : 1 }));
+    pts.slice(0, -1).forEach(([x, y]) => c.star(x, y, 9));
+    c.text(c.W - 10, 6.5 * U + 9, T('过程示意，不代表实际轮次和用时', 'Illustrative, not actual rounds or durations'), 't-2', 'end');
+  },
+});
+</script>
+</body>
+</html>

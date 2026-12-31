@@ -2,61 +2,295 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="size" content="960x500">
-<meta name="size-en" content="960x514">
+<meta name="size" content="960x640">
 <title>AI十项高难</title>
-<link rel="stylesheet" href="../../../../topics/十项全能/assets/readme/src/tokens.css">
-<link rel="stylesheet" href="../platform.css">
+<!-- 十项高难自己的设计：冷白底，宋体一细一粗，钴蓝管结构和数据，日光黄只作标签和指示。颜色与做法见 topics/十项高难/design/。
+     十个领域沿中线左右各五行，每行一幅取自该领域的画面，画面的长度就是限时，底下一把真的刻度尺。画面用实物自己的颜色。 -->
 <style>
-  .desc { margin-top: 10px; }
-  .tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px 10px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--ink); }
-  .tile { display: flex; flex-direction: column; background: var(--panel); border-top: 6px solid var(--violet); padding: 10px 12px 12px; min-height: 122px; }
-  .cat { display: flex; align-items: flex-start; column-gap: 7px; font-size: 14px; font-weight: 700; line-height: 19px; }
-  .cat svg { flex: none; width: 18px; height: 18px; margin-top: 1px; }
-  html[lang="en"] .cat { font-size: 13px; line-height: 17px; min-height: 34px; }
-  .n { margin-top: 8px; font-family: var(--font-text); font-size: 12.5px; line-height: 17px; color: var(--ink); }
-  .m { display: flex; align-items: center; column-gap: 6px; margin-top: auto; padding-top: 8px; }
-  .m i { display: block; height: 6px; background: var(--violet); }
-  .m span { font-size: 12px; font-weight: 700; line-height: 14px; }
-  .m small { font-size: 11px; color: var(--ink-2); margin-left: -3px; }
-  .foot { display: flex; justify-content: space-between; margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--ink); }
-  .foot .desc { margin: 0; font-size: 13px; }
+  @font-face { font-family: Song; font-weight: 200 900; src: url("../../../../topics/十项审美/设计/fonts/NotoSerifSC-VF.ttf"); }
+  @font-face { font-family: Bod; font-weight: 400 700; font-style: normal; src: url("../../../../topics/十项审美/设计/fonts/LibreBodoni-Variable.ttf"); }
+  @font-face { font-family: Bod; font-weight: 400 700; font-style: italic; src: url("../../../../topics/十项审美/设计/fonts/LibreBodoni-Italic-Variable.ttf"); }
+  @font-face { font-family: Cour; font-weight: 700; src: url("../../../../topics/十项审美/设计/fonts/CourierPrime-Bold.ttf"); }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #F0F2F8; -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; font-variant-numeric: lining-nums; }
+  #fig { position: absolute; left: 0; top: 0; display: block; }
 </style>
 </head>
 <body>
-<div class="frame">
-  <header class="head">
-    <div class="pair"><span class="eyebrow slash">AI Decathlon Hard</span><h2 class="title"><span class="zh">AI十项高难</span><span class="en">AI Decathlon Hard</span></h2></div>
-    <i class="lead"></i>
-  </header>
-  <p class="desc"><span class="zh">10 个领域各一道高难度限时题，全部由程序评分。色条长度表示限时。</span><span class="en">One demanding timed task in each of 10 fields, all scored by programs. Bar length shows the time limit.</span></p>
-  <div class="tiles" id="tiles"></div>
-  <div class="foot">
-    <span class="desc"><span class="zh">每题按固定标尺折算为百分制，十题平均为总分</span><span class="en">Every task is scored 0–100 on a fixed scale. The total is the mean of all ten</span></span>
-    <span class="desc"><span class="zh">题目与复测工具已公开</span><span class="en">Tasks and replication tools are public</span></span>
-  </div>
-</div>
+<svg id="fig" xmlns="http://www.w3.org/2000/svg"></svg>
 <script>
-const EN = document.documentElement.lang === 'en';
-const T = (zh, en) => EN ? en : zh;
-// Facts from topics/十项高难/专题.json (categories, task time limits), in the order the topic presents them.
-const icon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="#9859FF" stroke-width="1.6" aria-hidden="true"><path d="${d}"/></svg>`;
+const EN = document.documentElement.lang === 'en', T = (zh, en) => EN ? en : zh;
+const C = { paper: '#F0F2F8', ink: '#0D172F', ink2: '#3C4964', rule: '#A9B7D6', co: '#104AF3', co1: '#E3EDFF', co3: '#9ABEFF', co4: '#5A90FF', deep: '#0A2688', ye: '#FFE64B', yed: '#ECC401', pk: '#FC829C', pkd: '#B42F56' };
+const W = 960, H = 640;
+
+/* ---------- 基本画法 ---------- */
+const f1 = v => +v.toFixed(2);
+const txt = (s, x, y, size, { w = 600, c = C.ink, i = 0, a = 'start', f = 'Bod,Song', more = '' } = {}) =>
+  `<text x="${x}" y="${y}" font-family="${f}" font-size="${size}" font-weight="${w}" fill="${c}" text-anchor="${a}" ${i ? 'font-style="italic"' : ''} ${more}>${s}</text>`;
+const rect = (x, y, w, h, c, more = '') => `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(w)}" height="${f1(h)}" fill="${c}" ${more}/>`;
+const poly = (p, c, more = '') => `<polygon points="${p.map(q => f1(q[0]) + ',' + f1(q[1])).join(' ')}" fill="${c}" ${more}/>`;
+const circ = (x, y, r, c, more = '') => `<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(r)}" fill="${c}" ${more}/>`;
+const path = (d, c, w = 1, more = '') => `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" ${more}/>`;
+const line = (x1, y1, x2, y2, c, w = 1, more = '') => path(`M${f1(x1)} ${f1(y1)}L${f1(x2)} ${f1(y2)}`, c, w, more);
+const at = (x, y, s, more = '') => `<g transform="translate(${f1(x)},${f1(y)}) ${more}">${s}</g>`;
+const edge = (c = C.ink, w = 1) => `stroke="${c}" stroke-width="${w}" stroke-linejoin="round"`;
+const rng = seed => () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const hex = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+const mix = (a, b, k) => { const p = hex(a), q = hex(b); return '#' + p.map((v, i) => Math.round(v + (q[i] - v) * k).toString(16).padStart(2, '0')).join(''); };
+
+// 雕版字：粗宋、内侧一道亮线、右下排线影，西文的竖线细，传 flat 用平涂影
+let uid = 0;
+function engrave(s, x, y, size, { fill = C.co, hatch = C.co4, hi = '#BBD2FF', f = 'Song', w = 900, flat = 0 } = {}) {
+  const id = 'e' + uid++, t = (c, more = '') => txt(s, x, y, size, { w, c, f, more }), big = 'maskUnits="userSpaceOnUse" x="0" y="0" width="960" height="640"', off = size * .036;
+  return `<defs><pattern id="p${id}" width="4" height="3" patternUnits="userSpaceOnUse"><rect width="4" height="1.2" fill="${hatch}"/></pattern>
+    <mask id="a${id}" ${big}>${t('#fff')}${t('none', `stroke="#000" stroke-width="${size * .05}"`)}</mask>
+    <mask id="b${id}" ${big}><rect width="960" height="640" fill="#fff"/><g transform="translate(${size * .0125},0)">${t('#000')}${t('none', `stroke="#fff" stroke-width="${size * .045}"`)}</g></mask></defs>
+    <g transform="translate(${off},${off})">${t(flat ? '#9ABEFF' : `url(#p${id})`)}</g>${t(C.paper, `stroke="${C.paper}" stroke-width="${size * .03}" stroke-linejoin="round"`)}${t(fill)}
+    <g mask="url(#a${id})"><g mask="url(#b${id})"><rect width="960" height="640" fill="${hi}"/></g></g>`;
+}
+// 横：细线，收笔带三角，宋体横画的样子
+const heng = (x1, x2, y, c) => `<path d="M${x1} ${y - .6}H${x2 - 3}V${y + .6}H${x1}Z" fill="${c}"/><path d="M${x2 - 18} ${y}L${x2 - 10.5} ${y - 9}L${x2} ${y - 1}Q${x2 - .5} ${y + .6} ${x2 - 3} ${y + .6}L${x2 - 18} ${y + .6}Z" fill="${c}"/>`;
+
+/* ---------- 十幅画面，高 78，宽是限时 ---------- */
+const PH = 78;
+const art = {
+  // 人形机器人跨栏
+  robot(w) {
+    let s = rect(0, 0, w, PH, '#EE6A5C') + rect(0, 0, w, 30, '#F58A78');
+    for (const y of [39, 52, 70]) s += line(0, y, w, y, '#FFF1EC', y / 34);
+    const hurdle = x => { const n = [x, 74], r = [x + 15, 49], h = 23, bar = 6.5;
+      return line(n[0] - 8, n[1], n[0] + 1, n[1], C.ink, 2.6) + line(r[0] - 7, r[1], r[0] + 1, r[1], C.ink, 2) + line(r[0], r[1], r[0], r[1] - h, C.ink, 3.4) + line(r[0], r[1], r[0], r[1] - h, '#C1CCD9', 1.6) + line(n[0], n[1], n[0], n[1] - h, C.ink, 4) + line(n[0], n[1], n[0], n[1] - h, '#E8EFF9', 2)
+        + poly([[n[0] - 1, n[1] - h - bar], [r[0] + 1, r[1] - h - bar + 1], [r[0] + 1, r[1] - h + 1], [n[0] - 1, n[1] - h]], '#fff', edge()) + poly([[n[0] + 5, n[1] - h - bar - 7.6 + .6], [n[0] + 10, n[1] - h - bar - 15 + .6], [n[0] + 10, n[1] - h - 15 + .6], [n[0] + 5, n[1] - h - 7.6 + .6]], '#182A5A'); };
+    s += hurdle(12) + hurdle(135);
+    const limb = (a, b, t, c) => line(...a, ...b, C.ink, t + 2, 'stroke-linecap="round"') + line(...a, ...b, c, t, 'stroke-linecap="round"');
+    const joint = (p, r) => circ(...p, r, '#2B3A5E', edge(C.ink, .9)) + circ(...p, r * .45, '#F39A2B');
+    const white = '#F5F8FD', shade = '#BCC8DC', blue = '#2D6BE4', dark = '#2B3A5E';
+    const hip = [73, 49];
+    // 远侧手臂和腿在后面
+    s += limb([84, 27], [70, 32], 5.4, shade) + limb([70, 32], [62, 43], 4.8, '#2356BE') + circ(61, 44.5, 2.8, dark, edge(C.ink, .8)) + joint([70, 32], 3);
+    s += limb(hip, [57, 58], 8, shade) + limb([57, 58], [40, 54], 6, '#2356BE') + joint([57, 58], 4.2);
+    s += poly([[42, 57.5], [37.5, 58.5], [31.5, 47.5], [34, 45], [38, 46.5], [42.5, 51]], white, edge());
+    // 躯干
+    s += poly([[77, 22], [90, 24], [92, 33], [84, 49], [78, 54], [68, 52], [69, 43]], dark, edge(C.ink, 1.1)) + poly([[77, 22], [90, 24], [92, 33], [86.5, 38], [73, 33]], white, edge(C.ink, .9)) + line(72, 39.5, 83, 43, '#8E9DBB', 1.5) + line(70.6, 43.8, 80.5, 47, '#8E9DBB', 1.5);
+    // 近侧腿
+    s += limb([75, 50], [97, 47], 9, white) + limb([97, 47], [109, 61], 6.6, blue) + joint([97, 47], 4.8) + joint([75, 50], 3.6);
+    s += poly([[105, 64], [108.5, 60], [113.5, 59], [122, 62], [121.5, 65], [107, 68.5]], white, edge()) + line(107, 68, 121.5, 64.8, C.ink, 1.8);
+    // 近侧手臂
+    s += limb([82, 28], [92, 37], 6, white) + limb([92, 37], [102, 27], 5.4, blue) + joint([92, 37], 3.4) + circ(103.4, 25.4, 3.2, dark, edge(C.ink, .8));
+    // 头
+    s += line(84, 24, 86, 18, C.ink, 5.4) + `<g transform="rotate(8 88 11.5)"><rect x="80" y="2.5" width="16" height="18" rx="7.6" fill="${white}" ${edge(C.ink, 1.1)}/><path d="M87 8.2H95.4Q97.4 12 95 15.6L88.6 15.6Q85.6 12 87 8.2Z" fill="#0D172F"/><path d="M89.5 11.4H95.6" stroke="#4FC9F5" stroke-width="1.5"/></g>` + circ(83.6, 11.4, 2.6, dark, edge(C.ink, .8)) + circ(83.6, 11.4, 1.1, '#F39A2B');
+    return s;
+  },
+
+  // 不规则零件堆进透明容器，黄线是占用高度
+  packing(w) {
+    const r = rng(29), yaw = .62, tilt = .42, K = 39, box = [1, 1, 1.2], tone = ['#279CED', '#35C790', '#F07813', '#EFE4C8', '#01BAC9'];
+    const P = ([x, y, z]) => { const a = x - .5, b = y - .5, u = a * Math.cos(yaw) - b * Math.sin(yaw), v = a * Math.sin(yaw) + b * Math.cos(yaw); return [w / 2 + u * K, 58.5 + v * Math.sin(tilt) * K - z * Math.cos(tilt) * K, v * Math.cos(tilt) + z * Math.sin(tilt)]; };
+    const sub = (a, b) => a.map((v, i) => v - b[i]), cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
+    const eye = [Math.sin(yaw) * Math.cos(tilt), Math.cos(yaw) * Math.cos(tilt), Math.sin(tilt)], sun = [-.25, .42, .87];
+    // 一块凸多面体：球面上取点求凸包，只画朝向观众的面
+    const rock = (c, R, col) => {
+      const pts = Array.from({ length: 11 }, () => { let v; do v = [r() * 2 - 1, r() * 2 - 1, r() * 2 - 1]; while (Math.hypot(...v) > 1 || Math.hypot(...v) < .2); const l = Math.hypot(...v), q = R * (.86 + r() * .28); return v.map((t, i) => c[i] + t / l * q); });
+      let out = '';
+      for (let i = 0; i < 11; i++) for (let j = i + 1; j < 11; j++) for (let k = j + 1; k < 11; k++) {
+        let n = cross(sub(pts[j], pts[i]), sub(pts[k], pts[i])); if (dot(n, sub(pts[i], c)) < 0) n = n.map(v => -v);
+        if (pts.some((p, q) => q !== i && q !== j && q !== k && dot(n, sub(p, pts[i])) > 1e-9) || dot(n, eye) <= 0) continue;
+        const l = dot(n, sun) / Math.hypot(...n) / Math.hypot(...sun), fill = l > .55 ? mix(col, '#FFFFFF', (l - .55) * .9) : mix(col, '#10245E', (.55 - l) * .5);
+        out += poly([pts[i], pts[j], pts[k]].map(P), fill, `stroke="${fill}" stroke-width=".5" stroke-linejoin="round"`);
+      }
+      return { d: dot(c, eye), out };
+    };
+    const rocks = []; let n = 0;
+    for (let k = 0; k < 4; k++) for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const c = [.135 + i * .243 + (r() - .5) * .05, .135 + j * .243 + (r() - .5) * .05, .12 + k * .225 + (r() - .5) * .06]; rocks.push(rock(c, .15, tone[(i * 2 + j * 3 + k * 4 + (n++ % 3 ? 0 : 1)) % 5])); }
+    const q = z => [[0, 0, z], [1, 0, z], [1, 1, z], [0, 1, z]].map(P), lo = q(0), hi = q(box[2]), top = q(.94), seg = (a, b, c, t) => line(a[0], a[1], b[0], b[1], c, t, 'stroke-linecap="round"');
+    let s = rect(0, 0, w, PH, '#DDEFFB') + poly(lo, '#BCDDF3') + poly([lo[0], lo[1], hi[1], hi[0]], '#CBE6F7') + poly([lo[0], lo[3], hi[3], hi[0]], '#D5EBF9') + seg(lo[0], hi[0], '#7FA9C8', .9) + seg(top[0], top[1], C.yed, 1.6) + seg(top[0], top[3], C.yed, 1.6);
+    s += rocks.sort((a, b) => a.d - b.d).map(t => t.out).join('');
+    s += poly([lo[1], lo[2], hi[2], hi[1]], '#BFE6FF', 'opacity=".16"') + poly([lo[3], lo[2], hi[2], hi[3]], '#fff', 'opacity=".12"');
+    for (const i of [1, 2, 3]) s += seg(lo[i], hi[i], C.ink, 1.3); s += seg(lo[1], lo[2], C.ink, 1.3) + seg(lo[2], lo[3], C.ink, 1.3);
+    for (let i = 0; i < 4; i++) s += seg(hi[i], hi[(i + 1) % 4], C.ink, 1.3);
+    return s + seg(top[1], top[2], C.ink, 3.4) + seg(top[2], top[3], C.ink, 3.4) + seg(top[1], top[2], C.ye, 1.9) + seg(top[2], top[3], C.ye, 1.9);
+  },
+
+  // 推箱子：搬运工把箱子推向目标点，一只已到位
+  sokoban(w) {
+    const S = 22, X = 5, Y = 6, map = ['*..#.', '.@$.o', '#....'], cell = (i, j) => [X + i * S, Y + j * S], mid = (i, j) => [X + (i + .5) * S, Y + (j + .5) * S];
+    let s = `<defs><pattern id="brick" width="22" height="14.67" patternUnits="userSpaceOnUse" x="${X}" y="${Y}"><rect width="22" height="14.67" fill="#53638D"/><path d="M0 .5H22M0 7.83H22M5.5 0V7.33M16.5 7.33V14.67" stroke="#2F3D63" stroke-width="1.1" fill="none"/></pattern></defs>` + rect(0, 0, w, PH, 'url(#brick)');
+    map.forEach((row, j) => [...row].forEach((c, i) => { const [x, y] = cell(i, j); if (c !== '#') s += rect(x, y, S, S, (i + j) % 2 ? '#DCE8FC' : '#EDF3FE'); }));
+    s += path(`M${X} ${Y}H${X + 66}V${Y + 22}H${X + 88}V${Y}H${X + 110}V${Y + 66}H${X + 22}V${Y + 44}H${X}Z`, '#1C294B', 1.4);
+    const goal = (i, j) => circ(...mid(i, j), 6, 'none', 'stroke="#279CED" stroke-width="2.6"') + circ(...mid(i, j), 1.8, '#279CED');
+    const crate = (i, j, a, b, k) => at(...mid(i, j), rect(-9, -9, 18, 18, a, edge(b, 1.8)) + rect(-5.4, -5.4, 10.8, 10.8, k, edge(b, 1)));
+    s += goal(4, 1) + [0, 1, 2].map(k => circ(X + 70 + k * 6.6, Y + 33, 1.3, '#279CED')).join('');
+    s += crate(0, 0, '#3FCF99', '#057A6E', '#35C790') + path(`M${X + 7} ${Y + 11.4}l3 3l5.4 -6.4`, '#fff', 2.4, 'stroke-linecap="round" stroke-linejoin="round"');
+    s += crate(2, 1, '#E9B271', '#8A5222', '#D99A54') + at(...mid(2, 1), path('M-5 -5L5 5M5 -5L-5 5', '#8A5222', 1.6));
+    const [mx, my] = mid(1, 1);
+    return s + at(mx, my, line(-1, -6.4, 9.5, -5, C.ink, 5, 'stroke-linecap="round"') + line(-1, 6.4, 9.5, 5, C.ink, 5, 'stroke-linecap="round"') + line(-1, -6.4, 9.5, -5, '#F7C9A0', 2.8, 'stroke-linecap="round"') + line(-1, 6.4, 9.5, 5, '#F7C9A0', 2.8, 'stroke-linecap="round"')
+      + `<ellipse cx="-2" rx="5.6" ry="8.8" fill="#8862E5" ${edge(C.ink, 1.3)}/>` + circ(-1, 0, 4.9, '#fff', edge(C.ink, 1.3)) + `<path d="M1.6 -3.9A4.9 4.9 0 0 1 1.6 3.9" fill="none" stroke="#8862E5" stroke-width="2.2"/>`);
+  },
+
+  // 三维装配：三块互锁的方块沿轴线分开，虚线是装回去的路
+  spatial(w) {
+    const u = 13, cx = u * Math.cos(Math.PI / 6), ox = w / 2, oy = 8, P = (x, y, z) => [ox + (x - y) * cx, oy + (x + y) * u / 2 - (z - 2) * u];
+    let s = rect(0, 0, w, PH, '#E9E6FA');
+    for (let k = -12; k < 14; k++) s += line(ox + k * cx * 2 - 90, 0, ox + k * cx * 2 + 90, 180 * Math.tan(Math.PI / 6), '#D3CDF3', .8) + line(ox + k * cx * 2 + 90, 0, ox + k * cx * 2 - 90, 180 * Math.tan(Math.PI / 6), '#D3CDF3', .8);
+    const D = 1.6, parts = [[[[0, 0, 0], [0, 0, 1], [0, 1, 1]], [0, 0, 0], '#F3EAD3'], [[[1, 0, 0], [1, 0, 1], [1, 1, 1]], [D, 0, 0], '#8862E5'], [[[0, 1, 0], [1, 1, 0]], [0, D, 0], '#36B3EE']];
+    const cubes = parts.flatMap(([list, d, c]) => list.map(p => { const has = (a, b, e) => list.some(q => q[0] === p[0] + a && q[1] === p[1] + b && q[2] === p[2] + e); return { p: p.map((v, i) => v + d[i]), c, has }; })).sort((a, b) => (a.p[0] + a.p[1] + a.p[2]) - (b.p[0] + b.p[1] + b.p[2]) || a.p[2] - b.p[2]);
+    const dash = (a, b) => line(...P(...a), ...P(...b), '#5B4BA8', 1.2, 'stroke-dasharray="3 2.4"');
+    const ghost = dash([1, 0, 2], [1 + D, 0, 2]) + dash([1, 0, 0], [1 + D, 0, 0]) + dash([0, 1, 0], [0, 1 + D, 0]);
+    s += ghost + cubes.map(({ p: [x, y, z], c, has }) => {
+      const top = [P(x, y, z + 1), P(x + 1, y, z + 1), P(x + 1, y + 1, z + 1), P(x, y + 1, z + 1)], right = [P(x + 1, y, z + 1), P(x + 1, y + 1, z + 1), P(x + 1, y + 1, z), P(x + 1, y, z)], left = [P(x, y + 1, z + 1), P(x + 1, y + 1, z + 1), P(x + 1, y + 1, z), P(x, y + 1, z)];
+      const face = (pts, col) => poly(pts, col, edge(mix(c, '#0D172F', .72), 1));
+      return face(top, mix(c, '#FFFFFF', .34)) + face(left, c) + face(right, mix(c, '#1B1F63', .36));
+    }).join('');
+    return s + dash([1, 1, 2], [1 + D, 1, 2]) + dash([1, 1, 1], [1, 1 + D, 1]);
+  },
+
+  // 啮合的钢齿轮，渐开线齿形，中心距等于节圆半径之和
+  gears(w) {
+    const m = 3.25, PA = 20 * Math.PI / 180, inv = a => Math.tan(a) - a;
+    const outline = (z, phase) => { const r = m * z / 2, rb = r * Math.cos(PA), ra = r + m * .96, rf = r - m * 1.22, half = R => Math.PI / (2 * z) * .95 + inv(PA) - inv(Math.acos(Math.min(1, rb / R))), pts = [];
+      for (let k = 0; k < z; k++) { const c = phase + 2 * Math.PI * k / z, from = Math.max(rb, rf), Rs = [0, .25, .5, .75, 1].map(t => from + (ra - from) * t); const put = (R, a) => pts.push([R * Math.cos(c + a), R * Math.sin(c + a)]);
+        if (rf < rb) put(rf, -half(rb)); Rs.forEach(R => put(R, -half(R))); [...Rs].reverse().forEach(R => put(R, half(R))); if (rf < rb) put(rf, half(rb)); }
+      return 'M' + pts.map(p => p.map(f1).join(' ')).join('L') + 'Z'; };
+    const gear = ([x, y], z, phase, steel, { holes = 0, bore, hub, brass }) => { const r = m * z / 2, id = 'g' + uid++; let s = `<defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${mix(steel, '#FFFFFF', .62)}"/><stop offset=".3" stop-color="${steel}"/><stop offset=".48" stop-color="${mix(steel, '#FFFFFF', .7)}"/><stop offset=".66" stop-color="${mix(steel, '#1C2438', .22)}"/><stop offset="1" stop-color="${mix(steel, '#1C2438', .42)}"/></linearGradient></defs>`;
+      s += `<path d="${outline(z, phase)}" fill="url(#${id})" ${edge('#1D2536', 1.1)}/>`;
+      for (let q = r * .84; q > hub; q -= 2.1) s += circ(0, 0, q, 'none', 'stroke="#fff" stroke-width=".5" opacity=".34"');
+      s += circ(0, 0, r * .84, 'none', 'stroke="#1D2536" stroke-width=".7" opacity=".55"');
+      for (let k = 0; k < holes; k++) { const a = 2 * Math.PI * (k + .5) / holes, R = (hub + r * .84) / 2; s += circ(R * Math.cos(a), R * Math.sin(a), (r * .84 - hub) * .34, '#D9E2EF', edge('#1D2536', 1)); }
+      s += circ(0, 0, hub, mix(steel, '#FFFFFF', .3), edge('#1D2536', 1)) + (brass ? circ(0, 0, bore + 2.4, '#D9A95B', edge('#5E3F12', .8)) : '') + circ(0, 0, bore, '#3A3F4A', edge('#1D2536', .9)) + rect(-1.4, -bore - 1.4, 2.8, 3.2, '#8C9096', edge('#1D2536', .7)) + circ(0, 0, 1.1, '#C6C8CA');
+      return at(x, y, s); };
+    const z = [22, 11, 20], a1 = -.30, a2 = .40, c1 = [33, 41], d = (p, q) => m * (p + q) / 2;
+    const c2 = [c1[0] + d(22, 11) * Math.cos(a1), c1[1] + d(22, 11) * Math.sin(a1)], c3 = [c2[0] + d(11, 20) * Math.cos(a2), c2[1] + d(11, 20) * Math.sin(a2)];
+    const p1 = a1, p2 = a1 + Math.PI + Math.PI / z[1], step = 2 * Math.PI / z[1], off = p2 + Math.round((a2 - p2) / step) * step - a2, p3 = a2 + Math.PI - off * z[1] / z[2] + Math.PI / z[2];
+    let s = rect(0, 0, w, PH, '#DCE5F1'); s += path(`M0 ${f1(c1[1])}H${w}`, '#B4C3DA', .8, 'stroke-dasharray="8 2 2 2"');
+    return s + gear(c1, z[0], p1, '#B2B5B9', { holes: 6, bore: 6, hub: 11.5, brass: 1 }) + gear(c3, z[2], p3, '#A2A6AD', { holes: 5, bore: 6, hub: 11, brass: 1 }) + gear(c2, z[1], p2, '#767B84', { bore: 4.4, hub: 8 });
+  },
+
+  // 三相驱动板：直流端子、母线电容、主控，六只功率管三相输出
+  board(w) {
+    const G = '#0F6B3A', Cu = '#2C9A5B', gold = '#E8C877', chip = '#1E2023', pin = '#D5DBE2'; let s = rect(0, 0, w, PH, G);
+    const pads = (x, y, n, dx, dy, pw, ph, c = pin) => Array.from({ length: n }, (_, k) => rect(x + k * dx, y + k * dy, pw, ph, c)).join('');
+    // 母线铺铜和相线铺铜
+    s += path('M0 20H52V12H138V70M0 58H30', Cu, 9, 'stroke-linejoin="miter"') + rect(133.5, 5, 11, 68, Cu);
+    const rows = [14, 39, 64]; rows.forEach(y => s += rect(140, y - 7.5, 86, 15, Cu));
+    // 栅极走线，45 度折线
+    rows.forEach((y, k) => { const from = 32 + k * 7; s += path(`M106 ${from}H${114 + k * 4}L${114 + k * 4 + Math.abs(y - 9.5 - from) * .5} ${y - 9.5}H168`, '#46BE7A', 1.3); });
+    s += path('M88 57V66L84 70H60L54 64M81 57V62L78 65H66M74 23V17M95 23V17M106 53H112L116 57V73', '#46BE7A', 1.3) + [[54, 64], [66, 65], [74, 17], [95, 17], [116, 73]].map(p => circ(...p, 2.1, gold) + circ(...p, .9, '#143B26')).join('');
+    // 直流端子
+    for (const [y, t] of [[20, '+'], [58, '−']]) s += rect(2, y - 8, 14, 16, gold, edge('#8A6A22', .8)) + txt(t, 9, y + 4.6, 14, { a: 'middle', w: 700, c: C.ink });
+    // 电解电容，俯视
+    for (const y of [21, 56]) s += circ(35, y, 14.5, '#111827', 'opacity=".35" transform="translate(1.4,1.8)"') + circ(35, y, 14, '#8E99AB', edge(C.ink, 1)) + circ(35, y, 11.6, '#DDE4EC') + `<path d="M${35 - 11.6} ${y}A11.6 11.6 0 0 1 ${35 - 5} ${y - 10.4}V${y + 10.4}A11.6 11.6 0 0 1 ${35 - 11.6} ${y}Z" fill="#39435A"/>` + path(`M${35 - 1} ${y - 6}L${35 + 7} ${y + 4}`, '#fff', 1.6, 'opacity=".8"');
+    // 主控
+    s += pads(70.5, 21, 8, 4, 0, 2, 5) + pads(70.5, 54, 8, 4, 0, 2, 5) + pads(66, 26.5, 7, 0, 4, 5, 2) + pads(99, 26.5, 7, 0, 4, 5, 2) + rect(70, 25, 30, 30, chip, edge('#000', .8)) + circ(74.6, 29.6, 1.6, '#8D949E') + txt('MCU', 85, 43.6, 9.5, { a: 'middle', w: 600, c: '#C3C9D2' });
+    // 贴片电容
+    for (const [x, y, v] of [[58, 33, 1], [58, 45, 1], [76, 9, 0], [90, 9, 0]]) s += v ? rect(x - 2, y - 3.6, 4, 7.2, '#B08F68') + rect(x - 2, y - 3.6, 4, 2, pin) + rect(x - 2, y + 1.6, 4, 2, pin) : rect(x - 3.6, y - 2, 7.2, 4, '#B08F68') + rect(x - 3.6, y - 2, 2, 4, pin) + rect(x + 1.6, y - 2, 2, 4, pin);
+    // 功率管和相线端子
+    rows.forEach((y, k) => { for (const [x, n] of [[148, 1], [178, 2]]) s += pads(x - 2.5, y - 7, 4, 0, 4, 4, 2.2) + rect(x + 19, y - 7.4, 5, 14.8, pin) + rect(x, y - 9, 21, 18, chip, edge('#000', .8)) + txt('Q' + (k * 2 + n), x + 10.5, y + 3.6, 10, { a: 'middle', w: 600, c: '#D3D8DF' });
+      s += rect(211, y - 10, 24, 20, gold, edge('#8A6A22', .8)) + txt('UVW'[k], 223, y + 5.4, 15, { a: 'middle', w: 700, c: C.ink }); });
+    return s;
+  },
+
+  // 左边是被模拟机器的指令字，右边是按层切开的多维数组，深浅是数值
+  system(w) {
+    const code = ['ff010113', '00113423', '00052783', '00b50533', '00008067'], shades = ['#1F83CF', '#5CCBE0', '#FBF3DF', '#FDB06F', '#F0702C'];
+    let s = rect(0, 0, w, PH, '#182A5A'); code.forEach((t, k) => s += txt(t, 5, 14 + k * 14.4, 11, { f: 'Cour', w: 700, c: '#9DB8EE' }));
+    const n = 4, u = 7.6, cx = u * Math.cos(Math.PI / 6), ox = 89.5, tone = v => { const x = Math.min(.999, Math.max(0, v)) * 4, i = Math.floor(x); return mix(shades[i], shades[i + 1], x - i); };
+    const value = (i, j, q) => .5 + .34 * Math.sin(i * .9 + q * .6 + .4) * Math.cos(j * .9 - q * .4) + .24 * Math.sin(j * 1.2 + i * .4 + q);
+    for (let q = 0; q < 3; q++) { const oy = 41 - q * 18, P = (i, j, h = 0) => [ox + (i - j) * cx, oy + (i + j) * u / 2 - h], cell = (p, v, d) => poly(p, mix(tone(v), '#0A1436', d), 'stroke="#182A5A" stroke-width=".7"');
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) s += cell([P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1)], value(i, j, q), 0);
+      for (let i = 0; i < n; i++) s += cell([P(i, n), P(i + 1, n), P(i + 1, n, -5.5), P(i, n, -5.5)], value(i, n - 1, q), .2) + cell([P(n, i), P(n, i + 1), P(n, i + 1, -5.5), P(n, i, -5.5)], value(n - 1, i, q), .42); }
+    return s;
+  },
+
+  // 围棋：棋盘右上角和上边，角上是点三三定式
+  go(w) {
+    const S = 15, X = c => w - 9 - c * S, Y = r => 9 + (19 - r) * S, col = 'TSRQPONMLKJHGFEDC'; let s = `<defs><linearGradient id="wood" x1="0" y1="0" x2="1" y2=".2"><stop offset="0" stop-color="#EBC98D"/><stop offset=".5" stop-color="#F1D7A4"/><stop offset="1" stop-color="#E6BF80"/></linearGradient></defs>` + rect(0, 0, w, PH, 'url(#wood)');
+    for (let k = 0; k < 7; k++) s += path(`M0 ${6 + k * 12}Q${w * .3} ${1 + k * 12} ${w * .55} ${7 + k * 12}T${w} ${4 + k * 12}`, '#C99A58', .8, 'opacity=".35"');
+    for (let c = 0; c < 17; c++) s += line(X(c), Y(19), X(c), PH, '#5C4323', c ? .9 : 1.8); for (let r = 19; r > 14; r--) s += line(0, Y(r), X(0), Y(r), '#5C4323', r < 19 ? .9 : 1.8);
+    for (const c of ['Q', 'K', 'D']) s += circ(X(col.indexOf(c)), Y(16), 1.9, '#5C4323');
+    const stone = (p, b) => { const x = X(col.indexOf(p[0])), y = Y(+p.slice(1)); return circ(x + 1, y + 1.5, 7.1, '#3A2A14', 'opacity=".32"') + circ(x, y, 7.1, b ? '#1B2130' : '#FBFCFE', edge(b ? '#05080F' : '#9AA4B5', .8)) + (b ? circ(x - 2.3, y - 2.5, 1.7, '#5F6A83') : ''); };
+    for (const p of ['Q16', 'Q17', 'R15', 'P18', 'P17', 'F17', 'J17']) s += stone(p, 1); for (const p of ['R17', 'R16', 'S15', 'S16', 'Q18', 'R18', 'D16', 'M17']) s += stone(p, 0);
+    return s + circ(X(col.indexOf('M')), Y(17), 3.2, 'none', 'stroke="#1B2130" stroke-width="1.5"');
+  },
+
+  // 左半涂色大战：两队把方格涂成自己的颜色；右半双艇竞速
+  arena(w) {
+    const S = 13, r = rng(11), blue = ['#279CED', '#5DB3F5'], orange = ['#F07813', '#FCA05C']; let s = '';
+    for (let j = 0; j < 6; j++) for (let i = 0; i < 8; i++) { const front = 3.3 + 1.1 * Math.sin(j * 1.3 + .4); s += rect(i * S, j * S, S, S, (i < front ? blue : orange)[r() > .6 ? 1 : 0], 'stroke="#fff" stroke-width=".8"'); }
+    const bot = (x, y, c, a) => at(x, y, line(4, 0, 12.5, 0, C.ink, 5, 'stroke-linecap="round"') + line(4, 0, 12.2, 0, '#C9D4E4', 2.4, 'stroke-linecap="round"') + `<rect x="-8" y="-8" width="16" height="16" rx="4" fill="${c}" ${edge(C.ink, 1.5)}/>` + circ(0, 0, 3.4, '#fff', edge(C.ink, 1.3)), `rotate(${a})`);
+    s += bot(17, 20, '#BFE1FF', 12) + bot(23, 56, '#BFE1FF', -14) + bot(68, 17, '#FFD9B8', 170) + bot(61, 52, '#FFD9B8', 196);
+    // 右半
+    const L = (y, d = 0) => 92 - (y - 39) * .25 + d, sea = [[L(0), 0], [w, 0], [w, PH], [L(PH), PH]]; s += `<defs><clipPath id="sea">${poly(sea, '#fff')}</clipPath></defs>`;
+    let t = poly(sea, '#3FC3DA'); for (const [x, y, k] of [[112, 8, 1], [140, 6, 1], [150, 40, .8], [100, 40, 1], [128, 73, 1], [152, 71, .8]]) t += path(`M${x} ${y}q${3.5 * k} -3.4 ${7 * k} 0t${7 * k} 0`, '#A7EAF2', 1.5, 'stroke-linecap="round"');
+    const boat = (x, y, c, dark, a) => at(x, y, `<path d="M-12 -4Q-28 -11 -44 -11M-12 4Q-28 11 -44 11" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round" opacity=".9"/><path d="M-13 0H-40" stroke="#D9F7FB" stroke-width="5" stroke-dasharray="7 4" opacity=".9"/>` + `<path d="M-14 -7H2Q13 -6 20 0Q13 6 2 7H-14Q-16 0 -14 -7Z" fill="${c}" ${edge(C.ink, 1.4)}/><path d="M-9 -3.6H0Q5 -3 5 0Q5 3 0 3.6H-9Z" fill="#fff" ${edge(C.ink, 1.1)}/><path d="M0 -3.6Q5 -3 5 0Q5 3 0 3.6Z" fill="${dark}"/>`, `rotate(${a})`);
+    t += boat(133, 23, '#279CED', '#1651A7', -7) + boat(125, 56, '#F07813', '#A9240E', -7);
+    return s + `<g clip-path="url(#sea)">${t}</g>` + line(L(-2), -2, L(PH + 2), PH + 2, '#fff', 4) + line(L(-2), -2, L(PH + 2), PH + 2, C.ink, 1);
+  },
+
+  // 待证命题：对任意 n 都有比它大的素数
+  proof(w) {
+    const c = '#F9F3E3', m = (t, x, y, o = {}) => txt(t, x, y, 19, { i: 1, w: 500, c, ...o }), pen = d => path(d, c, 1.7, 'stroke-linejoin="round" stroke-linecap="round"');
+    const all = (x, y) => pen(`M${x} ${y - 13}L${x + 6} ${y}L${x + 12} ${y - 13}M${x + 2.1} ${y - 8.4}H${x + 9.9}`), some = (x, y) => pen(`M${x} ${y - 13}H${x + 9}V${y}H${x}M${x + 1} ${y - 6.5}H${x + 9}`), and = (x, y) => pen(`M${x} ${y}L${x + 5} ${y - 11}L${x + 10} ${y}`);
+    return rect(0, 0, w, PH, '#07796B') + rect(0, 0, 32, PH, '#056356') + path('M10 24V54M10 39H24', c, 3.6)
+      + all(42, 25) + m('n,', 57, 25) + some(82, 25) + m('p &gt; n', 42, 47) + and(88, 47) + m('p', 42, 68) + txt('prime', 56, 68, 15, { w: 500, c }) + rect(105, 59, 9, 9, c);
+  },
+};
+
+/* ---------- 十个领域，次序、题名和限时取自 topics/十项高难/专题.json ---------- */
 const TASKS = [
-  [T('机器人运动控制', 'Robot Motion Control'), T('人形机器人运动会', 'Humanoid Robot Games'), 120, 'M9 3h6v5H9zM12 8v2M7 10h10v6H7zM7 11H4v5M17 11h3v5M9.5 16v5H7M14.5 16v5H17'],
-  [T('NP困难算法', 'NP-Hard Optimization'), T('三维不规则排样', '3D Irregular Packing'), 60, 'M3 3v18h18V3M3 13h7v8M10 16h6v5M16 10h5M16 10v6M6 13V8h6v8'],
-  [T('规划推理', 'Planning'), T('无搜索推箱子', 'Sokoban Without Search'), 90, 'M3 3h18v18H3zM12 9h6v6h-6zM12 9l6 6M18 9l-6 6M5.5 12h4M7.5 9.8L9.7 12l-2.2 2.2'],
-  [T('空间推理', 'Spatial Reasoning'), T('空间推理与三维运动重建', '3D Motion Reconstruction'), 90, 'M12 2.5l8.5 4.8v9.4L12 21.5l-8.5-4.8V7.3zM3.5 7.3L12 12l8.5-4.7M12 12v9.5'],
-  [T('机械系统综合设计', 'Mechanical Design'), T('十二速动力换挡变速器', '12-Speed Powershift Transmission'), 120, 'M10.4 2.5h3.2l.6 2.7 2 .9 2.4-1.5 2.3 2.3-1.5 2.4.8 2 2.8.6v3.2l-2.8.6-.8 2 1.5 2.4-2.3 1.4-2.4-.9-2 .9-.6 0h-3.2l-.6 0-2-.9-2.4.9-2.3-1.4 1.5-2.4-.8-2-2.8-.6v-3.2l2.8-.6.8-2-1.5-2.4 2.3-2.3 2.4 1.5 2-.9zM12 9a3.6 3.6 0 1 0 0 7.2A3.6 3.6 0 0 0 12 9z'],
-  [T('电子系统综合设计', 'Electronics Design'), T('机器人膝关节三相驱动板', 'Knee-Joint Three-Phase Motor Drive'), 180, 'M6.5 6.5h11v11h-11zM9 3v3.5M12 3v3.5M15 3v3.5M9 17.5V21M12 17.5V21M15 17.5V21M3 9h3.5M3 12h3.5M3 15h3.5M17.5 9H21M17.5 12H21M17.5 15H21'],
-  [T('底层系统性能优化', 'Systems Performance'), T('整机模拟与数据压缩', 'Machine Emulation and Data Compression'), 90, 'M4 18a9 9 0 1 1 16 0M12 14.5l4.2-5.2M12 14.5m-1.6 0a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M4.5 12h2M17.5 12h2M12 5v2'],
-  [T('博弈智能', 'Game AI'), T('围棋对弈引擎', 'Go Engine'), 180, 'M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18M9 6.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2zM15 12.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2z'],
-  [T('算法对抗', 'Bot Battles'), T('涂色大战，双艇竞速', 'Paint War and Two-Boat Racing'), 120, 'M4 4l11 11M4 4v3.5M4 4h3.5M13 17l4-4M15.5 15.5L20 20M20 4L9 15M20 4v3.5M20 4h-3.5M11 17l-4-4M8.5 15.5L4 20'],
-  [T('形式化数学', 'Formal Mathematics'), T('26 道 Lean 4 形式化证明', '26 Lean 4 Proofs'), 90, 'M18 6.5V4H6l6.5 8L6 20h12v-2.5'],
+  [T(['机器人', '运动控制'], ['Robot Motion ', 'Control']), T('人形机器人运动会', 'Humanoid Robot Games'), 120, 'robot'],
+  [T(['NP困难', '算法'], ['NP-Hard ', 'Optimization']), T('三维不规则排样', '3D Irregular Packing'), 60, 'packing'],
+  [T(['规划', '推理'], ['', 'Planning']), T('无搜索推箱子', 'Sokoban Without Search'), 90, 'sokoban'],
+  [T(['空间', '推理'], ['Spatial ', 'Reasoning']), T('空间推理与三维运动重建', '3D Motion Reconstruction'), 90, 'spatial'],
+  [T(['机械系统', '综合设计'], ['Mechanical ', 'Design']), T('十二速动力换挡变速器', '12-Speed Powershift Transmission'), 120, 'gears'],
+  [T(['电子系统', '综合设计'], ['Electronics ', 'Design']), T('机器人膝关节三相驱动板', 'Knee-Joint Three-Phase Motor Drive'), 180, 'board'],
+  [T(['底层系统', '性能优化'], ['Systems ', 'Performance']), T('整机模拟与数据压缩', 'Machine Emulation and Data Compression'), 90, 'system'],
+  [T(['博弈', '智能'], ['Game ', 'AI']), T('围棋对弈引擎', 'Go Engine'), 180, 'go'],
+  [T(['算法', '对抗'], ['Bot ', 'Battles']), T('涂色大战，双艇竞速', 'Paint War and Two-Boat Racing'), 120, 'arena'],
+  [T(['形式化', '数学'], ['Formal ', 'Mathematics']), T('26 道 Lean 4 形式化证明', '26 Lean 4 Proofs'), 90, 'proof'],
 ];
-const unit = T('分钟', 'min');
-document.getElementById('tiles').innerHTML = TASKS.map(([cat, name, m, d]) => `
-  <div class="tile"><div class="cat">${icon(d)}${cat}</div><div class="n">${name}</div>
-    <div class="m"><i style="width:${m * 0.46}px"></i><span class="num">${m}</span><small>${unit}</small></div></div>`).join('');
+const SP = T(442, 436), GAP = 8, TOP = 146, ROW = 84, K = 4 / 3;        // 中线，左右画面离中线的距离，第一行的上沿，行距，每分钟的长度
+
+let s = rect(0, 0, W, H, C.paper);
+// 衬底：斜切的浅色面和一条细线，14 度
+const lean = (x, y) => x + (H / 2 - y) * Math.tan(14 * Math.PI / 180);
+s += poly([[lean(800, 0), 0], [W, 0], [W, H], [lean(800, H), H]], '#E4EAF5') + line(lean(793, 0), 0, lean(793, H), H, '#D3DDEF', 1);
+
+// 题名在中线左边，说明在右边
+if (EN) s += txt('AI Decathlon', 39, 100, 37, { w: 400 }) + engrave('Hard', 274, 100, 60, { f: 'Bod', w: 700, flat: 1 });
+else s += txt('AI十项', 38, 101, 62, { w: 300, f: 'Song' }) + engrave('高难', 239, 101, 93);
+const RX = SP + GAP;
+s += EN ? heng(RX, 920, 62, C.ink) + txt('One demanding timed task in each of 10 fields,', RX, 84, 17, { w: 500 }) + txt('all scored by programs', RX, 106, 17, { w: 500 })
+  : txt('AI Decathlon Hard', RX, 64, 24, { i: 1, w: 500, c: C.co }) + heng(RX, 920, 77, C.ink) + txt('10 个领域各一道高难度限时题，全部由程序评分', RX, 102, 17, { w: 600 });
+
+// 十幅画面
+TASKS.forEach(([name, task, min, key], n) => {
+  const left = n < 5, w = min * K, x = left ? SP - GAP - w : SP + GAP, y = TOP + n % 5 * ROW, tx = left ? x - 14 : x + w + 15, a = left ? 'end' : 'start';
+  s += rect(x + 4, y + 5, w, PH, '#C9D5EC') + `<svg x="${x}" y="${y}" width="${w}" height="${PH}" viewBox="0 0 ${w} ${PH}">${art[key](w)}</svg>` + rect(x, y, w, PH, 'none', edge(C.ink, 1.3));
+  s += `<text x="${tx}" y="${y + 25}" text-anchor="${a}"><tspan font-family="Bod" font-style="italic" font-weight="700" font-size="32" fill="${C.co}">${min}</tspan><tspan dx="5" font-family="Bod,Song" font-weight="600" font-size="14" fill="${C.ink2}">${T('分钟', 'min')}</tspan></text>`;
+  s += `<text x="${tx}" y="${y + 52}" text-anchor="${a}" font-family="Bod,Song" font-size="${T(23, 21)}" fill="${C.ink}" xml:space="preserve"><tspan font-weight="${T(400, 400)}">${name[0]}</tspan><tspan font-weight="900">${name[1]}</tspan></text>`;
+  s += txt(task, tx, y + 72, T(14, 13), { w: 500, c: C.ink2, a });
+});
+
+// 中线和刻度尺：每格 10 分钟，每 60 分钟标数
+const AY = TOP + 5 * ROW + 6;
+s += line(SP, TOP - 10, SP, AY, C.co, 1.6);
+for (const [dir, max] of [[-1, 120], [1, 180]]) { const o = SP + dir * GAP; s += line(o, AY, o + dir * max * K, AY, C.co, 1.4);
+  for (let m = 0; m <= max; m += 10) s += line(o + dir * m * K, AY, o + dir * m * K, AY + (m % 60 ? 4 : 8), C.co, m % 60 ? 1 : 1.4);
+  for (let m = 60; m <= max; m += 60) s += txt(m, o + dir * m * K, AY + 21, 13, { i: 1, w: 600, c: C.ink2, a: 'middle' }); }
+
+s += txt(T('图块长度表示限时，每小格 10 分钟', 'Block length shows the time limit'), 920, AY + 9, 13, { w: 600, c: C.ink2, a: 'end' });
+
+// 底行：一把 0 到 100 的评分标尺，粉线是满分
+const FY = 619, SX = 53, SW = T(84, 62);
+s += txt('0', 40, FY, 14, { w: 600, c: C.ink2 }) + line(SX, FY, SX + SW, FY, C.ink, 1.2);
+for (let k = 0; k <= 10; k++) s += line(SX + SW * k / 10, FY, SX + SW * k / 10, FY - (k % 5 ? 5 : 9), C.ink, 1);
+s += rect(SX + SW - 1.5, FY - 14, 3, 17, C.pk) + txt('100', SX + SW + 6, FY, 14, { w: 700, c: C.pkd });
+s += txt(T('每题按固定标尺折算为百分制，十题平均为总分', 'Every task is scored 0–100 on a fixed scale. The total is the mean of all ten'), SX + SW + T(44, 40), FY, T(15, 14), { w: 600 });
+const tag = T('题目与复测工具已公开', 'Tasks and replication tools are public'), tw = T(176, 260);
+s += rect(920 - tw, FY - 19, tw, 27, C.ye) + rect(920 - tw, FY + 8, tw, 3, C.yed) + txt(tag, 920 - tw / 2, FY, T(15, 14), { w: 700, a: 'middle' });
+
+const fig = document.getElementById('fig');
+fig.setAttribute('width', W); fig.setAttribute('height', H); fig.setAttribute('viewBox', `0 0 ${W} ${H}`); fig.innerHTML = s;
 </script>
 </body>
 </html>

@@ -2,84 +2,194 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="size" content="960x544">
-<meta name="size-en" content="960x606">
+<meta name="size" content="960x632">
+<meta name="size-en" content="960x662">
 <title>AI十项审美</title>
-<link rel="stylesheet" href="../../../../topics/十项全能/assets/readme/src/tokens.css">
+<!-- 用十项审美自己的设计系统「夜观图册」：夜里的天文台，一盏吊星照着书摞；十卷布面星图各是一个创作方向，左边一张选票。 -->
+<link rel="stylesheet" href="../../../../topics/十项审美/设计/tokens.css">
 <link rel="stylesheet" href="../platform.css">
+<script src="../../../../topics/十项审美/设计/ornaments/ornaments.js"></script>
 <style>
-  .desc { margin-top: 10px; }
-  .grid { display: grid; grid-template-columns: repeat(5, 1fr); column-gap: 10px; row-gap: 10px; margin-top: 18px;
-          padding-top: 14px; border-top: 1px solid var(--ink); }
-  /* One board per creative direction, in showcase order: number, direction, work, tagline, answering time. */
-  .work { background: var(--panel); padding: 0 12px 12px; display: flex; flex-direction: column; }
-  .strip { height: 4px; margin: 0 -12px 10px; }
-  .top { display: flex; align-items: baseline; column-gap: 8px; }
-  .top .fig { font-size: 22px; }
-  .dir { font-size: 13.5px; font-weight: 700; line-height: 18px; }
-  html[lang="en"] .dir { font-size: 12.5px; line-height: 16px; }
-  .name { font-family: var(--font-text); font-size: 12.5px; line-height: 17px; color: var(--ink); margin-top: 8px; text-wrap: balance; }
-  html[lang="en"] .name { font-family: var(--font-ui); font-size: 12px; font-weight: 600; line-height: 16px; }
-  .tag { font-family: var(--font-text); font-size: 12px; line-height: 17px; color: var(--ink-2); margin-top: 4px; flex: 1; text-wrap: balance; }
-  html[lang="en"] .tag { font-size: 11.5px; line-height: 16px; }
-  /* Answering time on a 150-minute scale: dark up to the minimum, light from the minimum to the maximum. */
-  .time { margin-top: 10px; }
-  .time .v { font-size: 12px; font-weight: 700; line-height: 14px; }
-  .time small { font-size: 11px; color: var(--ink-2); margin-left: 3px; }
-  .bar { display: flex; margin-top: 5px; height: 6px; }
-  .bar i { display: block; height: 6px; }
-  .bar i + i { margin-left: 2px; }
-  .legend { margin-top: 0; }
-  .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--ink); }
-  .foot .desc { margin: 0; font-size: 13px; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0A0F18; color: var(--ae-text); font-family: var(--ae-font-song); -webkit-font-smoothing: antialiased; }
+  .room { position: absolute; inset: 0; overflow: hidden; isolation: isolate; }
+  .room > svg { position: absolute; left: 0; top: 0; }
+
+  /* ---------- 左墙：字标、说明、选票 ---------- */
+  .brand { position: absolute; left: 39px; top: 56px; }
+  html[lang="en"] .brand { top: 50px; }
+  .brand img { display: block; width: 283px; height: auto; margin-left: -1px; }
+  .brand .rail { display: flex; align-items: center; margin-top: 12px; font: 500 13.5px/1 var(--ae-font-didone); letter-spacing: .5em; color: var(--ae-sand-lit); white-space: nowrap; }
+  .brand .rail::after { content: ""; flex: 1; height: 1px; margin-left: 4px; background: linear-gradient(90deg, rgba(214,190,140,.6), transparent); }
+  .brand .big { position: relative; display: inline-block; font: 600 46px/1 var(--ae-font-didone); letter-spacing: -.005em; color: var(--ae-paper-white); white-space: nowrap; }
+  .brand .big .ai { color: var(--ae-brass-pale); }
+  .brand .big .i { position: relative; }
+  .brand .big .i svg { position: absolute; left: 50%; top: 0; width: 1px; height: 1px; overflow: visible; }
+  html[lang="en"] .brand .rail img { width: 112px; margin: 0; }
+  .lead { position: absolute; left: 40px; top: 184px; width: 292px; font-weight: 500; font-size: 18.5px; line-height: 1.86; color: #E2DCD2; }
+  html[lang="en"] .lead { top: 184px; width: 290px; font: 500 17px/1.52 var(--ae-font-didone); text-wrap: balance; }
+
+  .ballot { position: absolute; left: 37px; bottom: var(--desk); display: flex; width: 290px; height: 156px; color: var(--ae-ink); transform: rotate(-2.2deg); transform-origin: 100% 100%;
+            filter: drop-shadow(-3px 5px 3px rgba(3,4,7,.6)); }
+  .ballot .face { position: relative; flex: 1; display: flex; flex-direction: column; padding: 15px 12px 0 16px;
+                  background: radial-gradient(90% 120% at 100% 0, #F6EDDB, #E6DAC3 70%, #D8CAB0); }
+  .ballot .face h4 { font: 600 15px/1 var(--ae-font-song); letter-spacing: .06em; padding-bottom: 9px; border-bottom: 1px solid rgba(43,39,35,.32); white-space: nowrap; }
+  html[lang="en"] .ballot .face h4 { font: 600 14.5px/1.03 var(--ae-font-didone); letter-spacing: 0; }
+  .ballot .picks { display: flex; justify-content: space-between; margin-top: 12px; }
+  .ballot .picks span { display: block; width: 58px; text-align: center; }
+  .ballot .picks svg { display: block; }
+  .ballot .hole { margin: 9px auto 0; }
+  .ballot .perf { width: 7px; background: radial-gradient(circle, #1A1613 1.4px, rgba(26,22,19,0) 1.9px) 50% 3px / 7px 8.75px repeat-y, linear-gradient(90deg, #E9DEC9 50%, #6B2F1D 50%); }
+  .ballot .stub { position: relative; width: 66px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--ae-cream-on-stub);
+                  background: radial-gradient(120% 100% at 100% 0, #84402A, #6B2F1D 60%, #5B2617); }
+  .ballot .stub b { font: 700 25px/1.18 var(--ae-font-song); writing-mode: vertical-rl; letter-spacing: .12em; margin-top: .12em; }
+  html[lang="en"] .ballot .stub b { font: 600 25px/1 var(--ae-font-didone); writing-mode: vertical-rl; letter-spacing: .06em; }
+
+  /* ---------- 书摞：十卷，一卷一个方向 ---------- */
+  .cap { position: absolute; top: 100px; font: 600 14px/1 var(--ae-font-song); letter-spacing: .08em; color: var(--ae-label-warm); white-space: nowrap; }
+  html[lang="en"] .cap { font: 500 14.5px/1 var(--ae-font-didone); letter-spacing: .01em; }
+  .stack { position: absolute; left: 344px; top: 126px; width: 580px; }
+  .vol { position: relative; display: flex; align-items: center; color: var(--ink);
+         box-shadow: 0 2px 0 rgba(0,0,0,.4), 0 4px 6px -1px rgba(0,0,0,.55); margin-bottom: 2px; }
+  /* 布：灯在右上，靠灯的一端亮、远的一端沉；书脊上下两边是圆的，上缘一线受光 */
+  .vol .cloth { position: absolute; inset: 0; border-radius: 1.5px 2px 2px 1.5px;
+    background:
+      linear-gradient(180deg, rgba(255,240,214,var(--rim)) 0 1px, rgba(255,240,214,.07) 1px, transparent 24%, transparent 66%, rgba(0,0,0,.3)),
+      radial-gradient(70% 340% at 82% 0, rgba(255,226,180,var(--glow)), transparent 72%),
+      linear-gradient(90deg, var(--dusk), transparent 58%),
+      var(--cloth);
+    filter: brightness(var(--far)); }
+  .vol .rule { position: absolute; top: 0; bottom: 0; width: 5px; border: solid var(--line); border-width: 0 1.2px; }
+  .vol .no { position: relative; flex: none; width: 36px; text-align: center; font: italic 500 23px/1 var(--ae-font-didone); color: var(--num); }
+  .vol .dir { position: relative; flex: none; font: 700 17.5px/1 var(--ae-font-song); white-space: nowrap; }
+  .vol .work { position: absolute; white-space: nowrap; }
+  .vol .work img { position: absolute; display: block; }
+  .vol .work i { position: absolute; font: 600 13.5px/1 var(--ae-font-didone); letter-spacing: .02em; }
+  .vol .time { position: absolute; font: 600 21px/1 var(--ae-font-didone); font-feature-settings: "lnum", "tnum"; text-align: right; white-space: nowrap; }
+  .vol .time.free { font: 700 17.5px/1 var(--ae-font-song); letter-spacing: .04em; }
+  html[lang="en"] .vol .time.free { font: italic 600 19px/1 var(--ae-font-didone); letter-spacing: 0; }
+  .vol .two { position: relative; }
+  .vol .two b { display: block; font: 600 17.5px/1 var(--ae-font-didone); white-space: nowrap; }
+  .vol .two em { display: block; margin-top: 4px; font: italic 500 15px/1 var(--ae-font-didone); white-space: nowrap; opacity: .92; }
+
+  .site { position: absolute; left: 40px; bottom: 17px; font: 500 14px/1 var(--ae-font-didone); letter-spacing: .05em; color: var(--ae-sand); }
+  .foot { position: absolute; right: 36px; bottom: 17px; font: 500 14px/1 var(--ae-font-song); letter-spacing: .04em; color: var(--ae-sand-lit); }
+  html[lang="en"] .foot { font-family: var(--ae-font-didone); letter-spacing: .01em; }
 </style>
 </head>
 <body>
-<div class="frame">
-  <header class="head">
-    <div class="pair"><span class="eyebrow slash">AI Aesthetics</span><h2 class="title"><span class="zh">AI十项审美</span><span class="en">AI Aesthetics</span></h2></div>
-    <i class="lead"></i>
-  </header>
-  <p class="desc"><span class="zh">十个创作方向，各模型按同一份题面完成作品。作品并排展示，由观众投票。</span><span class="en">Models get the same brief in each of ten design categories. View their entries side by side and vote for your favorites.</span></p>
-  <div class="grid" id="grid"></div>
-  <div class="foot">
-    <span class="legend" id="legend"></span>
-    <span class="field">octathlon.wendystars.com/aesthetics</span>
+<div class="room">
+  <svg id="wall" width="960" height="662"></svg>
+
+  <div class="brand">
+    <span class="zh"><img src="../../../../topics/十项审美/设计/logo/wordmark/wordmark.svg" alt=""><span class="rail">AI AESTHETICS</span></span>
+    <span class="en"><span class="big" id="big"><span class="ai">AI</span> Aesthet<span class="i" id="dot">&#305;</span>cs</span><span class="rail"><img src="../../../../topics/十项审美/设计/logo/wordmark/wordmark-small.svg" alt=""></span></span>
   </div>
+  <p class="lead"><span class="zh">十个创作方向，<br>各模型按同一份题面完成作品。<br>作品并排展示，由观众投票。</span><span class="en">Models get the same brief in each of ten design categories. View their entries side by side and vote for your favorites.</span></p>
+
+  <div class="ballot">
+    <div class="face"><h4><span class="zh">同一份题面的作品</span><span class="en">Entries for one brief</span></h4><div class="picks" id="picks"></div></div>
+    <i class="perf"></i>
+    <div class="stub"><b><span class="zh">投票</span><span class="en">Vote</span></b></div>
+  </div>
+
+  <div id="caps"></div>
+  <div class="stack" id="stack"></div>
+  <span class="site">octathlon.wendystars.com/aesthetics</span>
+  <span class="foot"><span class="zh">90–150：最短作答 90 分钟，最长 150 分钟</span><span class="en">90–150: minimum 90 minutes, maximum 150</span></span>
 </div>
 <script>
 const EN = document.documentElement.lang === 'en';
 const T = (zh, en) => EN ? en : zh;
-// Order and names from topics/十项审美/展示文案.json; each line states the deliverable, as in the root README; minimum and maximum minutes from topics/十项审美/专题.json.
-const WORKS = [
-  [T('MV设计', 'Music Video'), T('ヒバナ -Reloaded-', 'Hibana -Reloaded-'), T('为全曲制作<br>在网页中播放的 MV', 'A music video for the full song, played in the browser'), null, null],
-  [T('卡通渲染', 'Toon Rendering'), T('秋庭观星画室', 'Stargazing Studio in an Autumn Garden'), T('可旋转查看的<br>三渲二画室庭院场景', 'An interactive cel-shaded studio and garden'), 90, 150],
-  [T('白模渲染', 'Whitebox Rendering'), T('玻璃温室与花艺工作室', "Glass Greenhouse and Florist's Workshop"), T('为白模设计材质与光照，<br>渲染六张静帧', 'Materials, lighting and six stills for a supplied model'), 60, 120],
-  [T('创意网页设计', 'Creative Web Design'), T('NVIDIA B200 网页艺术', 'NVIDIA B200 Web Art'), T('以 B200 GPU 为题材的<br>可交互网页艺术', 'An interactive web artwork about the B200 GPU'), 60, 90],
-  [T('大型场景建模', 'Large-Scale Scene Modeling'), T('天穹圣城', 'Holy City in the Sky'), T('可自由浏览的<br>天空之城三维场景', 'An explorable 3D city above a sea of clouds'), 90, 150],
-  [T('SVG动画', 'SVG Animation'), T('鹈鹕的二十二种画法', 'Twenty-Two Ways to Draw a Pelican'), T('穿越 22 种画风的<br>配乐动画短片', 'An animated short with music, crossing 22 art styles'), 90, 150],
-  [T('体素建模', 'Voxel Modeling'), T('晴空水上乐园', 'Clear Sky Water Park'), T('设施持续运转的<br>大型体素水上乐园', 'A large voxel water park with its rides in motion'), 90, 150],
-  [T('硬表面建模', 'Hard-Surface Modeling'), T('雨夜港口的巨型机甲', 'Giant Mecha in a Rain-Swept Harbor'), T('暴雨港口中的<br>巨型人形机甲场景', 'A giant humanoid mecha in a stormy harbor'), 90, 150],
-  [T('游戏UI设计', 'Game UI Design'), T('浮空群岛传说游戏UI', 'Legend of the Floating Isles: Game UI'), T('动作角色扮演游戏的<br> 7 个可操作界面', 'Seven interactive screens for an action RPG'), 60, 90],
-  [T('字体与Logo设计', 'Type & Logo Design'), T('二次元游戏Logo', 'Anime Game Logo'), T('为三款二次元游戏<br>重新设计中文 Logo', 'New Chinese logos for three anime-style games'), 60, 120],
+const O = window.AEOrn;
+const LOCK = '../../../../topics/十项审美/设计/logo/lockups/';
+
+// 顺序和名称取自 topics/十项审美/展示文案.json，最短和最长作答分钟数取自 topics/十项审美/专题.json。
+// 布色、墨色取自 设计/tokens.json 的 directions[]（world、ink）；天穹圣城的布压深一档，好让纸白的字读得清。
+// stamp：题名锁定的书脊形态 [文件, 宽, 高, 上下微调]，原尺寸按 56px 字号出图；deep 把压在亮布上的字加深一点。pre：书脊形态里没有的字。
+const VOLS = [
+  { key: 'hibana-reloaded-mv', dir: T('MV设计', 'Music Video'), work: 'Hibana -Reloaded-', time: null, cloth: '#2E333B', ink: '#E8ECF0', stamp: ['stamp', 362, 84, -1] },
+  { key: 'autumn-observatory', dir: T('卡通渲染', 'Toon Rendering'), work: 'Stargazing Studio in an Autumn Garden', time: [90, 150], cloth: '#43395F', ink: '#F0E6D6', stamp: ['stamp', 379, 77, -1] },
+  { key: 'greenhouse-render', dir: T('白模渲染', 'Whitebox Rendering'), work: "Glass Greenhouse and Florist's Workshop", time: [60, 120], cloth: '#CBAA80', ink: '#38241A', light: 1, stamp: ['stamp-ink', 593, 89, -2] },
+  { key: 'nvidia-b200-web', dir: T('创意网页设计', 'Creative Web Design'), work: 'NVIDIA B200 Web Art', time: [60, 90], cloth: '#1B4436', ink: '#E6ECE8', stamp: ['stamp', 455, 65, 0], pre: 'NVIDIA' },
+  { key: 'sky-citadel', dir: T('大型场景建模', 'Large-Scale Scene Modeling'), work: 'Holy City in the Sky', time: [90, 150], cloth: '#54719B', ink: '#F8F2EA', stamp: ['stamp', 238, 89, -3] },
+  { key: 'pelican-22-styles', dir: T('SVG动画', 'SVG Animation'), work: 'Twenty-Two Ways to Draw a Pelican', time: [90, 150], cloth: '#DCD5C4', ink: '#24201C', light: 1, stamp: ['stamp-ink', 507, 58, 0] },
+  { key: 'water-park', dir: T('体素建模', 'Voxel Modeling'), work: 'Clear Sky Water Park', time: [90, 150], cloth: '#4DAFB7', ink: '#062B31', light: 1, deep: 'contrast(1.3)', stamp: ['stamp-ink', 376, 83, -1] },
+  { key: 'harbor-mecha', dir: T('硬表面建模', 'Hard-Surface Modeling'), work: 'Giant Mecha in a Rain-Swept Harbor', time: [90, 150], cloth: '#2A3947', ink: '#E4E8EC', stamp: ['stamp', 538, 83, 0] },
+  { key: 'floating-isles-game-ui', dir: T('游戏UI设计', 'Game UI Design'), work: 'Legend of the Floating Isles: Game UI', time: [60, 90], cloth: '#313778', ink: '#F3EEE6', stamp: ['stamp', 557, 104, 3] },
+  { key: 'anime-game-logo', dir: T('字体与Logo设计', 'Type & Logo Design'), work: 'Anime Game Logo', time: [60, 120], cloth: '#E7E1D3', ink: '#2A2A30', light: 1, deep: 'brightness(.8) contrast(1.25)', stamp: ['stamp-ink', 418, 77, 1] },
 ];
-const S = 0.9;   // px per minute; the longest maximum, 150, fills the bar column
-const unit = T('分钟', 'min');
-// Tabs alternate violet steps so neighbours differ; the bars carry the minimum (violet 600) and the stretch to the maximum (violet 300).
-const TABS = ['--violet-800', '--violet-400', '--violet-600', '--violet-300', '--violet'];
-document.getElementById('grid').innerHTML = WORKS.map(([dir, name, tag, lo, hi], i) => `
-  <div class="work">
-    <div class="strip" style="background:var(${TABS[i % 5]})"></div>
-    <div class="top"><span class="fig hollow">${String(i + 1).padStart(2, '0')}</span><span class="dir">${dir}</span></div>
-    <div class="name">${name}</div>
-    <div class="tag">${tag}</div>
-    <div class="time">${hi === null ? `<span class="v" style="color:var(--violet-800)">${T('不限时', 'Untimed')}</span><div class="bar"></div>` : `<span class="v num">${lo}–${hi}</span><small>${unit}</small>
-      <div class="bar"><i style="width:${lo * S}px;background:var(--violet-600)"></i><i style="width:${(hi - lo) * S - 2}px;background:var(--violet-300)"></i></div>`}
-    </div>
-  </div>`).join('');
-document.getElementById('legend').innerHTML =
-  `<span><i style="background:var(--violet-600)"></i>${T('最短作答时长', 'Minimum time')}</span>` +
-  `<span><i style="background:var(--violet-300)"></i>${T('延到最长作答时长', 'Up to the maximum time')}</span>`;
+
+/* ---------- 书摞 ---------- */
+// 左右参差和厚薄（px）；字的各列对齐在同一处，不跟着参差走。
+const DX = [5, 0, 8, 2, 6, 1, 9, 4, 0, 6], CUT = [9, 0, 5, 12, 2, 8, 0, 10, 3, 0], TH = [43, 45, 42, 44, 45, 42, 44, 43, 46, 43].map((h) => h + (EN ? 3 : 0));
+const COL = { no: 22, sign: 58, dir: 97, work: 241, time: 547 };
+const EM = 20.5, W = 580;
+document.getElementById('stack').innerHTML = VOLS.map((v, i) => {
+  const dx = DX[i], h = TH[i], left = (x) => x - dx, gold = v.light ? v.ink : '#E4D2A0';
+  const [file, w, sh, dy] = v.stamp, k = EM / 56, iw = w * k, ih = sh * k;
+  const sign = `<svg style="position:absolute;left:${left(COL.sign)}px;top:${(h - 30) / 2}px" width="30" height="30">${O.constellation(v.key, 3, 3, 24, 24, { line: gold, star: gold, la: .72, lw: 1, sizes: [6, 4.6, 3.4] })}</svg>`;
+  const name = EN
+    ? `<span class="two" style="position:absolute;left:${left(COL.dir + 4)}px;top:${(h - 36.5) / 2}px"><b>${v.dir}</b><em>${v.work}</em></span>`
+    : `<span class="dir" style="position:absolute;left:${left(COL.dir)}px;top:${(h - 17.5) / 2 - 1}px">${v.dir}</span>` +
+      `<span class="work" style="left:${left(COL.work)}px;top:0">${v.pre ? `<i style="left:0;top:${h / 2 - 5.5}px">${v.pre}</i>` : ''}<img src="${LOCK}${v.key}/${file}.png" alt="" style="left:${v.pre ? 58 : 0}px;top:${(h - ih) / 2 + dy - 2}px;width:${iw}px;height:${ih}px${v.deep ? `;filter:${v.deep}` : ''}"></span>`;
+  const time = v.time ? `<span class="time" style="right:${W - CUT[i] - COL.time}px;top:${(h - 21) / 2}px">${v.time[0]}–${v.time[1]}</span>`
+                      : `<span class="time free" style="right:${W - CUT[i] - COL.time}px;top:${(h - 18) / 2}px">${T('不限时', 'Untimed')}</span>`;
+  return `<div class="vol" style="margin-left:${dx}px;margin-right:${CUT[i]}px;height:${h}px;--cloth:${v.cloth};--ink:${v.ink};--num:${gold};--line:${v.light ? 'rgba(43,39,35,.34)' : 'rgba(228,210,160,.46)'};--dusk:${v.light ? 'rgba(46,28,14,.24)' : 'rgba(5,7,12,.4)'};--glow:${(.26 - i * .021).toFixed(3)};--rim:${(.5 - i * .035).toFixed(3)};--far:${(1.06 - i * .022).toFixed(3)}">
+    <i class="cloth"></i><i class="rule" style="left:8px"></i><i class="rule" style="right:9px"></i>
+    <span class="no" style="position:absolute;left:${left(COL.no)}px;top:${(h - 23) / 2 + .5}px">${String(i + 1).padStart(2, '0')}</span>${sign}${name}${time}</div>`;
+}).join('');
+document.getElementById('caps').innerHTML =
+  `<span class="cap" style="left:${344 + COL.dir + (EN ? 4 : 0)}px">${T('创作方向', 'Category and brief')}</span>` +
+  (EN ? '' : `<span class="cap" style="left:${344 + COL.work}px">作品</span>`) +
+  `<span class="cap" style="right:${960 - 344 - COL.time - (EN ? 0 : 6)}px">${T('作答时长（分钟）', 'Time (minutes)')}</span>`;
+
+/* ---------- 选票：同一件题材的三种画法并排，一处打了孔 ---------- */
+const PICKS = [
+  { bg: '#16202F', line: '#C9AA68', star: '#F0EADF' },
+  { bg: '#EFE5D2', line: '#4A3426', star: '#4A3426' },
+  { bg: '#41586A', line: '#F3E4C6', star: '#F3E4C6' },
+];
+document.getElementById('picks').innerHTML = PICKS.map((p, i) => `<span>
+  <svg width="58" height="60" viewBox="0 0 58 60"><rect x=".5" y=".5" width="57" height="59" fill="${p.bg}" stroke="rgba(43,39,35,.55)"/>
+  ${O.constellation('sky-citadel', 12, 9, 34, 42, { line: p.line, star: p.star, la: .85, lw: 1.1, sizes: [7, 5.4, 4] })}</svg>
+  <svg class="hole" width="18" height="18" viewBox="0 0 18 18">${i === 1
+    ? '<circle cx="9" cy="9" r="7.4" fill="#120F0E"/><path d="M2.4 12.4A7.4 7.4 0 0 0 15.6 12.4" fill="none" stroke="#FFF7E6" stroke-width="1.2"/>'
+    : '<circle cx="9" cy="9" r="7" fill="none" stroke="#2B2723" stroke-opacity=".62" stroke-width="1.1"/>'}</svg></span>`).join('');
+
+/* ---------- 底景：夜空、吊星和它的光、一段轨道、桌沿 ---------- */
+let seed = 20261124;
+const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+let stars = '';
+for (let i = 0; i < 190; i++) {
+  const x = rnd() * 340, y = rnd() * 560, r = .4 + rnd() * rnd() * 1.1;
+  if (x > 28 && ((y > 44 && y < 300) || y > 400)) continue;   // 不落在字和选票后面
+  stars += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill="${rnd() > .8 ? '#F3D6B0' : '#DCE4EE'}" opacity="${(.2 + rnd() * .5).toFixed(2)}"/>`;
+}
+const LX = 700, LY = 60, H = EN ? 662 : 632, TABLE = 126 + TH.reduce((a, b) => a + b, 0) + 20;
+document.querySelector('.ballot').style.setProperty('--desk', `${H - TABLE + 1}px`);
+document.getElementById('wall').innerHTML = `
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0A1019"/><stop offset=".7" stop-color="#121C2B"/><stop offset="1" stop-color="#1A2230"/></linearGradient>
+    <radialGradient id="pool" gradientUnits="userSpaceOnUse" cx="${LX}" cy="${LY}" r="430" gradientTransform="translate(${LX} ${LY}) scale(1.2 .9) translate(${-LX} ${-LY})"><stop offset="0" stop-color="#8A664E" stop-opacity=".62"/><stop offset=".3" stop-color="#654838" stop-opacity=".36"/><stop offset=".65" stop-color="#41322A" stop-opacity=".18"/><stop offset="1" stop-color="#41322A" stop-opacity="0"/></radialGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1E1611"/><stop offset="1" stop-color="#0D0907"/></linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ECCEA0" stop-opacity=".12"/><stop offset=".72" stop-color="#ECCEA0" stop-opacity=".62"/><stop offset="1" stop-color="#ECCEA0" stop-opacity=".3"/></linearGradient>
+  </defs>
+  <rect width="960" height="${H}" fill="url(#sky)"/>
+  ${stars}
+  <rect width="960" height="${H}" fill="url(#pool)"/>
+  <path id="orbit" d="M58 ${TABLE - 60}C40 ${TABLE - 190} 150 326 360 292" fill="none" stroke="#D6BE8C" stroke-opacity=".5"/>
+  <rect x="0" y="${TABLE}" width="960" height="${H - TABLE}" fill="url(#wood)"/>
+  <rect x="0" y="${TABLE}" width="960" height="1" fill="url(#edge)"/>
+  ${O.hanging({ x: LX, top: 0, y: LY, size: 40, lit: 1, glow: 74, thread: .5 })}`;
+
+const orbit = document.getElementById('orbit'), bead = orbit.getPointAtLength(orbit.getTotalLength() * .62);
+orbit.insertAdjacentHTML('afterend', `<circle cx="${bead.x}" cy="${bead.y}" r="3" fill="#ECD6A8"/>`);
+
+/* ---------- 英文题名：i 的点换成锈橙切面星，和字标里「审」的那颗星同一处理 ---------- */
+if (EN) {
+  document.getElementById('dot').insertAdjacentHTML('beforeend', `<svg>${O.faceted(0, 12.5, 12, 16, ['#dc9874', '#cd774d', '#c25e30', '#8c4423', '#9d4c27', '#c25e30', '#b5582d', '#d48861'])}</svg>`);
+}
 </script>
 </body>
 </html>

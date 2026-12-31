@@ -2,49 +2,17 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="size" content="960x384">
-<meta name="size-en" content="960x406">
+<meta name="size" content="960x440">
 <title>AI模型考古</title>
 <link rel="stylesheet" href="../../../../topics/十项全能/assets/readme/src/tokens.css">
 <link rel="stylesheet" href="../platform.css">
-<style>
-  .desc { margin-top: 10px; }
-  .soon { display: inline-block; margin-left: 12px; font-size: 13px; line-height: 22px; padding: 0 .5em; font-weight: 600;
-          background: var(--chip); color: var(--ink-2); vertical-align: 4px; }
-  /* Years over the periods: a bracket per year, then one board per period. */
-  .years { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); column-gap: 8px; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--ink); }
-  .yr { font-size: 13px; font-weight: 700; font-stretch: 112%; line-height: 16px; }
-  .yr i { display: block; height: 6px; margin-top: 5px; border: 1px solid var(--ink); border-bottom: none; }
-  .periods { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); column-gap: 8px; margin-top: 8px; }
-  .p { background: var(--panel); padding: 10px 10px 11px; }
-  .p .fig { font-size: 24px; }
-  .p h3 { font-size: 13.5px; line-height: 18px; margin-top: 6px; white-space: nowrap; }
-  .p .field { display: block; font-size: 11.5px; margin-top: 2px; }
-  .p .st { display: inline-block; margin-top: 10px; font-size: 12px; line-height: 18px; padding: 0 .4em; }
-  .p .st.wait { color: var(--ink-2); padding: 0; }
-  .p .cnt { display: block; font-size: 12px; line-height: 17px; margin-top: 3px; color: var(--ink-2); }
-  .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--ink); }
-  .foot .desc { margin: 0; font-size: 13px; }
-</style>
+<link rel="stylesheet" href="../upcoming.css">
 </head>
 <body>
-<div class="frame">
-  <header class="head">
-    <div class="pair"><span class="eyebrow slash">AI Model Archaeology</span><h2 class="title"><span class="zh">AI模型考古</span><span class="en">AI Model Archaeology</span><span class="soon"><span class="zh">筹备中</span><span class="en">In preparation</span></span></h2></div>
-    <i class="lead"></i>
-  </header>
-  <p class="desc"><span class="zh">重新测试各时期的旗舰模型，观察 AI 编程智能体的能力如何随时间变化。系列按模型发布时间分期，每期单独命题，成绩只在同一期内比较。</span><span class="en">Flagship models from each period are tested again to show how AI coding agents have changed over time. The series is divided by release date. Each period has its own tasks, and scores are compared only within a period.</span></p>
-  <div class="years" id="years"></div>
-  <div class="periods" id="periods"></div>
-  <div class="foot">
-    <span class="desc"><span class="zh">每期有独立的题目、参测名单和成绩</span><span class="en">Each period has its own tasks, roster and scores</span></span>
-  </div>
-</div>
+<script src="../upcoming.js"></script>
 <script>
-const EN = document.documentElement.lang === 'en';
-const T = (zh, en) => EN ? en : zh;
 // From topics/模型考古/README.md and each period's README.md: time span, whether the roster is set and its size.
-// The year sits on the bracket above, so each board names only its part of the year.
+const YEARS = [['2024', 1], ['2025', 2], ['2026', 4]];
 const PERIODS = [
   [T('全年', 'Full year'), 6],
   [T('上半年', 'H1'), 0],
@@ -54,16 +22,51 @@ const PERIODS = [
   [T('第三季度', 'Q3'), 0],
   [T('第四季度', 'Q4'), 0],
 ];
-const YEARS = [['2024', 1], ['2025', 2], ['2026', 4]];
-document.getElementById('years').innerHTML = YEARS.map(([y, n]) =>
-  `<div class="yr" style="grid-column:span ${n}">${y}<i></i></div>`).join('');
-document.getElementById('periods').innerHTML = PERIODS.map(([span, roster], i) => `
-  <div class="p">
-    <span class="fig hollow">${String(i + 1).padStart(2, '0')}</span>
-    <h3>${span}</h3>
-    ${roster ? `<span class="marker st">${T('名单已定', 'Roster set')}</span><span class="cnt">${T(`${roster} 个模型`, `${roster} models`)}</span>`
-             : `<span class="st wait">${T('名单待定', 'Roster to come')}</span><span class="cnt">&nbsp;</span>`}
-  </div>`).join('');
+// Star places inside a period's column, in px from its left edge and the window's top.
+const SET = [
+  { stars: [[18, 106], [50, 78], [70, 112], [42, 142], [18, 176], [62, 186]], edges: [[0, 1], [1, 2], [2, 3], [3, 0], [3, 4], [3, 5]] },
+  { stars: [[24, 80], [62, 92], [44, 126], [16, 150], [68, 158], [38, 188]], edges: [[0, 1], [1, 2], [2, 0], [2, 3], [2, 4], [4, 5]] },
+];
+const OPEN = [[20, 176, -76, -36], [66, 92, 100, 142], [64, 180, -140, -98], [22, 90, 38, 82], [20, 172, -80, -34]];   // a star and two directions from it
+
+upcoming({
+  name: { zh: 'AI模型考古', en: ['AI Model', 'Archaeology'] },
+  about: ['重新测试各时期的旗舰模型，<br>观察 AI 编程智能体的能力<br>如何随时间变化。',
+          'Flagship models from each period are tested again to show how AI coding agents have changed over time.'],
+  foot: [['按模型发布时间分为 7 期，每期单独命题，成绩只在同一期内比较', 'Seven periods by release date, each with its own tasks. Scores are compared only within a period'],
+         ['<i class="star"></i>每颗实心星是一个已定的模型', '<i class="star"></i>Each solid star is a confirmed model']],
+  draw(c) {
+    const col = 2 * c.U, axis = 5 * c.U;
+    let at = 0;
+    for (const [year, n] of YEARS) {                               // the scale: one bracket per year
+      const x = at * col, end = (at += n) * col;
+      c.path('scale', `M${x + .5} -2V-10.5H${end - 5.5}V-2`);
+      c.text(x, -17, year, 't-num t-out');
+    }
+    let sets = 0, opens = 0;
+    PERIODS.forEach(([span, roster], i) => {
+      const x = i * col;
+      if (i) c.path('ticks', `M${x + .5} 0V${c.H}`);
+      c.text(x + 10, 36, String(i + 1).padStart(2, '0'), 't-no');
+      if (roster) {
+        const { stars, edges } = SET[sets++], p = stars.map(([sx, sy]) => [x + sx, sy]);
+        edges.forEach(([a, b]) => c.line(p[a], p[b], { set: true, gap: 9 }));
+        p.forEach(([sx, sy]) => c.star(sx, sy, 8, true));
+      } else {
+        const [sx, sy, a, b] = OPEN[opens++], to = (deg, d) => [x + sx + d * Math.cos(deg * Math.PI / 180), sy + d * Math.sin(deg * Math.PI / 180)];
+        c.line([x + sx, sy], to(a, 92), { part: .85 });
+        c.line([x + sx, sy], to(b, 76), { part: .85 });
+        c.arc(x + sx, sy, 38, a, b);
+        c.star(x + sx, sy, 9);
+      }
+      c.text(x + 10, axis + 26, span, 't-b');
+      if (roster) c.mark(x + 7, axis + 49, T('名单已定', 'Roster set'));
+      else c.text(x + 10, axis + 49, T('名单待定', 'Roster'), 't-2');
+      c.text(x + 10, axis + 72, roster ? T(`${roster} 个模型`, `${roster} models`) : T('', 'to come'), 't-2');
+    });
+    c.path('scale', `M0 ${axis + .5}H${c.W}`);
+  },
+});
 </script>
 </body>
 </html>

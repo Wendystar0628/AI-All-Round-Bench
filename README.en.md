@@ -138,11 +138,13 @@ The tasks, grading programs and replication tools are all public. Replication us
 
 ## AI Long-Horizon Engineering (In Preparation)
 
+<p align="center"><img src="assets/自述配图/longhorizon-en.png" width="100%" alt="AI Long-Horizon Engineering, in preparation: long time limits, a wide range of tools and internet access, with models moving repeatedly between research, building, testing and improving. Current timed tasks run 60–180 minutes, and the time limit for this topic is to be decided"></p>
+
 AI Long-Horizon Engineering gives models long time limits, a wide range of tools and internet access, and tests how they handle real, complex tasks. The tasks, time limits and scoring are still open, and suggestions are welcome in [Issues](https://github.com/Wendystar0628/AI-All-Round-Bench/issues). Progress is in the [topic README (Chinese)](topics/长工程/README.md).
 
 ## AI Model Archaeology (In Preparation)
 
-<p align="center"><img src="assets/自述配图/archaeology-en.png" width="100%" alt="AI Model Archaeology, in preparation: 7 periods by release date, all of 2024, the two halves of 2025 and the four quarters of 2026; rosters set for periods 1 and 4 (6 models each), the rest to come"></p>
+<p align="center"><img src="assets/自述配图/archaeology-en.png" width="100%" alt="AI Model Archaeology, in preparation: 7 periods by release date, all of 2024, the two halves of 2025 and the four quarters of 2026; rosters set for periods 1 and 4 (6 models each), the rest to come. Each period has its own tasks, with scores compared only within a period"></p>
 
 AI Model Archaeology tests flagship models from each period again to show how AI coding agents have changed over time. The series is divided by release date, and each period has its own tasks. Rosters and progress are in the [series README (Chinese)](topics/模型考古/README.md).
 
