@@ -1,0 +1,199 @@
+/* 后五题场景的画面坐标和共用文字，用法见 frame.js */
+.scene {
+  --u: calc(min(100vw, 1600px) / 1440);
+  --tu: var(--u); /* 字号的单位，窄屏上不跟着图放大 */
+  position: relative;
+  height: calc(var(--H) * var(--u));
+  margin-inline: calc(50% - 50vw);
+  overflow: clip;
+  isolation: isolate;
+  color: var(--ink);
+}
+.scene .pin {
+  position: absolute;
+  left: calc(50% + (var(--x) - 720) * var(--u));
+  top: calc(var(--y) * var(--u));
+  width: calc(var(--w) * var(--u));
+}
+/* 画面本体：1440 宽，居中，两边可以画出去 */
+.scene .art {
+  position: absolute;
+  left: calc(50% - 720 * var(--u));
+  top: 0;
+  width: calc(1440 * var(--u));
+  height: calc(var(--H) * var(--u));
+  max-width: none;
+  overflow: visible;
+}
+.scene canvas.art, .scene .wide {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  left: 0;
+}
+
+.s-no {
+  font: italic 500 max(16px, calc(21 * var(--tu))) / 1.2 var(--serif);
+  color: var(--ink-2);
+  word-spacing: 0;
+}
+.s-no b {
+  margin-right: 0.3em;
+  font-size: 1.75em;
+  font-weight: 700;
+  color: var(--navy);
+}
+.s-title {
+  font: 900 calc(var(--size, 88) * var(--tu)) / 1.1 var(--song);
+  letter-spacing: 0;
+  word-spacing: 0;
+  white-space: nowrap;
+  color: var(--engrave, var(--navy));
+}
+.s-title-part {
+  display: inline-block;
+}
+.s-lead {
+  font-weight: 700;
+  font-size: max(18px, calc(22 * var(--tu)));
+  line-height: 1.6;
+}
+.s-name {
+  font: 800 max(20px, calc(25 * var(--tu))) / 1.35 var(--song);
+}
+.s-text {
+  text-wrap: pretty;
+  font-size: max(14.5px, calc(16 * var(--tu)));
+  line-height: 1.75;
+}
+.s-no:lang(en) b {
+  margin: 0 0 0 0.2em;
+}
+.s-term {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5em;
+  font: 800 max(18px, calc(21 * var(--tu))) / 1.35 var(--song);
+}
+.s-term + .s-text {
+  margin-top: 0.4em;
+}
+.s-limit {
+  font-weight: 600;
+  font-size: max(15px, calc(17 * var(--tu)));
+  line-height: 1.2;
+}
+.s-limit b {
+  margin: 0 0.18em;
+  font: italic 700 2.1em / 1 var(--serif);
+}
+/* 文字的入场：--d 是第几秒 */
+@media (prefers-reduced-motion: no-preference) {
+  .scene .in {
+    animation: s-in 0.7s var(--ease) both;
+    animation-delay: calc(var(--d, 0) * 1s);
+  }
+}
+@keyframes s-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+.scene .seg > * {
+  min-height: 36px;
+  padding: 0 14px;
+  font: 600 max(14px, calc(15 * var(--tu))) / 1.3 var(--song);
+}
+.scene .tag {
+  font-family: var(--song);
+}
+
+/* 播放条：.bar-play 里一个按钮和一个 range，正在播放加 .is-on，--at 是走到的比例 */
+.scene .bar-play {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.scene .bar-play button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  background: var(--navy);
+  color: #fff;
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+  transition: background var(--tap);
+}
+.scene .bar-play button:hover {
+  background: var(--blue-800);
+}
+.scene .bar-play svg {
+  width: 15px;
+  fill: currentColor;
+}
+.scene .bar-play .i-pause, .scene .bar-play.is-on .i-play {
+  display: none;
+}
+.scene .bar-play.is-on .i-pause {
+  display: block;
+}
+.scene .bar-play input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  margin: 0;
+  background: none;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+.scene .bar-play input::-webkit-slider-runnable-track {
+  height: 3px;
+  background: linear-gradient(var(--navy), var(--navy)) 0 / calc(var(--at, 0) * 100%) 100% no-repeat, rgb(29 44 78 / 0.22);
+}
+.scene .bar-play input::-moz-range-track {
+  height: 3px;
+  background: linear-gradient(var(--navy), var(--navy)) 0 / calc(var(--at, 0) * 100%) 100% no-repeat, rgb(29 44 78 / 0.22);
+}
+.scene .bar-play input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 20px;
+  margin-top: -9px;
+  background: var(--sun);
+  box-shadow: inset 0 0 0 2px var(--navy);
+}
+.scene .bar-play input::-moz-range-thumb {
+  width: 12px;
+  height: 20px;
+  border: 2px solid var(--navy);
+  border-radius: 0;
+  background: var(--sun);
+}
+
+@media (max-width: 1080px) {
+  .scene {
+    --u: calc(min(100vw, 720px) / 440);
+    --tu: 1.06px;
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    padding: 28px max(var(--edge), calc(50vw - 330px)) 0;
+  }
+  .scene .pin {
+    position: relative;
+    left: auto;
+    top: auto;
+    width: auto;
+  }
+  .s-title {
+    font-size: min(84px, 19vw, (100vw - 2 * var(--edge)) / var(--fit));
+  }
+  .s-title-part {
+    display: block;
+  }
+}

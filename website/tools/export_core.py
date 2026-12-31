@@ -152,7 +152,7 @@ def public_fields(data, fields):
 
 
 def public_cost(cost):
-    out = public_fields(cost, ('cny', 'basis', 'tokens', 'tasks', 'method', 'api_usd', 'api_cny', 'tps'))
+    out = public_fields(cost, ('cny', 'basis', 'tokens', 'tasks', 'method', 'api_usd', 'api_cny', 'tps', 'weekly_pct'))
     if out.get('api_cny') is not None and cost.get('api_period') == 'offpeak':
         out['api_period'] = 'offpeak'
     if 'plan' in cost:

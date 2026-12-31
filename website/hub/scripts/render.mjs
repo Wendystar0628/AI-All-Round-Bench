@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const HUB = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const BENCH = resolve(HUB, '..', '..');
+export const TOPIC_SITES = join(BENCH, 'website/topics');
 // vendor marks are shared by the whole platform; the font is the hub's own (fonts/), no topic's design system
 export const LOGO_DIR = join(BENCH, 'assets/厂商图标/mark');
 export const FONT_DIR = join(HUB, 'fonts');
@@ -138,7 +139,7 @@ if(p!==here&&!inside&&!(q&&q.has('stay')))location.replace(alt+location.search+l
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${esc(name)}</title>
-    <meta name="description" content="${esc(intro)}" />
+    <meta name="description" content="${esc(intro.join(en ? ' ' : ''))}" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#f2f1f6" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#121019" media="(prefers-color-scheme: dark)" />
@@ -169,7 +170,7 @@ if(p!==here&&!inside&&!(q&&q.has('stay')))location.replace(alt+location.search+l
         <div class="wm-block">
         ${wordmark}
         </div>
-        <p class="hero-intro">${esc(intro)}</p>
+        <p class="hero-intro"><strong>${esc(intro[0])}</strong>${esc(intro[1])}</p>
       </div>
     </header>
     <main id="topics" tabindex="-1">

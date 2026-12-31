@@ -5,8 +5,9 @@ export default {
   name_en: 'AI All-Round Bench',
   // 英文页字标拆成两行：实心一行、紫色空心一行（合起来就是 name_en）
   wordmark_en: ['AI All-Round', 'Bench'],
-  intro: '给 AI 编程智能体出的挑战测评，有限时测试，也有不限时测试；分成若干专题，每个专题有自己的题目。',
-  intro_en: 'Challenges for AI coding agents, tested both with and without a time limit, grouped into topics, each with its own tasks.',
+  // 简介：第一句说这是什么，写得大一些；第二句说怎么测
+  intro: ['个人制作的 AI 编程智能体测评系列。', '每个专题各出一套题，各模型在统一条件下独立作答，成绩和作品都在这里公开。'],
+  intro_en: ['A personal series of benchmarks for AI coding agents.', 'Each topic sets its own tasks. Models work on them independently under the same conditions, and their scores and works are published here.'],
   repo: 'https://github.com/Wendystar0628/AI-All-Round-Bench',
   videos: 'https://space.bilibili.com/241360459/lists/9500819?type=season',
   icp: { text: '蜀ICP备2025171371号-1', url: 'https://beian.miit.gov.cn/' },

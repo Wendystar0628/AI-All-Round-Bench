@@ -1,0 +1,367 @@
+@import '../frame.css';
+@import '../../../../stage/stage.css';
+
+.scene-robot {
+  --pan: 0;
+  background: linear-gradient(180deg, #d3e6fb, #ecf5fe 34%, #f5fafe 50%);
+}
+.below {
+  --tint: #f6faff;
+  --tint-2: #f7fafe;
+  --rim: #8fb0ea;
+}
+/* 背景：远近三层，换项目时各走各的 */
+.rb-sky g {
+  will-change: auto;
+}
+.rb-far {
+  transform: translateX(calc(var(--pan) * -46px));
+}
+.rb-mid {
+  transform: translateX(calc(var(--pan) * -120px));
+}
+.rb-near {
+  transform: translateX(calc(var(--pan) * -200px));
+}
+.rb-cloud {
+  fill: #fff;
+  opacity: 0.8;
+}
+.rb-roof {
+  fill: #f8fbff;
+  stroke: #c3d5ef;
+}
+.rb-truss {
+  fill: none;
+  stroke: #c3d5ef;
+  stroke-width: 1.5;
+}
+.rb-shade {
+  fill: #dce8f8;
+}
+.rb-tier {
+  fill: #e8f0fb;
+}
+.rb-row {
+  fill: none;
+  stroke: #cfdef4;
+  stroke-width: 5;
+  stroke-dasharray: 6 3.4;
+}
+.rb-row.is-deep {
+  stroke: #bcd0ee;
+}
+.rb-ring {
+  fill: #fbfdff;
+  stroke: #cbdaf0;
+}
+.rb-aisle {
+  fill: none;
+  stroke: #f3f8fe;
+  stroke-width: 7;
+}
+.rb-flags path {
+  fill: none;
+  stroke: #a9c0e2;
+  stroke-width: 1.5;
+}
+.rb-flags .rb-flag {
+  fill: #9dbdec;
+  stroke: none;
+  transform-box: fill-box;
+  transform-origin: 0 50%;
+  animation: rb-wave 2.6s calc(var(--i) * -0.37s) ease-in-out infinite alternate;
+}
+@keyframes rb-wave {
+  to {
+    transform: scaleX(0.72) skewY(8deg);
+  }
+}
+.rb-mast {
+  fill: none;
+  stroke: #aec3e4;
+  stroke-width: 2;
+}
+.rb-lamp {
+  fill: #eef4fd;
+  stroke: #aec3e4;
+  stroke-width: 1.5;
+}
+.rb-bulb {
+  fill: #fff;
+  stroke: #c9d8ef;
+  stroke-width: 1.5;
+}
+.rb-grass {
+  fill: #d9ecdf;
+}
+.rb-mow {
+  fill: #cfe5d7;
+}
+.rb-lane {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2;
+}
+/* 围挡 */
+.scene .rb-boards {
+  pointer-events: none;
+}
+.rb-cast {
+  fill: rgb(36 72 138 / 0.1);
+}
+.rb-face {
+  fill: #f6faff;
+}
+.rb-seam {
+  fill: none;
+  stroke: #d5e2f5;
+  stroke-width: 2;
+}
+.rb-tape {
+  fill: none;
+  stroke: #d5634c;
+  stroke-width: 7;
+}
+.rb-rail {
+  fill: none;
+  stroke: #b9cae6;
+  stroke-width: 12;
+}
+.rb-shine {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 4;
+}
+
+.rb-head .s-title {
+  --size: 86;
+  margin-top: 4px;
+}
+.scene-robot:lang(en) .s-title {
+  --size: 62;
+}
+.scene-robot:lang(en) .s-title-part {
+  display: block;
+}
+.rb-under {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 26px;
+  margin-top: 6px;
+}
+/* 从顶上挂下来的三面项目旗 */
+.rb-flags3:lang(en) {
+  --drop: 218;
+}
+.rb-flags3 {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+}
+.rb-banner {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  height: calc(var(--drop, 196) * var(--u));
+  padding: 0 0 26px;
+  background: linear-gradient(#fff, #eef4fd);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 18px), 0 100%);
+  color: var(--navy);
+  font: 700 max(15px, calc(18 * var(--tu))) / 1 var(--song);
+  transition: height var(--page) var(--ease), background var(--tap);
+}
+.rb-banner span {
+  writing-mode: vertical-rl;
+  white-space: nowrap;
+}
+.rb-banner:lang(en) {
+  font-size: max(13px, calc(14.5 * var(--tu)));
+}
+.rb-banner:hover {
+  height: calc((var(--drop, 196) + 10) * var(--u));
+}
+.rb-banner[aria-pressed='true'] {
+  height: calc((var(--drop, 196) + 30) * var(--u));
+  background: linear-gradient(var(--navy) calc(100% - 34px), var(--sun) 0);
+  color: #fff;
+}
+/* 场边的电子屏 */
+.rb-box {
+  display: grid;
+  gap: 19px;
+  padding: 20px 26px 22px;
+  background: linear-gradient(165deg, #26395f, var(--navy) 55%);
+  clip-path: polygon(16px 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%, 0 16px);
+  color: #fff;
+}
+.scene-robot .rb-box {
+  height: calc(228 * var(--u));
+  align-content: center;
+}
+.rb-state {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 28px;
+  font-size: 17px;
+}
+.rb-state .tag {
+  flex: none;
+}
+[data-phase='miss'] .rb-state b {
+  color: var(--coral);
+}
+.rb-speed {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 14px;
+  align-items: center;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--navy-ink);
+}
+.rb-speed output {
+  min-width: 6.6em;
+  text-align: right;
+}
+.rb-speed output b {
+  margin-right: 5px;
+  font: italic 700 28px/1 var(--serif);
+  color: #fff;
+}
+.rb-speed input {
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  background: none;
+  appearance: none;
+  cursor: pointer;
+}
+.rb-speed input::-webkit-slider-runnable-track {
+  height: 4px;
+  background: #5b7ab3;
+}
+.rb-speed input::-moz-range-track {
+  height: 4px;
+  background: #5b7ab3;
+}
+.rb-speed input::-webkit-slider-thumb {
+  width: 16px;
+  height: 26px;
+  margin-top: -11px;
+  background: var(--sun);
+  appearance: none;
+  clip-path: polygon(0 0, 100% 0, 100% 68%, 50% 100%, 0 68%);
+}
+.rb-speed input::-moz-range-thumb {
+  width: 16px;
+  height: 26px;
+  border: 0;
+  border-radius: 0;
+  background: var(--sun);
+  clip-path: polygon(0 0, 100% 0, 100% 68%, 50% 100%, 0 68%);
+}
+.rb-speed input:disabled {
+  cursor: not-allowed;
+}
+.rb-speed input:disabled::-webkit-slider-thumb {
+  background: #7f93bb;
+}
+.rb-speed input:disabled::-moz-range-thumb {
+  background: #7f93bb;
+}
+.rb-acts {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--navy-ink);
+}
+.rb-shape {
+  display: flex;
+  gap: 1px;
+}
+.rb-shape button {
+  min-height: 36px;
+  padding: 0 14px;
+  background: #34497a;
+  color: #fff;
+  font: 600 15px/1 var(--song);
+}
+.rb-shape button:hover {
+  background: #415a93;
+}
+.rb-shape button[aria-pressed='true'] {
+  background: #fff;
+  color: var(--navy);
+}
+.rb-acts .btn {
+  margin-left: auto;
+}
+
+@media (max-width: 1080px) {
+  .scene-robot .rb-field {
+    position: relative;
+    inset: auto;
+    left: auto;
+    order: 3;
+    width: 100vw;
+    height: min(400px * 100vw / 390px, 640px);
+    height: min(102vw, 620px);
+    margin: 0 calc(50% - 50vw);
+    overflow: clip;
+  }
+  .scene-robot .rb-field .rb-sky {
+    left: 50%;
+    top: 0;
+    width: 940px;
+    height: 640px;
+    margin-left: -470px;
+  }
+  .scene-robot .rb-boards {
+    display: none;
+  }
+  .rb-head {
+    order: 1;
+  }
+  .rb-say {
+    order: 2;
+    margin: 14px 0 22px;
+  }
+  .rb-flags3 {
+    order: 2;
+    gap: 6px;
+  }
+  .rb-banner, .rb-banner:hover {
+    height: 50px;
+    padding: 0 4px 8px;
+    font-size: 15px;
+    line-height: 1.15;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 7px), 0 100%);
+  }
+  .rb-banner:lang(en) {
+    height: 58px;
+    font-size: 13px;
+  }
+  .rb-banner[aria-pressed='true'] {
+    height: 58px;
+    background: linear-gradient(var(--navy) calc(100% - 13px), var(--sun) 0);
+  }
+  .rb-banner span {
+    writing-mode: horizontal-tb;
+    white-space: normal;
+  }
+  .scene-robot .rb-box {
+    order: 4;
+    height: auto;
+    margin: -26px 0 0;
+    padding: 18px 18px 20px;
+  }
+  .rb-a, .rb-b {
+    order: 5;
+    margin-top: 26px;
+  }
+}

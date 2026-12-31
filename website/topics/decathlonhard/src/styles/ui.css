@@ -1,0 +1,742 @@
+/* ---------- 题名 ---------- */
+.page-head {
+  position: relative;
+}
+.title {
+  --size: 132px;
+  font: 900 min(var(--size), (100vw - 2 * var(--edge)) / var(--fit, 1)) / 1.04 var(--song); /* 长词在窄屏上缩到一行放得下 */
+  letter-spacing: 0;
+  word-spacing: 0;
+  color: var(--engrave);
+}
+.title.is-l {
+  --size: 96px;
+}
+.title.is-m {
+  --size: 72px;
+}
+.title-after {
+  display: inline-block;
+  color: var(--ink-3);
+  font: italic 500 0.32em/1 var(--serif);
+}
+.title-en {
+  display: inline-block;
+  margin-left: 0.3em;
+  color: var(--blue-600);
+  font: italic 500 0.24em/1 var(--serif);
+  word-spacing: 0.05em;
+}
+.engrave {
+  position: relative;
+  display: inline-block;
+  white-space: nowrap;
+}
+.engrave svg {
+  display: inline;
+  pointer-events: none; /* 画布比字宽得多，不能挡住旁边的链接和按钮 */
+  margin-right: -1px;
+  overflow: visible;
+  vertical-align: baseline;
+}
+.engrave svg text {
+  font: inherit;
+  white-space: pre;
+}
+.engrave-text {
+  color: transparent;
+}
+/* 宋体的一横：细线，收笔一个三角 */
+.heng {
+  display: block;
+  position: relative;
+  height: 20px;
+  margin-top: 12px;
+  border-bottom: 1.5px solid var(--navy);
+}
+.heng::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: -1.5px;
+  width: 33px;
+  height: 20px;
+  background: var(--navy);
+  clip-path: path('M0 18.5L13.5 1L31 17.4Q32.4 20 28 20H0Z');
+}
+.page-under {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 32px;
+  margin-top: 14px;
+}
+
+/* 区块标题 */
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 14px;
+  margin-bottom: 26px;
+  font: 700 34px/1.3 var(--song);
+  letter-spacing: 0.01em;
+}
+.heading i {
+  color: var(--blue-600);
+  font: italic 500 0.5em/1 var(--serif);
+}
+.heading.is-small {
+  margin-bottom: 16px;
+  font-size: 24px;
+}
+.heading.has-rule::after {
+  content: '';
+  flex: 1;
+  align-self: center;
+  min-width: 60px;
+  height: 9px;
+  margin-left: 10px;
+  background: var(--fin-navy) right bottom / 15px 9px no-repeat, linear-gradient(var(--navy), var(--navy)) left bottom / 100% 1px no-repeat;
+}
+
+/* ---------- 面板 ----------
+   .panel            图版：白纸，上沿一粗一细两道边，右端三角收笔，下面有纸厚和接触影。放表格和图表
+   .panel.is-frame   构造线框：四条细线在角上相互出头，底子半透明，背景透得过来。放旁注和小图
+   .panel.is-tint    折角：浅蓝色面，右下角折起。放说明和次要内容
+   .panel.is-navy    深签：深墨蓝小块，上沿一排刻度。只放短的重点，字自动变浅 */
+.panel {
+  position: relative;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line), 0 5px 0 0 #dbe5f6, 0 6px 0 0 #b9cae8, 0 16px 18px -10px rgb(29 44 78 / 0.18), 0 38px 54px -34px rgb(36 72 138 / 0.34);
+}
+.panel::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: -13px 0 auto;
+  height: 20px;
+  background: var(--fin-navy) right 0 top 0 / 24px 13px no-repeat, linear-gradient(var(--navy) 0 3px, transparent 3px 5px, var(--blue-300) 5px 6px, transparent 6px) 0 13px / 100% 7px no-repeat;
+  pointer-events: none;
+}
+.panel.is-frame {
+  background: rgb(255 255 255 / 0.62);
+  box-shadow: none;
+}
+.panel.is-frame::before {
+  inset: -7px;
+  height: auto;
+  --c: var(--blue-600);
+  background:
+    linear-gradient(var(--c), var(--c)) 0 7px / 100% 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) 0 calc(100% - 7px) / 100% 1px no-repeat,
+    linear-gradient(var(--c), var(--c)) 7px 0 / 1px 100% no-repeat,
+    linear-gradient(var(--c), var(--c)) calc(100% - 7px) 0 / 1px 100% no-repeat;
+}
+.panel.is-tint {
+  background: linear-gradient(135deg, var(--blue-100), var(--blue-50));
+  box-shadow: none;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 26px), calc(100% - 32px) 100%, 0 100%);
+}
+.panel.is-tint::before {
+  inset: auto 0 0 auto;
+  width: 32px;
+  height: 26px;
+  background: var(--blue-300);
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+.panel.is-navy {
+  --ink: #fff;
+  --ink-2: var(--navy-ink);
+  --ink-3: var(--navy-dim);
+  --line: rgb(255 255 255 / 0.16);
+  background: var(--navy);
+  box-shadow: 0 14px 18px -12px rgb(29 44 78 / 0.5);
+  color: var(--navy-ink);
+}
+.panel.is-navy::before {
+  inset: 0 0 auto;
+  height: 8px;
+  background: repeating-linear-gradient(90deg, #7f98c8 0 1px, transparent 1px 50px) 0 0 / 100% 8px no-repeat, repeating-linear-gradient(90deg, #56699a 0 1px, transparent 1px 10px) 0 0 / 100% 4px no-repeat;
+}
+
+/* ---------- 按钮、链接、卡片 ----------
+   .btn           构造线框，指向时抬起，露出右下的排线影
+   .btn.is-main   日光黄，右上角是宋体一横的收笔。一屏只放一个
+   .btn.is-small  小号 */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+}
+.btn {
+  --o: 4px; /* 角上出头多少 */
+  --face: #fff;
+  --edge-c: var(--navy);
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 46px;
+  padding: 0 24px;
+  color: var(--navy);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  transition: transform var(--tap) var(--ease), color var(--tap);
+}
+.btn::before, .btn::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  transition: transform var(--tap) var(--ease), opacity var(--tap);
+}
+.btn::before {
+  inset: calc(-1 * var(--o));
+  background:
+    linear-gradient(var(--edge-c), var(--edge-c)) 0 var(--o) / 100% 1px no-repeat,
+    linear-gradient(var(--edge-c), var(--edge-c)) 0 calc(100% - var(--o)) / 100% 1px no-repeat,
+    linear-gradient(var(--edge-c), var(--edge-c)) var(--o) 0 / 1px 100% no-repeat,
+    linear-gradient(var(--edge-c), var(--edge-c)) calc(100% - var(--o)) 0 / 1px 100% no-repeat,
+    linear-gradient(var(--face), var(--face)) var(--o) var(--o) / calc(100% - 2 * var(--o)) calc(100% - 2 * var(--o)) no-repeat;
+}
+.btn::after {
+  z-index: -2;
+  inset: 0;
+  background: var(--hatch);
+  opacity: 0;
+}
+.btn.is-main {
+  --face: var(--sun);
+  padding: 0 34px 0 28px;
+  font-size: 18px;
+}
+.btn.is-main::before {
+  inset: -9px 0 0;
+  background: linear-gradient(transparent calc(100% - 4px), var(--sun-edge) 0), var(--sun);
+  clip-path: polygon(0 9px, calc(100% - 28px) 9px, calc(100% - 16px) 0, calc(100% - 1px) 8px, 100% 10px, 100% 100%, 0 100%);
+}
+.btn.is-small {
+  --o: 3px;
+  min-height: 34px;
+  padding: 0 13px;
+  font-size: 15px;
+}
+.btn svg {
+  flex: none;
+  width: 1.1em;
+  height: 1.1em;
+}
+.btn:active {
+  transform: translate(2px, 2px);
+}
+.btn:active::after {
+  transform: none;
+}
+.btn:disabled {
+  --face: transparent;
+  --edge-c: var(--line-strong);
+  color: var(--ink-3);
+  cursor: default;
+  transform: none;
+}
+.cmp[aria-pressed='true'] {
+  --face: var(--navy);
+  color: #fff;
+}
+.cmp[aria-pressed='false'] .cmp-on, .cmp[aria-pressed='true'] .cmp-add {
+  display: none;
+}
+@media (hover: hover) {
+  .btn:not(:disabled):hover {
+    transform: translate(-2px, -2px);
+  }
+  .btn:not(:disabled):hover::after {
+    opacity: 1;
+    transform: translate(6px, 6px);
+  }
+  .btn:not(.is-main, :disabled, .cmp[aria-pressed='true']):hover {
+    --face: var(--blue-50);
+  }
+  .btn:not(:disabled):active {
+    transform: translate(2px, 2px);
+  }
+  .btn:not(:disabled):active::after {
+    transform: none;
+  }
+}
+.card {
+  display: block;
+  position: relative;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line), 0 5px 0 0 #dbe5f6, 0 6px 0 0 #b9cae8, 0 16px 18px -10px rgb(29 44 78 / 0.16);
+  transition: box-shadow var(--tap), transform var(--tap) var(--ease);
+}
+a.card:active, button.card:active {
+  transform: translateY(4px);
+  box-shadow: 0 0 0 1px var(--line), 0 1px 0 0 #dbe5f6, 0 2px 0 0 #b9cae8;
+}
+@media (hover: hover) {
+  a.card:hover:not(:active), button.card:hover:not(:active) {
+    transform: translateY(-3px);
+    box-shadow: 0 0 0 1px var(--blue-300), 0 5px 0 0 #dbe5f6, 0 6px 0 0 #b9cae8, 0 26px 26px -14px rgb(29 44 78 / 0.24);
+  }
+}
+
+/* ---------- 筛选、分段、选择器、输入框 ----------
+   选中的一项都是深墨蓝底，下沿一道黄横带收笔 */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 14px;
+  background: linear-gradient(var(--blue-300), var(--blue-300)) 0 100% / 100% 2px no-repeat, rgb(255 255 255 / 0.8);
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color var(--tap), color var(--tap);
+}
+.chip:hover {
+  background-color: var(--blue-100);
+}
+.seg {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  background: rgb(255 255 255 / 0.85);
+  box-shadow: inset 0 0 0 1px var(--blue-300), 0 3px 0 var(--blue-100);
+}
+.seg > * {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  padding: 0 20px;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color var(--tap), color var(--tap);
+}
+.seg > * + * {
+  background: linear-gradient(var(--blue-300), var(--blue-300)) 0 50% / 1px 14px no-repeat;
+}
+.seg > :hover {
+  background-color: var(--blue-50);
+}
+:is(.chip, .seg > *):is([aria-pressed='true'], [aria-selected='true'], [aria-current]) {
+  background: var(--fin-sun) right 5px bottom 0 / 13px 8px no-repeat, linear-gradient(var(--sun), var(--sun)) 0 100% / 100% 2px no-repeat, var(--navy);
+  color: #fff;
+}
+.seg > :is([aria-pressed='true'], [aria-selected='true'], [aria-current]) + * {
+  background-image: none;
+}
+.select {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+}
+.select::after {
+  content: '';
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  width: 11px;
+  height: 7px;
+  margin-top: -3px;
+  background: var(--navy);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  pointer-events: none;
+}
+.select select, .select[data-face]::before, .field-input {
+  min-height: 42px;
+  border: 0;
+  border-radius: 0;
+  background:
+    linear-gradient(var(--navy), var(--navy)) 0 100% / 100% 2px no-repeat,
+    linear-gradient(var(--slab, var(--blue-100)), var(--slab, var(--blue-100))) 100% 0 / 32px 100% no-repeat,
+    rgb(255 255 255 / 0.92);
+  box-shadow: inset 0 0 0 1px var(--blue-300);
+  font-size: 16px;
+  font-weight: 600;
+  transition: background-color var(--tap);
+}
+.select select {
+  appearance: none;
+  width: 100%;
+  padding: 0 44px 0 14px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.select:hover {
+  --slab: var(--blue-300);
+}
+.select option {
+  background: #fff;
+  color: var(--ink);
+  font-family: var(--serif);
+}
+/* 看上去是一个写着字的按钮，下拉框透明地盖在上面 */
+.select[data-face]::before {
+  content: attr(data-face);
+  display: inline-flex;
+  align-items: center;
+  padding: 0 44px 0 14px;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.select[data-face]:focus-within::before {
+  outline: 2px solid var(--blue-600);
+  outline-offset: 2px;
+}
+.select[data-face] select {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  opacity: 0;
+}
+/* 输入框 */
+.field-input {
+  width: 100%;
+  padding: 0 14px;
+  background: linear-gradient(var(--navy), var(--navy)) 0 100% / 100% 2px no-repeat, rgb(255 255 255 / 0.92);
+}
+.field-input:focus {
+  outline: none;
+  background: linear-gradient(var(--sun), var(--sun)) 0 100% / 100% 3px no-repeat, #fff;
+}
+.field-input::placeholder {
+  color: var(--ink-3);
+  font-weight: 500;
+}
+/* 拨杆：<label class="switch"><input type="checkbox"><i></i>文字</label> */
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.switch input {
+  position: absolute;
+  opacity: 0;
+}
+.switch i {
+  position: relative;
+  width: 44px;
+  height: 20px;
+  background: linear-gradient(var(--line-strong), var(--line-strong)) 0 50% / 100% 2px no-repeat;
+}
+.switch i::before {
+  content: '';
+  position: absolute;
+  inset: 0 24px 0 0;
+  background: #fff;
+  box-shadow: inset 0 0 0 1.5px var(--navy);
+  transition: transform var(--page) var(--ease), background var(--tap);
+}
+.switch :checked + i::before {
+  background: linear-gradient(var(--sun), var(--sun)) 0 100% / 100% 4px no-repeat, var(--navy);
+  transform: translateX(24px);
+}
+.switch :focus-visible + i {
+  outline: 2px solid var(--blue-600);
+  outline-offset: 3px;
+}
+
+[data-basis='api'], [data-cost='api'] [data-basis='plan'] {
+  display: none;
+}
+[data-cost='api'] [data-basis='api'] {
+  display: revert;
+}
+.cost-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.cost-note {
+  color: var(--ink-2);
+  font-size: 15px;
+}
+
+/* ---------- 型号名、标签、名次 ---------- */
+.icon {
+  flex: none;
+  width: var(--icon, 1.25em);
+  height: var(--icon, 1.25em);
+}
+.model {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  min-width: 0;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.model-effort {
+  color: var(--ink-3);
+  font-size: 0.86em;
+  font-style: italic;
+  font-weight: 500;
+  white-space: nowrap;
+}
+a.model .model-text {
+  background: linear-gradient(var(--blue-500), var(--blue-500)) 0 100% / 0 2px no-repeat;
+  transition: background-size var(--page) var(--ease), color var(--tap);
+}
+a.model:hover .model-text {
+  background-size: 100% 2px;
+  color: var(--blue-800);
+}
+/* 标签：默认浅蓝；is-sun 重点；is-navy 类别名；is-line 状态 */
+.tag {
+  display: inline-block;
+  padding: 0 8px 1px;
+  background: linear-gradient(transparent calc(100% - 2px), var(--blue-300) 0), var(--blue-100);
+  color: var(--navy);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+  white-space: nowrap;
+}
+.tag.is-sun {
+  background: linear-gradient(transparent calc(100% - 2px), var(--sun-edge) 0), var(--sun);
+  color: var(--navy);
+}
+.tag.is-navy {
+  background: linear-gradient(transparent calc(100% - 2px), var(--blue-500) 0), var(--navy);
+  color: #fff;
+}
+.tag.is-line {
+  background: linear-gradient(transparent calc(100% - 2px), var(--coral) 0), #fdeef1;
+  color: var(--coral-ink);
+}
+.rank {
+  color: var(--navy);
+  font: italic 600 24px/1 var(--serif);
+}
+.rank-of {
+  white-space: nowrap;
+}
+
+/* ---------- 表格 ---------- */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.table th {
+  padding: 13px 14px 12px;
+  color: var(--ink-2);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+.table thead tr {
+  background: linear-gradient(var(--navy), var(--navy)) 0 100% / 100% 1.5px no-repeat;
+}
+.table td, .table tbody th {
+  padding: 14px;
+  border-bottom: 1px solid #e6edf8;
+  color: inherit;
+  font-size: inherit;
+  vertical-align: middle;
+}
+.table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.table .model {
+  vertical-align: middle;
+}
+.table .is-right {
+  text-align: right;
+}
+.table tbody tr {
+  transition: background-color var(--tap);
+}
+.table tbody tr:hover {
+  background-color: #f1f6fe;
+}
+.table tbody tr.is-current {
+  background-color: var(--blue-50);
+}
+.table tbody tr.is-current > :first-child {
+  background: linear-gradient(var(--sun), var(--sun)) 0 0 / 5px 100% no-repeat;
+}
+.sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: inherit;
+}
+/* 上下两个三角，当前方向的一个变成深墨蓝 */
+.sort i {
+  flex: none;
+  width: 9px;
+  height: 13px;
+  --up: var(--line-strong);
+  --down: var(--line-strong);
+  background: linear-gradient(var(--up) 42%, transparent 0 58%, var(--down) 0);
+  clip-path: polygon(0 42%, 50% 0, 100% 42%, 100% 58%, 50% 100%, 0 58%);
+}
+.sort:hover {
+  color: var(--blue-800);
+}
+.sort[data-dir] {
+  color: var(--navy);
+}
+.sort[data-dir='desc'] i {
+  --up: transparent;
+  --down: var(--navy);
+}
+.sort[data-dir='asc'] i {
+  --up: var(--navy);
+  --down: transparent;
+}
+
+/* ---------- 浮签 ---------- */
+.tip {
+  position: fixed;
+  z-index: 80;
+  left: 0;
+  top: 0;
+  width: max-content;
+  max-width: min(360px, 100vw - 16px);
+  padding: 11px 16px 10px;
+  background: linear-gradient(var(--navy) 0 3px, transparent 0), var(--panel);
+  filter: drop-shadow(0 0 0.5px var(--navy)) drop-shadow(0 8px 14px rgb(29 44 78 / 0.22));
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.55;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--tap);
+}
+.tip::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--tx, 50%) - 8px);
+  top: 100%;
+  width: 16px;
+  height: 8px;
+  background: var(--panel);
+  clip-path: polygon(0 0, 100% 0, 56% 100%);
+}
+.tip.is-below::after {
+  top: -8px;
+  background: var(--navy);
+  clip-path: polygon(0 100%, 44% 0, 100% 100%);
+}
+.tip.is-on {
+  opacity: 1;
+  visibility: visible;
+}
+.tip.is-pinned {
+  pointer-events: auto;
+}
+.tip a {
+  color: var(--blue-800);
+  text-decoration: underline 1px var(--blue-300);
+  text-underline-offset: 4px;
+}
+.tip-title {
+  display: block;
+  font-size: 16px;
+}
+.tip-rows > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 28px;
+}
+.tip-rows dt {
+  color: var(--ink-2);
+}
+.tip-rows dd {
+  font-weight: 600;
+}
+.tip-foot {
+  margin-top: 4px;
+  color: var(--ink-2);
+}
+.tip-models li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 28px;
+}
+.tip-models .is-one li {
+  min-height: 0;
+}
+.tip-rank {
+  color: var(--ink-2);
+}
+.tip.is-pinned .tip-models li {
+  min-height: 40px;
+}
+.tip-models button:hover {
+  color: var(--blue-800);
+}
+
+@media (max-width: 1080px) {
+  .title {
+    --size: 104px;
+  }
+  .title.is-l {
+    --size: 76px;
+  }
+  .title.is-m {
+    --size: 58px;
+  }
+}
+@media (max-width: 720px) {
+  .title {
+    --size: 64px;
+  }
+  .title.is-l {
+    --size: 52px;
+  }
+  .title.is-m {
+    --size: 42px;
+  }
+  .title-en {
+    display: block;
+    margin: 0.5em 0 0;
+    font-size: 17px;
+  }
+  .heading {
+    margin-bottom: 18px;
+    font-size: 26px;
+  }
+  .heading.is-small {
+    font-size: 21px;
+  }
+  .heng::after {
+    transform: scale(0.8);
+    transform-origin: 100% 100%;
+  }
+  .btn.is-small, .chip, .seg > *, .select select, .select[data-face]::before, .field-input {
+    min-height: 44px;
+  }
+  .sort {
+    min-height: 32px;
+  }
+  .table th, .table td, .table tbody th {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+}

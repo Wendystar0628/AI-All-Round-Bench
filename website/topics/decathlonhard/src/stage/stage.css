@@ -1,0 +1,126 @@
+/* 3D 舞台。画布铺满 .stage，画幅 .stage-frame 完整露出，--su 是画幅里一个单位的长度 */
+.stage {
+  --fw: var(--fw0);
+  --fh: var(--fh0);
+  --ox: var(--ox0);
+  --oy: var(--oy0);
+  --su: min(100cqw / var(--fw), 100cqh / var(--fh));
+  container-type: size;
+  position: relative;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.stage-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+.stage.is-live .stage-canvas {
+  opacity: 1;
+}
+.stage.can-turn {
+  cursor: grab;
+}
+.stage.is-turning, .stage.is-turning * {
+  cursor: grabbing;
+}
+.stage.can-grab {
+  cursor: pointer;
+}
+.stage-frame {
+  position: absolute;
+  z-index: 1;
+  width: calc(var(--fw) * var(--su));
+  height: calc(var(--fh) * var(--su));
+  left: calc((100cqw - var(--fw) * var(--su)) * var(--ox));
+  top: calc((100cqh - var(--fh) * var(--su)) * var(--oy));
+  pointer-events: none;
+}
+.stage-frame > .stage-still {
+  position: absolute;
+  z-index: -2;
+  left: calc(var(--sx) * var(--su));
+  top: calc(var(--sy) * var(--su));
+  width: calc(var(--sw) * var(--su));
+  height: calc(var(--sh) * var(--su));
+  max-width: none;
+}
+.stage-still.is-phone {
+  display: none;
+}
+.stage.is-live .stage-still {
+  visibility: hidden;
+}
+/* 画布在静态图之上、引线和标注之下 */
+.stage-leads {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  overflow: visible;
+}
+.stage-leads path {
+  fill: none;
+  stroke: var(--lead, var(--navy));
+  stroke-width: 1.4;
+  vector-effect: non-scaling-stroke;
+}
+.stage-leads circle {
+  fill: var(--panel);
+  stroke: var(--lead, var(--navy));
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+}
+.stage-leads g {
+  transition: opacity 200ms;
+}
+.stage-leads .is-off, .mark.is-off {
+  opacity: 0;
+}
+/* 标注：一小片白纸，下沿压一道色。--x --y 是中心在画幅里的位置 */
+.mark {
+  position: absolute;
+  left: calc(var(--x) * var(--su));
+  top: calc(var(--y) * var(--su));
+  translate: -50% -50%;
+  padding: 2px 11px 3px;
+  background: var(--panel);
+  box-shadow: 0 2px 0 var(--mark-edge, var(--blue-300)), 0 6px 14px rgb(36 72 138 / 0.14);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+  transition: opacity 200ms;
+}
+.mark :is(button, a), .mark:is(button, a) {
+  pointer-events: auto;
+}
+@media (max-width: 1080px) {
+  .stage.has-phone {
+    --fw: var(--fw1);
+    --fh: var(--fh1);
+    --ox: var(--ox1);
+    --oy: var(--oy1);
+  }
+  .stage.has-small .stage-still.is-wide {
+    display: none;
+  }
+  .stage.has-small .stage-still.is-phone {
+    display: block;
+  }
+  .stage.has-phone .mark {
+    left: calc(var(--px, var(--x)) * var(--su));
+    top: calc(var(--py, var(--y)) * var(--su));
+  }
+  .mark {
+    padding: 1px 8px 2px;
+    font-size: 14px;
+  }
+}

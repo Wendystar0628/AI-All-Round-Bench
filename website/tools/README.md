@@ -25,7 +25,9 @@
 | `draft` | 仅导出到 `data-local/` | 只进入本地卡片 |
 | `none` | 跳过 | 跳过 |
 
-专题清单可选的 `coming_soon`（`{"zh": "…", "en": "…"}`，一句介绍）：该专题在某份总站索引里还没有自己的卡片时，`export.py` 写索引（本地、正式和发布时的都算）会补一张 `status: "soon"` 的卡片，只含 `id`、`name`、`name_en` 和这句 `about`，排在其他卡片后面。专题有了上线卡片后这张自动让位；本地预览里草稿卡片同样优先。
+专题清单可选的 `coming_soon`（`{"zh": "…", "en": "…"}`，一句介绍）：该专题在某份总站索引里还没有自己的卡片时，`export.py` 写索引（本地、正式和发布时的都算）会补一张 `status: "soon"` 的卡片，只含 `id`、`name`、`name_en` 和这句 `about`。专题有了上线卡片后这张自动让位；本地预览里草稿卡片同样优先。
+
+卡片在总站上的先后由 `export.py` 开头的 `HUB_ORDER` 定，没写进去的专题接在后面，筹备中的总在最后。
 
 总站卡片写入 `website/hub/{data,data-local}/topics.json`。单专题刷新替换该专题的卡片，并保留索引中其余符合状态的专题。`--live` 只更新本地卡片，十项全能在此模式下会补齐缺少的静态数据。改题面、文案或题表后用完整刷新。首次准备所有专题的预览时运行不带参数的导出命令。
 
@@ -49,7 +51,7 @@
 | `confirm(ctx, model) -> None` | 确认本专题的一个型号，写入本专题的快照 |
 | `summary(card, out) -> list[str]` | 根据实际构建数据生成发布摘要 |
 
-`ctx.topic` 是专题对象，`ctx.project` 是站点目录。`ctx.include_private` 仅在导出本机预览时打开，`ctx.live` 表示实时刷新。卡片主色取本站 `meta/card.json`，统计项和展示块由插件返回。卡片字段见 [总站数据格式](../hub/README.md)。
+`ctx.topic` 是专题对象，`ctx.project` 是站点目录。`ctx.include_private` 仅在导出本机预览时打开，`ctx.live` 表示实时刷新。卡片的主色 `accent` 和一句介绍 `about`（`{"zh": "…", "en": "…"}`）取本站 `meta/card.json`，十项审美的介绍取专题清单的 `coming_soon`；统计项和展示块由插件返回。卡片字段见 [总站数据格式](../hub/README.md)。
 
 十项全能的站点文件相对 `website/topics/decathlon/` 放置。
 

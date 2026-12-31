@@ -1,0 +1,319 @@
+@import '../../board/board.css';
+@import '../../charts/scatter.css';
+
+/* 主画面：右边一颗折星慢慢转，三个数字压在上面 */
+.lb-star {
+  position: absolute;
+  width: 1000px !important;
+  height: 1000px !important;
+  right: max(-180px, 50% - 860px);
+  top: -190px;
+  -webkit-mask-image: linear-gradient(#000 52%, transparent 78%);
+  mask-image: linear-gradient(#000 52%, transparent 78%);
+}
+.lb-star path:not([fill]), .lb-star .bd-main {
+  stroke-width: 1.2;
+}
+.lb-ticks path {
+  stroke: var(--bd-main);
+}
+.lb-turn {
+  animation: lb-turn 300s linear infinite;
+}
+.lb-no {
+  fill: var(--blue-600);
+  font: italic 500 30px var(--serif);
+  animation: lb-turn 300s linear infinite reverse;
+}
+@keyframes lb-turn {
+  to { transform: rotate(360deg); }
+}
+.lb-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 24px 72px;
+  min-height: 300px;
+  padding-bottom: 44px;
+}
+.lb-figures {
+  display: flex;
+  align-items: flex-end;
+  padding-bottom: 10px;
+}
+.lb-figures > div {
+  position: relative;
+  padding: 0 34px;
+}
+.lb-figures > div:last-child {
+  padding-right: 0;
+}
+.lb-figures > div + div::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 14px;
+  bottom: 6px;
+  width: 1.5px;
+  background: var(--navy);
+  transform: skewX(calc(-1 * var(--lean)));
+}
+.lb-figures dd {
+  color: var(--navy);
+  font: italic 600 86px/1 var(--serif);
+  white-space: nowrap;
+}
+.lb-figures dt {
+  margin-top: 12px;
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 28px;
+  color: var(--ink-2);
+}
+
+/* 总分榜：左边一条深蓝竖签写榜名，右边是榜单 */
+.lb-total {
+  --sticky: var(--tools-h);
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  margin-top: 60px;
+  padding: 0;
+}
+.lb-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 48px 0 40px;
+  background:
+    repeating-linear-gradient(0deg, #c0d5f7 0 1px, transparent 1px 58px) 100% 0 / 12px 100% no-repeat,
+    repeating-linear-gradient(0deg, #d3e2f9 0 1px, transparent 1px 11.6px) 100% 0 / 6px 100% no-repeat,
+    var(--blue-50);
+}
+.lb-side span {
+  font-size: 46px;
+  font-weight: 700;
+  line-height: 1.22;
+  writing-mode: vertical-rl;
+}
+.lb-side i {
+  margin-top: 18px;
+  color: var(--blue-600);
+  font: italic 500 22px/1 var(--serif);
+  writing-mode: vertical-rl;
+}
+.lb-total .board-main {
+  min-width: 0;
+  padding: 26px 34px 28px;
+}
+
+/* 成绩与开销 */
+.lb-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 28px;
+  margin: 14px 0 6px;
+  color: var(--ink-2);
+  font-size: 15px;
+}
+.lb-keys span {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.lb-keys i {
+  width: 28px;
+  height: 1px;
+  background: var(--line-strong);
+}
+.lb-keys .is-front {
+  height: 2px;
+  background: var(--blue-600);
+}
+.lb-front h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 16px;
+  margin-top: 26px;
+  font-size: 19px;
+  font-weight: 600;
+}
+.lb-front h3 small {
+  color: var(--ink-2);
+  font-size: 15px;
+  font-weight: 500;
+}
+.lb-front ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 0 44px;
+  margin-top: 8px;
+}
+.lb-front li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 86px;
+  align-items: center;
+  gap: 16px;
+  min-height: 46px;
+  border-bottom: 1px solid var(--line);
+  font-size: 17px;
+  transition: background-color var(--tap);
+}
+.lb-front li:hover {
+  background: var(--blue-50);
+}
+.lb-front li > span:last-child {
+  text-align: right;
+}
+.lb-front .note {
+  margin-top: 16px;
+}
+
+.lb-notes dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px 44px;
+}
+.lb-notes dt {
+  font-weight: 600;
+}
+.lb-notes dd {
+  color: var(--ink-2);
+  font-size: 16px;
+  line-height: 1.7;
+}
+.lb-notes .note {
+  margin-top: 18px;
+}
+
+/* 入场 */
+.grows .lb-figures > div {
+  animation: lb-up 700ms var(--ease) backwards;
+}
+.grows .lb-figures > div:nth-child(2) {
+  animation-delay: 120ms;
+}
+.grows .lb-figures > div:nth-child(3) {
+  animation-delay: 240ms;
+}
+@keyframes lb-up {
+  from { opacity: 0; transform: translateY(26px); }
+}
+.grows .lb-star {
+  animation: lb-star 1500ms var(--ease) backwards;
+}
+@keyframes lb-star {
+  from { opacity: 0; transform: rotate(-24deg) scale(0.86); }
+}
+
+@media (max-width: 1300px) {
+  .lb-total {
+    grid-template-columns: 78px minmax(0, 1fr);
+  }
+  .lb-side span {
+    font-size: 38px;
+  }
+  .lb-total .board-main {
+    padding-inline: 24px;
+  }
+}
+/* 和大数字并排、宽度又不够时，页名小一号 */
+@media (min-width: 1241px) and (max-width: 1400px) {
+  .lb-head .title {
+    --size: 84px;
+  }
+  .lb-head .title:lang(en) {
+    --size: 78px;
+  }
+}
+@media (max-width: 1240px) {
+  .lb-head {
+    grid-template-columns: 1fr;
+    padding-bottom: 32px;
+  }
+  .lb-figures > div:first-child {
+    padding-left: 0;
+  }
+}
+@media (max-width: 1080px) {
+  .lb-figures dd {
+    font-size: 66px;
+  }
+  .lb-notes dl {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 1000px) {
+  /* 竖签放平 */
+  .lb-total {
+    display: block;
+  }
+  .lb-side {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 14px;
+    padding: 20px 24px 12px;
+    background: var(--blue-50);
+  }
+  .lb-side span, .lb-side i {
+    margin: 0;
+    writing-mode: horizontal-tb;
+  }
+  .lb-side span {
+    font-size: 30px;
+  }
+  .lb-side i {
+    font-size: 17px;
+  }
+  .lb-total .board-main {
+    padding: 18px 16px 24px;
+  }
+}
+@media (max-width: 720px) {
+  .lb-star {
+    width: 560px !important;
+    height: 560px !important;
+    right: -190px;
+    top: -110px;
+  }
+  .lb-head {
+    min-height: 0;
+  }
+  .lb-figures > div {
+    padding: 0 18px;
+  }
+  .lb-figures dd {
+    font-size: 44px;
+  }
+  .lb-figures dt {
+    font-size: 14px;
+    white-space: normal;
+  }
+  .lb-total {
+    margin-top: 36px;
+  }
+  .lb-side {
+    padding: 18px 16px 12px;
+  }
+  .lb-side span {
+    font-size: 26px;
+  }
+  .lb-total .board-main {
+    padding: 14px 16px 18px;
+  }
+  .lb-front ol {
+    grid-template-columns: 1fr;
+  }
+  .lb-front li {
+    grid-template-columns: minmax(0, 1fr) auto 66px;
+    gap: 10px;
+    font-size: 16px;
+  }
+}

@@ -298,13 +298,14 @@ def topic_card(ctx, models, scores):
     ranked = [mid for mid in scores['order'] if scores['scores'][mid]['rank'] is not None]
     items = [{'model': {k: by_id[mid][k] for k in ('id', 'name', 'vendor', 'logo', 'effort')},
               'value': scores['scores'][mid]['total'], 'max': 100} for mid in ranked[:3]]
+    look = read_json(ctx.project / 'meta' / 'card.json')
     notice = {}
     for lang in ('zh', 'en'):
         copy = read_json(ctx.project / 'src' / 'i18n' / lang / 'common.json')['rankNotice']
         notice[lang] = f"{copy['title']}\n{copy['scope']}"
     return {
         'id': topic.id, 'name': topic.name, 'name_en': topic.name_en, 'status': topic.website_status,
-        'url': f'/{topic.id}/', 'accent': read_json(ctx.project / 'meta' / 'card.json')['accent'],
+        'url': f'/{topic.id}/', 'accent': look['accent'], 'about': look['about'],
         'updated': scores['updated'] or date.today().isoformat(),
         'stats': [
             {'label': {'zh': '题目', 'en': 'Tasks'}, 'value': len(topic.tasks)},

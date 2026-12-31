@@ -1,10 +1,15 @@
-/* 总站首页：星图册摊开的几页。页头是宽体字标（实心墨字一行、紫色空心一行），下面一把刻度尺，尺下挂着一块图版；
-   每个专题是图版上的一页：左边一栏文字，右边一扇带坐标框和均匀网格的星空窗，星座只画在窗里，带着该专题的主色
-   （卡片数据的 accent），窗外是白纸。已开放的专题：窗下一把与窗同宽的 0–100 读数尺列出前三名，星座最亮的星
-   正对第 1 名、一根细线连下来；筹备中的专题：虚线窗框，星位只描了空心，青色作图线画到一半，窗角一把量角弧。
+/* 总站首页：一张星图图版。页头是宽体字标（实心墨字一行、紫色空心一行），下面一把刻度尺，尺下挂着图版；
+   每个专题是图版上的一页，宽屏一行两页，之间是带刻度的装订线，线的交点一颗星。页有两种版式：
+   · 读数页（有榜单的专题）：左边一栏文字，右边一扇带坐标框和网格的星空窗，窗里是该专题的星座和它的星区；
+     窗下一把与窗同宽的 0–100 读数尺列出前三名，星座最亮的星正对第 1 名、一根细线连下来；提示语是页脚的小字。
+   · 横幅页（其他专题）：文字在上，下面一扇与页同宽的窗。窗里或是作品墙，或是星座；筹备中的专题是一张还在测绘的星图：
+     虚线窗框，星位只描了空心，青色作图线画到一半，窗角一把量角弧。
+   并排的两页版式相同时共用行线，窗、榜单、按钮都对齐；单独一行的那页占满整行。
    颜色：纸、板、墨为主；紫 #9859FF 做结构（字标空心行、// 记号、刻度尺、链接下划线），荧光绿 #D1FF57 做能量
-   （进入专题的主按钮、第 1 名的分数和星），星光青 #62D4F5 只做参考和作图线。深色是另一套完整主题。
-   动效：一段连续的入场（尺扫过、字标推入 → 图版展开 → 窗框画出 → 网格扫入 → 星座连线 → 读数尺伸出 → 星点亮），之后静止。 */
+   （进入专题的主按钮、第 1 名的分数和星），星光青 #62D4F5 只做参考和作图线；每个专题的星座、星区和读数引线用
+   它自己的主色（卡片数据的 accent）。深色是另一套完整主题。
+   动效：一段连续的入场（尺扫过、字标推入 → 图版展开 → 窗框画出 → 网格扫入 → 星座连线、作品揭开 → 读数尺伸出 →
+   星点亮），之后静止。 */
 
 @font-face {
   font-family: 'Saira';
@@ -42,7 +47,8 @@
   --mech: cubic-bezier(0.7, 0, 0.2, 1);
   --ease: cubic-bezier(0.2, 0.7, 0.1, 1);
   --font: 'Saira', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', 'Hiragino Sans GB', sans-serif;
-  --page: 85rem;
+  --page: 96rem;
+  --col: clamp(17rem, 13.4rem + 3.8vw, 18.5rem); /* the text column of a page */
   --gutter: clamp(16px, 3vw, 40px);
   --cut: 8px;
   --frame-cut: 52px;
@@ -354,10 +360,10 @@ main,
 
 .hero {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(15rem, 23rem);
+  grid-template-columns: minmax(0, 1fr) minmax(15rem, 25rem);
   align-items: end;
   column-gap: clamp(2rem, 5vw, 5rem);
-  padding: clamp(2.5rem, 6vw, 5.25rem) 0 clamp(2rem, 3.5vw, 3rem);
+  padding: clamp(2rem, 4.4vw, 4rem) 0 clamp(2rem, 3.2vw, 2.75rem);
 }
 
 .wm-block {
@@ -413,11 +419,28 @@ main,
 
 .hero-intro {
   margin: 0;
-  padding-bottom: 0.3rem;
-  font-size: 1.0625rem;
-  line-height: 1.8;
+  padding-bottom: 0.2rem;
+  font-size: 1rem;
+  line-height: 1.75;
   color: var(--ink-2);
   text-wrap: pretty;
+}
+
+/* Chinese lines end at punctuation, not inside a word */
+:root[data-lang='zh'] .hero-intro,
+:root[data-lang='zh'] .topic-about {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.hero-intro strong {
+  display: block;
+  margin-bottom: 0.45rem;
+  font-size: 1.1875rem;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--ink);
+  text-wrap: balance;
 }
 
 /* ---------- the ruler the plate hangs from ---------- */
@@ -490,47 +513,86 @@ main:focus {
   stroke-width: 1;
 }
 
-/* the binding line between neighbouring pages */
+/* the binding line between neighbouring pages, and the star where the lines cross */
 .plate-sky .bind path {
   fill: none;
   stroke: var(--bound);
   stroke-width: 1;
 }
 
+.plate-sky .crossing {
+  fill: var(--lead-star);
+}
+
 .topics {
   position: relative;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .topics-note {
-  flex: 1;
+  grid-column: 1 / -1;
   padding: 3rem 2.5rem;
   color: var(--ink-2);
 }
 
-/* ---------- one page: a text column and a window of sky ---------- */
+/* ---------- one page ---------- */
 
+/* three rows (text and window, the readout or the wide window, the foot) in two columns */
 .topic {
   --line: var(--topic);
   position: relative;
   isolation: isolate;
   display: grid;
-  grid-template-columns: minmax(14rem, 17rem) minmax(0, 1fr);
-  grid-template-rows: auto 1fr auto auto;
-  grid-template-areas:
-    'id win'
-    'stats win'
-    'feature feature'
-    'foot foot';
+  grid-row: span 3;
+  grid-template-columns: var(--col) minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
   column-gap: clamp(1.75rem, 2.6vw, 2.5rem);
-  flex: 1.2 1 39rem;
   min-width: 0;
   /* the right padding leaves room for the window's declination labels */
   padding: 2.75rem clamp(2.75rem, 4vw, 3.5rem) 2.25rem clamp(1.5rem, 2.8vw, 2.5rem);
+}
+
+/* side by side with a page of the same layout: the same rows, so windows, rankings and buttons line up */
+.topic.is-lined {
+  grid-template-rows: subgrid;
+}
+
+/* readout: text and figures on the left, the window on the right, the ranking under both */
+.topic.is-readout {
+  grid-template-areas:
+    'id win'
+    'feature feature'
+    'foot foot';
+}
+
+.is-readout .topic-stats {
+  grid-area: id;
+  align-self: end;
+}
+
+.is-readout .topic-id {
+  padding-bottom: 5.5rem; /* the figures stand here, on the window's bottom line */
+}
+
+/* panorama: text and figures on top, a wide window under them */
+.topic.is-panorama {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 1.25rem;
+  grid-template-areas:
+    'id stats'
+    'win win'
+    'foot foot';
+}
+
+.topic.is-panorama.is-soon {
+  grid-template-areas:
+    'id id'
+    'win win'
+    'win win';
 }
 
 :root[data-theme='dark'] .topic {
@@ -563,9 +625,10 @@ main:focus {
 
 .topic-tag {
   display: flex;
+  min-height: 1.05rem;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.25rem 0.9rem;
+  gap: 0.5rem 0.9rem;
   margin: 0;
   font-size: 0.75rem;
   font-weight: 600;
@@ -639,37 +702,42 @@ main:focus {
 }
 
 .topic-about {
-  margin: 0.9rem 0 0;
+  max-width: 34em;
+  margin: 0.8rem 0 0;
   font-size: 0.9375rem;
-  line-height: 1.75;
+  line-height: 1.7;
   color: var(--ink-2);
   text-wrap: pretty;
 }
 
+/* not open yet: a line of its own, and a dashed mark at the end of the tag line */
+.is-soon .topic-about {
+  max-width: none;
+}
+
 .topic-mark {
-  display: inline-flex;
-  margin: 0.9rem 0 0;
-  padding: 0.3rem 0.7rem;
+  margin: -0.25rem 0 -0.25rem auto;
+  padding: 0.2rem 0.65rem;
   border: 1px dashed var(--ink-2);
   font-size: 0.8125rem;
   font-weight: 700;
   line-height: 1.3;
+  color: var(--ink);
 }
 
 /* catalogue figures */
 .topic-stats {
   grid-area: stats;
-  align-self: start;
+  align-self: end;
   display: flex;
-  gap: 1rem 0;
-  margin: 1.75rem 0 0;
+  margin: 0;
 }
 
 .topic-stats div {
   display: flex;
   flex-direction: column-reverse;
   justify-content: flex-end; /* figures on one line even when a label wraps */
-  padding: 0 1.1rem;
+  padding: 0 clamp(0.8rem, 1.25vw, 1.1rem);
   border-left: 1px solid var(--rule);
 }
 
@@ -678,8 +746,12 @@ main:focus {
   border-left: 0;
 }
 
+.topic-stats div:last-child {
+  padding-right: 0;
+}
+
 .topic-stats dt {
-  margin-top: 0.45rem;
+  margin-top: 0.4rem;
   font-size: 0.8125rem;
   line-height: 1.35;
   color: var(--ink-2);
@@ -687,7 +759,7 @@ main:focus {
 
 .topic-stats dd {
   margin: 0;
-  font-size: clamp(1.875rem, 1.4rem + 0.8vw, 2.375rem);
+  font-size: clamp(1.75rem, 1.3rem + 0.8vw, 2.25rem);
   font-weight: 700;
   font-stretch: 112%;
   line-height: 1;
@@ -699,9 +771,20 @@ main:focus {
 .topic-window {
   grid-area: win;
   position: relative;
-  align-self: start;
-  height: 15rem;
-  margin-top: 1.5rem;
+  min-height: 16rem;
+  margin-top: 1.5rem; /* room for the hour labels */
+}
+
+/* the wide window keeps the shape of a wall three plates wide and two high, or taller if its page has room */
+.is-panorama .topic-window {
+  min-height: 0;
+  margin-top: 2.75rem;
+}
+
+.is-panorama .topic-window::before {
+  content: '';
+  display: block;
+  padding-top: 38.5%;
 }
 
 .win {
@@ -772,6 +855,20 @@ main:focus {
   opacity: 0.5;
 }
 
+/* the constellation's territory: whole grid cells in the topic's colour, a dashed boundary round them */
+.win .land {
+  fill: var(--line);
+  opacity: 0.08;
+}
+
+.win .land-edge {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  opacity: 0.5;
+}
+
 /* a topic still being surveyed: hollow stars, construction lines in starlight cyan, some stopped half way */
 .win .cs {
   fill: var(--panel);
@@ -792,12 +889,57 @@ main:focus {
   stroke-width: 1.2;
 }
 
+.win .sight path {
+  fill: none;
+  stroke: var(--survey);
+  stroke-width: 1;
+  opacity: 0.45;
+}
+
 .win .arc,
 .win .arc-ticks path {
   fill: none;
   stroke: var(--survey);
   stroke-width: 1;
   opacity: 0.6;
+}
+
+/* ---------- feature: gallery, the works hung in the window ---------- */
+
+.wall {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+
+.shot {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--chip);
+}
+
+.shot[hidden] {
+  display: none;
+}
+
+.shot img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* where four plates meet */
+.win .pin {
+  fill: var(--line);
 }
 
 /* ---------- feature: ranking, read off a scale under the window ---------- */
@@ -823,21 +965,6 @@ main:focus {
   grid-column: 1 / -1;
   margin: 0.5rem 0 0;
   color: var(--ink-2);
-}
-
-.rank-notice {
-  grid-column: 1 / -1;
-  position: relative;
-  margin: 0.25rem 0 0.75rem;
-  padding: 0.55rem 0.75rem;
-  background: var(--flare);
-  color: var(--on-flare);
-  font-size: clamp(1.125rem, 0.95rem + 0.65vw, 1.625rem);
-  font-weight: 800;
-  line-height: 1.35;
-  text-align: center;
-  white-space: pre-line;
-  text-wrap: balance;
 }
 
 .rank-list {
@@ -1023,29 +1150,43 @@ main:focus {
 .topic-foot {
   grid-area: foot;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 1rem 1.5rem;
-  margin: 1.75rem 0 0;
+  margin: 1.5rem 0 0;
+}
+
+.topic-notes {
+  min-width: 0;
+  font-size: 0.8125rem;
+  line-height: 1.65;
+  color: var(--ink-2);
+}
+
+/* what a card's data asks to be kept in mind: small print beside the way in, in the card's own lines */
+.topic-notice {
+  margin: 0 0 0.35rem;
+  white-space: pre-line;
+  text-wrap: pretty;
 }
 
 .topic-date {
-  font-size: 0.8125rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.9rem;
+  margin: 0;
   font-stretch: 112%;
-  color: var(--ink-2);
   font-variant-numeric: tabular-nums;
 }
 
 .topic-draft {
   display: inline-flex;
   gap: 0.5rem;
-  align-items: center;
-  margin: 0.9rem 0 0;
-  padding: 0.2rem 0.6rem;
+  margin: -1px 0;
+  padding: 0 0.5rem;
   border: 1px dashed var(--ink-2);
-  font-size: 0.8125rem;
-  color: var(--ink-2);
+  font-stretch: 100%;
 }
 
 .topic-draft b {
@@ -1055,6 +1196,7 @@ main:focus {
 /* the main action: flare at rest, ink wipes in from the left when the page is pointed at */
 .topic-go {
   position: relative;
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 0.6rem;
@@ -1109,32 +1251,6 @@ main:focus {
 .topic.is-open:hover::before,
 .topic.is-open:has(.topic-link:focus-visible)::before {
   transform: scaleX(1.9);
-}
-
-/* a page not open yet: name, the mark and a line beside a window still being surveyed (the same height as the
-   open topic's window, so the two windows face each other) */
-.topic.is-soon {
-  grid-template-columns: minmax(11rem, 12.5rem) minmax(0, 1fr);
-  grid-template-rows: auto;
-  grid-template-areas: 'id win';
-  flex: 1 1 30rem;
-}
-
-.topic.is-soon .topic-name {
-  font-size: clamp(1.75rem, 1.2rem + 0.8vw, 2.25rem);
-}
-
-:root[data-lang='en'] .topic.is-soon .topic-name {
-  font-size: clamp(1.625rem, 1.1rem + 0.7vw, 2rem);
-}
-
-/* an open topic without a feature block */
-.topic.is-open:not(.has-feature) {
-  grid-template-areas:
-    'id win'
-    'stats win'
-    'foot foot';
-  grid-template-rows: auto 1fr auto;
 }
 
 /* ---------- footer ---------- */
@@ -1291,7 +1407,7 @@ main:focus {
     animation: wipe 420ms var(--mech) 340ms both;
   }
 
-  .is-entering .topic::before {
+  .is-entering .topic.is-open::before {
     animation: tab 400ms var(--mech) both;
     animation-delay: var(--dl-tab, 0ms);
   }
@@ -1344,7 +1460,52 @@ main:focus {
   }
 }
 
-/* ---------- narrower windows ---------- */
+/* ---------- widths ---------- */
+
+/* two pages to a row; the last one of an odd number has the row to itself */
+@media (min-width: 1200px) {
+  .topics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .topic.is-alone {
+    grid-column: 1 / -1;
+  }
+}
+
+/* a panorama page with a whole row to itself: the text beside its window, not above it */
+@media (min-width: 1200px) {
+  .topic.is-panorama.is-alone {
+    grid-template-columns: minmax(var(--col), 27.5rem) minmax(0, 1fr);
+    column-gap: clamp(1.75rem, 2.6vw, 2.5rem);
+    grid-template-areas:
+      'id win'
+      'stats win'
+      'foot win';
+    grid-template-rows: auto 1fr auto;
+  }
+
+  .topic.is-panorama.is-soon.is-alone {
+    grid-template-areas:
+      'id win'
+      'id win'
+      'id win';
+  }
+
+  .is-panorama.is-alone .topic-window {
+    min-height: 18rem;
+    margin-top: 1.5rem;
+  }
+
+  .is-panorama.is-alone .topic-window::before {
+    padding-top: 0;
+  }
+
+  .is-panorama.is-alone .topic-stats {
+    align-self: start;
+    margin-top: 1.75rem;
+  }
+}
 
 @media (max-width: 1100px) {
   .hero {
@@ -1377,19 +1538,24 @@ main:focus {
   }
 
   .topic,
-  .topic.is-soon {
+  .topic.is-lined,
+  .topic.is-panorama {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto;
+    grid-row: auto;
+    padding-right: 2.75rem;
+  }
+
+  .topic.is-readout {
     grid-template-areas:
       'id'
       'stats'
       'win'
       'feature'
       'foot';
-    flex-basis: 100%;
   }
 
-  .topic.is-open:not(.has-feature) {
+  .topic.is-panorama {
     grid-template-areas:
       'id'
       'stats'
@@ -1397,17 +1563,38 @@ main:focus {
       'foot';
   }
 
-  .topic-window {
-    height: 12rem;
-    margin-left: 2.25rem;
+  .topic.is-panorama.is-soon {
+    grid-template-areas:
+      'id'
+      'win';
   }
 
-  .rank-notice {
-    /* Use the chart's label gutters so each Chinese line fits even at 320px. */
-    margin-inline: -0.875rem -2.125rem;
-    padding-inline: 0.5rem;
+  .is-readout .topic-id {
+    padding-bottom: 0;
   }
 
+  .is-readout .topic-stats,
+  .topic-stats {
+    grid-area: stats;
+    margin-top: 1.5rem;
+  }
+
+  .topic-window,
+  .is-panorama .topic-window {
+    min-height: 12rem;
+    margin-top: 2.5rem;
+  }
+
+  .is-panorama .topic-window::before {
+    padding-top: 75%;
+  }
+
+  .is-panorama.is-soon .topic-window::before {
+    padding-top: 0;
+  }
+
+  /* the scale starts under the names, and the window above it is as wide as the scale */
+  .is-readout .topic-window,
   .rank-track,
   .rank-axis {
     margin-left: 2.25rem;
@@ -1417,7 +1604,36 @@ main:focus {
     grid-column: 1;
   }
 
-  .topic-stats div {
+  /* the leader would run through the scores, which stand above the scale here */
+  .win .ln.lead {
+    display: none;
+  }
+
+  .rank-who {
+    gap: 0.45rem;
+  }
+
+  .mname {
+    font-size: 0.875rem;
+  }
+
+  /* the mark keeps the first line, the other name takes the second */
+  .is-soon .topic-eyebrow {
+    order: 1;
+    flex-basis: 100%;
+    letter-spacing: 0.04em;
+  }
+
+  .topic-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .topic-go {
+    align-self: flex-start;
+  }
+
+  .topic-stats div:not(:first-child, :last-child) {
     padding: 0 1rem;
   }
 

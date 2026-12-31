@@ -18,6 +18,8 @@ from topic import topic, topics
 
 HUB = TOOLS.parent / 'hub'
 CACHE = TOOLS.parent / '.build-cache'
+# The order of the topics on the hub. A topic not listed here follows the listed ones; announcements come last.
+HUB_ORDER = ('decathlon', 'decathlonhard', 'aesthetics', 'longhorizon')
 
 
 def context(topic_id, include_private=False, *, live=False):
@@ -43,6 +45,11 @@ def plugin(ctx):
     return _load_plugin(ctx.topic.id, ctx.project)
 
 
+def hub_place(card):
+    key = card['id']
+    return card['status'] == 'soon', HUB_ORDER.index(key) if key in HUB_ORDER else len(HUB_ORDER)
+
+
 def write_hub(out, cards):
     cards = list(cards)
     updated = max((card['updated'] for card in cards), default=date.today().isoformat())
@@ -50,7 +57,7 @@ def write_hub(out, cards):
     # topics announced in their manifest (coming_soon) but without a card yet: name and one line, no link or figures
     cards += [{'id': key, 'name': item.name, 'name_en': item.name_en, 'status': 'soon', 'about': item.coming_soon}
               for key, item in topics().items() if item.coming_soon and key not in shown]
-    core.write_json(out / 'topics.json', {'updated': updated, 'topics': cards})
+    core.write_json(out / 'topics.json', {'updated': updated, 'topics': sorted(cards, key=hub_place)})
 
 
 def update_index(folder, cards, eligible):

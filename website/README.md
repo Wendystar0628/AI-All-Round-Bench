@@ -48,7 +48,7 @@ website/
 7. **项目里的文件**：
    - 站点源码（`package.json`、构建配置、页面、脚本、样式、长文）和自己的 `.gitignore`（至少排除 `node_modules/`、`dist/`、`data-local/` 和同步来的素材）；
    - `export.py`：导出插件；
-   - `meta/`：站点文案；`meta/card.json` 是总站卡片的主色 `{"accent": "#rrggbb"}`；
+   - `meta/`：站点文案；`meta/card.json` 是总站卡片的主色和一句介绍 `{"accent": "#rrggbb", "about": {"zh": "…", "en": "…"}}`；
    - `publish/`：确认快照 `confirmed.json`、暂停公示 `notice.json`，以及本专题需要的其他发布文件（如旧网址清单 `legacy-routes.json`）；
    - `docs/`：本专题网页的设计文档；
    - 生成物：`data/`（进 git）、`data-local/`、`dist/`、`node_modules/`（都不进 git）。

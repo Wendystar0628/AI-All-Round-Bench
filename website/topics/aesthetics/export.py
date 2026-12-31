@@ -121,13 +121,13 @@ def image_entry(folder: str, image: dict, media: set) -> dict:
             'thumb_height': image['thumb_height']}
 
 
-def portrait(kind, ident, role, media):
-    """立绘：取立绘函数给的默认那张（role 是身份：型号用「设计师」，评委用「评委」），做成 WebP 大图和缩略图；
+def portrait(kind, ident, use, media):
+    """立绘：取立绘函数给的默认那张（use 是使用登记里的用途：型号用「设计师」，评委用「评委」），做成 WebP 大图和缩略图；
     head 是清单里量好的头部框（按来源图的像素量的，换算成占整张图的比例），framing 是取景（全身 / 到大腿 / 到腰）。"""
-    found = characters.portrait(role, ident)
+    found = characters.portrait('十项审美', use, ident)
     manifest = shots.portrait(kind, ident, Path(found['path'])) if found else None
     if not manifest or not manifest['images']:
-        warn(f'{kind}/{ident} 没有立绘（{role}/{ident}{" 的 " + found['file'] if found else " 没有默认立绘"}）')
+        warn(f'{kind}/{ident} 没有立绘（{use}：{found['ref'] if found else "没有登记默认立绘"}）')
         return None
     image = manifest['images'][0]
     entry = image_entry(f'{kind}/{ident}', image, media)
@@ -268,6 +268,23 @@ def mirror(source: Path, target: Path, files: set):
                 path.rmdir()
 
 
+def card_works(topic, categories, model_list, works) -> list[dict]:
+    """总站卡片的作品墙：每道题一件的封面缩略图，按展示顺序；第 n 题取第 n 个型号的，那件没有图就取下一个型号的，各型号轮着出现。"""
+    items = []
+    for n, t in enumerate(t for c in categories for t in c['tasks']):
+        row = works[t['key']]
+        turn = n % len(model_list) if model_list else 0
+        for m in model_list[turn:] + model_list[:turn]:
+            work = row.get(m['id'])
+            if work and work['state'] == 'done' and work['images']:
+                image = work['images'][0]
+                items.append({'src': f'/{topic.id}/data/{image["thumb"]}', 'width': image['thumb_width'],
+                              'height': image['thumb_height'], 'title': {'zh': t['name'], 'en': t['name_en']},
+                              'by': m['display_name']})
+                break
+    return items
+
+
 # ---------- 插件接口 ----------
 
 def export(ctx, out: Path, formal: bool) -> dict:
@@ -310,6 +327,7 @@ def export(ctx, out: Path, formal: bool) -> dict:
     write_json(out / 'models.json', model_list)
     write_json(out / 'works.json', works)
     write_json(out / 'votable.json', {'updated': updated, 'tasks': votable(works)})
+    wall = card_works(topic, categories, model_list, works)
     return {
         'id': topic.id, 'name': topic.name, 'name_en': topic.name_en, 'status': topic.website_status,
         'url': f'/{topic.id}/', 'accent': read_json(ctx.project / 'meta' / 'card.json')['accent'],
@@ -319,6 +337,7 @@ def export(ctx, out: Path, formal: bool) -> dict:
             {'label': {'zh': '型号', 'en': 'Models'}, 'value': len(model_list)},
             {'label': {'zh': '作品', 'en': 'Works'}, 'value': sum(len(row) for row in works.values())},
         ],
+        **({'feature': {'kind': 'gallery', 'items': wall}} if wall else {}),
     }
 
 

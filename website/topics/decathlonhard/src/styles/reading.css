@@ -1,0 +1,105 @@
+/* 长文页：左侧目录，右侧正文 */
+.reading {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 56px;
+  margin-top: 40px;
+}
+.reading section + section {
+  margin-top: 88px;
+}
+.reading section {
+  scroll-margin-top: calc(var(--head-h) + 28px);
+}
+.toc {
+  position: sticky;
+  top: calc(var(--head-h) + 28px);
+  align-self: start;
+  font-weight: 600;
+}
+.toc-now {
+  display: none;
+}
+/* 一根竖尺，每节一道刻度，当前一节亮起 */
+.toc a {
+  position: relative;
+  display: block;
+  padding: 7px 0 7px 22px;
+  border-left: 1px solid var(--blue-300);
+  color: var(--ink-2);
+  transition: color var(--tap);
+}
+.toc a::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 9px;
+  height: 1px;
+  background: var(--blue-300);
+}
+.toc a:hover {
+  color: var(--blue-800);
+}
+.toc [aria-current] {
+  color: var(--navy);
+}
+.toc [aria-current]::before {
+  top: 6px;
+  bottom: 6px;
+  width: 6px;
+  height: auto;
+  background: var(--sun);
+}
+@media (max-width: 1080px) {
+  .reading {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+    margin-top: 24px;
+  }
+  .reading section {
+    scroll-margin-top: calc(var(--head-h) + 72px);
+  }
+  .toc {
+    top: calc(var(--head-h) + 1px);
+    z-index: 20;
+    margin: 0 calc(-1 * var(--edge));
+    background: var(--panel);
+    border: solid var(--line);
+    border-width: 1px 0;
+  }
+  .toc-now {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 48px;
+    padding: 0 var(--edge);
+    font-weight: 600;
+  }
+  .toc-now::after {
+    content: '';
+    width: 8px;
+    height: 8px;
+    margin: -5px 6px 0 0;
+    border: solid var(--blue-800);
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+  }
+  .toc ol {
+    display: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+    padding: 4px var(--edge) 10px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  .toc.is-open ol {
+    display: block;
+  }
+  .toc a {
+    padding-top: 9px;
+    padding-bottom: 9px;
+  }
+}

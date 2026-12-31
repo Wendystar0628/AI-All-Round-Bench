@@ -1,9 +1,11 @@
-// The hub: two facing pages of a star atlas. Every topic card in data/topics.json (format: website/hub/README.md)
-// becomes a page of the plate: a text column, and a framed window of sky holding the topic's constellation in the
-// card's accent. Everything drawn as sky stays inside the window; the rest of the page is plain paper. The hub
-// knows no topic: a page is drawn from the card's own fields, its feature block by `feature.kind` (FEATURES
-// below), and a card with status "soon" (a topic announced in its manifest, no site yet) gets a window still
-// being surveyed. Static text and settings come from the page (<script id="hub-data">, from site.config.mjs).
+// The hub: a plate of a star atlas, one page per topic, two pages to a row on a wide screen. Every topic card in
+// data/topics.json (format: website/hub/README.md) becomes a page in one of two layouts:
+//   readout   a topic with a leaderboard: a text column, a window of sky beside it, the scale and its rows below;
+//   panorama  every other topic: the text on top, a wide window under it. The window holds the topic's works
+//             (feature "gallery"), its constellation (no feature), or a chart still being surveyed (status "soon").
+// Everything drawn as sky stays inside the window; the rest of the page is plain paper. The hub knows no topic:
+// a page is drawn from the card's own fields, its feature block by `feature.kind` (FEATURES below). Static text
+// and settings come from the page (<script id="hub-data">, from site.config.mjs).
 const html = document.documentElement;
 const root = html.dataset.root || './';
 const { lang, text: T, colorLogos } = JSON.parse(document.getElementById('hub-data').textContent);
@@ -48,7 +50,7 @@ function seeded(text) {
 // Everything that comes in later is given a delay that keeps it on that one timeline (ms from the start);
 // if the topic data is late, the plate's part of the sequence starts when it arrives instead.
 // Order: ruler and wordmark → the plate opens → window frames draw → their grids sweep in → constellations
-// connect → the readout scale extends → the ranked stars light → stillness.
+// connect and works uncover → the readout scale extends → the ranked stars light → stillness.
 const T0 = typeof window.__hubT0 === 'number' ? window.__hubT0 : performance.now();
 const PLATE = 220; // when the plate starts to open
 const PAGE = (i) => PLATE + 80 + i * 60; // when page i starts (its window frame begins to draw)
@@ -121,16 +123,28 @@ function ranking(f, b) {
         .map((p) => `<span style="--at:${p}">${shown(r1(max * p))}</span>`)
         .join('')}</div>`
     : '';
-  const notice = say(f.notice);
-  return `${notice ? `<p class="rank-notice">${esc(notice)}</p>` : ''}<ol class="rank-list">${items.map(row).join('')}</ol>${axis}`;
+  return `<ol class="rank-list">${items.map(row).join('')}</ol>${axis}`;
 }
 
-// One drawing per feature kind. A new kind (e.g. a gallery for a showcase topic) is one more entry here.
-const FEATURES = { ranking };
+/** kind "gallery": the works fill the page's window as a wall of plates. How many are shown, and in how many
+ *  columns, follows from the window's shape (hangWall). A picture that can't be loaded leaves its place empty. */
+function gallery(f, b) {
+  const items = Array.isArray(f.items) ? f.items : [];
+  if (!items.length) return '';
+  const shot = (it, i) => {
+    const label = [say(it.title), it.by].filter(Boolean).join(en ? ', ' : '，');
+    const size = num(it.width) && num(it.height) ? ` width="${num(it.width)}" height="${num(it.height)}"` : '';
+    return `<li class="shot"${anim('wipe', b + 260 + i * 45, 320)}><img src="${esc(safeUrl(it.src))}" alt="${esc(label)}"${size} decoding="async" onerror="this.remove()" /></li>`;
+  };
+  return `<ol class="wall">${items.map(shot).join('')}</ol>`;
+}
 
-function feature(f, b) {
-  const draw = f && FEATURES[f.kind];
-  if (!draw) return '';
+// One drawing per feature kind; a new kind is one more entry here. `below` is drawn under the window and makes
+// the page a readout; `inside` is drawn in the window of a panorama page.
+const FEATURES = { ranking: { below: ranking }, gallery: { inside: gallery } };
+const kindOf = (t) => (t.status !== 'soon' && t.url && FEATURES[t.feature?.kind]) || {};
+
+function below(f, b, draw) {
   const title = say(f.title);
   return `<div class="topic-feature" data-kind="${esc(f.kind)}">
       ${title ? `<h4 class="feature-head"${anim('wipe', b - 60, 300)}><i aria-hidden="true">//</i>${esc(title)}</h4>` : ''}
@@ -138,7 +152,7 @@ function feature(f, b) {
     </div>`;
 }
 
-function card(t, i) {
+function card(t, i, all) {
   const soon = t.status === 'soon' || !t.url;
   const draft = !soon && t.status !== 'online';
   const name = en ? t.name_en || t.name : t.name;
@@ -147,33 +161,45 @@ function card(t, i) {
   const accent = safeColour(t.accent);
   const stats = soon || !Array.isArray(t.stats) ? [] : t.stats;
   const b = PAGE(i);
-  const block = soon ? '' : feature(t.feature, b + 340);
+  const kind = kindOf(t);
   const about = say(t.about);
+  const notice = soon ? '' : say(t.feature?.notice);
+  // two pages of one layout side by side share their rows, so their windows, rows and buttons line up;
+  // the last page of an odd number has the whole width
+  const beside = all[i ^ 1];
+  const lined = beside && !!kindOf(beside).below === !!kind.below;
+  const cls = ['topic', soon ? 'is-soon' : 'is-open', kind.below ? 'is-readout' : 'is-panorama', lined ? 'is-lined' : '', beside ? '' : 'is-alone'];
   const stat = (s) => `<div><dt>${esc(say(s.label))}</dt><dd>${esc(shown(s.value))}</dd></div>`;
   const style = [accent ? `--topic:${accent}` : '', `--dl-tab:${at(b)}`].filter(Boolean).join(';');
-  return `<li class="topic ${soon ? 'is-soon' : 'is-open'}${draft ? ' is-draft' : ''}${block ? ' has-feature' : ''}" data-id="${esc(t.id)}" style="${style}">
+  return `<li class="${cls.filter(Boolean).join(' ')}" data-id="${esc(t.id)}" style="${style}">
     <div class="topic-id"${anim('wipe', b + 60, 380)}>
-      <p class="topic-tag"><span class="topic-no">No.${pad2(i + 1)}</span>${other ? `<span class="topic-eyebrow" lang="${en ? 'zh-CN' : 'en'}"><i aria-hidden="true">//</i>${esc(other)}</span>` : ''}</p>
+      <p class="topic-tag"><span class="topic-no">No.${pad2(i + 1)}</span>${other ? `<span class="topic-eyebrow" lang="${en ? 'zh-CN' : 'en'}"><i aria-hidden="true">//</i>${esc(other)}</span>` : ''}${soon ? `<span class="topic-mark">${esc(T.soon)}</span>` : ''}</p>
       <h3 class="topic-name">${soon ? esc(name) : `<a class="topic-link" href="${esc(safeUrl(href))}">${esc(name)}</a>`}</h3>
-      ${soon ? `<p class="topic-mark">${esc(T.soon)}</p>` : ''}
-      ${draft ? `<p class="topic-draft"><b>${esc(T.draft)}</b>${esc(T.draftNote)}</p>` : ''}
       ${about ? `<p class="topic-about">${esc(about)}</p>` : ''}
     </div>
-    <div class="topic-window" aria-hidden="true"><svg class="win" focusable="false"></svg></div>
     ${stats.length ? `<dl class="topic-stats"${anim('wipe', b + 140, 380)}>${stats.map(stat).join('')}</dl>` : ''}
-    ${block}
-    ${soon ? '' : `<p class="topic-foot"${anim('wipe', b + 480, 320)}><span class="topic-date">${t.updated ? esc(fill(T.updated, { date: dots(t.updated) })) : ''}</span><span class="topic-go" aria-hidden="true">${esc(T.open)}<svg viewBox="0 0 18 12"><path d="M0 6H16M11 1L16 6L11 11"/></svg></span></p>`}
+    <div class="topic-window">${kind.inside ? kind.inside(t.feature, b) : ''}<svg class="win" aria-hidden="true" focusable="false"></svg></div>
+    ${kind.below ? below(t.feature, b + 340, kind.below) : ''}
+    ${soon ? '' : `<div class="topic-foot"${anim('wipe', b + 480, 320)}>
+      <div class="topic-notes">
+        ${notice ? `<p class="topic-notice">${esc(notice)}</p>` : ''}
+        ${t.updated || draft ? `<p class="topic-date">${t.updated ? esc(fill(T.updated, { date: dots(t.updated) })) : ''}${draft ? `<span class="topic-draft"><b>${esc(T.draft)}</b>${esc(T.draftNote)}</span>` : ''}</p>` : ''}
+      </div>
+      <span class="topic-go" aria-hidden="true">${esc(T.open)}<svg viewBox="0 0 18 12"><path d="M0 6H16M11 1L16 6L11 11"/></svg></span>
+    </div>`}
   </li>`;
 }
 
 // ---------- the windows: frame, grid, constellation ----------
 
-// Figures relative to their brightest star (the tail, at 0,0): x in window widths (drawn to the left, mirrored
-// when there is more room on the right), y in window heights upwards. Edges join star indexes.
+// Figures relative to their brightest star (at 0,0): x in window widths (drawn to the left, mirrored when there is
+// more room on the right), y in window heights upwards, then the magnitude. Edges join star indexes. Pages take
+// them in turn, so no two neighbours share one.
 const FIGURES = [
-  { stars: [[0, 0, 1], [-0.12, -0.3, 2], [-0.36, -0.22, 3], [-0.5, -0.52, 2], [-0.24, -0.62, 3], [-0.06, -0.72, 2]], edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 1], [4, 5]] },
-  { stars: [[0, 0, 1], [-0.2, -0.24, 2], [-0.44, -0.12, 3], [-0.56, -0.44, 2], [-0.3, -0.58, 2], [-0.08, -0.66, 3]], edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 1], [4, 5]] },
-  { stars: [[0, 0, 1], [-0.16, -0.36, 2], [-0.42, -0.3, 3], [-0.52, -0.62, 2], [-0.22, -0.7, 3], [0.04, -0.56, 2]], edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 1]] },
+  { stars: [[0, 0, 1], [-0.12, -0.28, 2], [-0.36, -0.2, 3], [-0.5, -0.5, 2], [-0.24, -0.6, 2], [-0.06, -0.72, 3], [-0.64, -0.62, 3], [-0.42, -0.02, 3]], edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 1], [4, 5], [3, 6], [2, 7]] },
+  { stars: [[0, 0, 1], [-0.13, -0.2, 3], [-0.27, -0.38, 2], [-0.43, -0.58, 2], [-0.1, -0.52, 3], [-0.47, -0.22, 2], [-0.58, -0.74, 3], [-0.02, -0.66, 2], [-0.6, -0.1, 3]], edges: [[0, 1], [1, 2], [2, 3], [2, 4], [2, 5], [3, 6], [4, 7], [5, 8]] },
+  { stars: [[0, 0, 1], [-0.14, -0.34, 2], [-0.3, -0.1, 3], [-0.44, -0.42, 2], [-0.6, -0.2, 3], [-0.2, -0.66, 3], [-0.46, -0.74, 2]], edges: [[0, 1], [1, 2], [2, 3], [3, 4], [1, 5], [5, 6], [6, 3]] },
+  { stars: [[0, 0, 1], [-0.1, -0.33, 3], [-0.2, -0.38, 2], [-0.3, -0.43, 3], [-0.02, -0.7, 2], [-0.44, -0.74, 2], [-0.42, -0.08, 2], [-0.25, -0.84, 3]], edges: [[0, 1], [1, 2], [2, 3], [1, 4], [3, 5], [4, 7], [7, 5], [3, 6]] },
 ];
 const MAG = { 1: 8, 2: 5.2, 3: 3.7 };
 const INSET = 16; // nothing drawn closer than this to the frame
@@ -229,22 +255,25 @@ function revealMask(svg, W, H) {
   return { url: `url(#${id})`, add };
 }
 
-/** the frame, its ticks and labels, and an even grid inside; returns the grid pitch */
-function frame(svg, W, H, rand, { pitch, dashed, b }) {
-  const cols = Math.max(2, Math.round(W / pitch));
+/** the frame, its ticks and labels, and an even grid inside: `cols` columns, square cells unless `stepY` is given,
+ *  counted from the bottom; a longer tick every `major` columns; returns the size of a cell */
+function frame(svg, W, H, rand, { cols, stepY, major = 5, grid: lined = true, dashed, b }) {
   const step = W / cols;
-  const grid = el('g', {}, 'grid');
-  for (let k = 1; k < cols; k++) grid.append(el('path', { d: `M${r1(k * step)} 0V${r1(H)}` }));
+  const dy = stepY ?? step;
   const rows = [];
-  for (let y = H - step; y > step * 0.5; y -= step) rows.push(y);
-  rows.forEach((y) => grid.append(el('path', { d: `M0 ${r1(y)}H${r1(W)}` })));
-  svg.append(timed(grid, 'wipe', b + 200, 360));
+  for (let y = H - dy; y > dy * 0.5; y -= dy) rows.push(y);
+  if (lined) {
+    const grid = el('g', {}, 'grid');
+    for (let k = 1; k < cols; k++) grid.append(el('path', { d: `M${r1(k * step)} 0V${r1(H)}` }));
+    rows.forEach((y) => grid.append(el('path', { d: `M0 ${r1(y)}H${r1(W)}` })));
+    svg.append(timed(grid, 'wipe', b + 200, 360));
+  }
 
-  // ticks outside the frame on all four edges, longer every fifth on top and bottom
+  // ticks outside the frame on all four edges, the longer ones on top and bottom
   const ticks = el('g', {}, 'ticks');
   for (let k = 0; k <= cols; k++) {
     const x = r1(k * step);
-    const len = k % 5 === 0 ? 7 : 4;
+    const len = k % major === 0 ? 7 : 4;
     ticks.append(el('path', { d: `M${x} 0V${-len}M${x} ${r1(H)}V${r1(H + len)}` }));
   }
   rows.forEach((y) => ticks.append(el('path', { d: `M0 ${r1(y)}H-4M${r1(W)} ${r1(y)}H${r1(W + 4)}` })));
@@ -254,14 +283,15 @@ function frame(svg, W, H, rand, { pitch, dashed, b }) {
   const h0 = Math.floor(rand() * 20);
   const d0 = (Math.floor(rand() * 7) - 3) * 10;
   const labels = el('g', {}, 'coord');
-  const nRa = cols >= 8 ? 3 : 2;
+  const nRa = W >= 420 ? 5 : cols >= 8 ? 3 : 2;
   const ra = Array.from({ length: nRa }, (_, j) => Math.round((cols * (j + 1)) / (nRa + 1)));
   ra.forEach((k, n) => {
     const t = el('text', { x: r1(k * step), y: -12, 'text-anchor': 'middle' });
     t.textContent = `${pad2((h0 + ra.length - 1 - n) % 24)}h`;
     labels.append(t);
   });
-  [rows[1], rows[3]].filter(Boolean).forEach((y, n) => {
+  const dec = rows.length > 3 ? [rows[1], rows[3]] : rows.slice(0, 2);
+  dec.forEach((y, n) => {
     const t = el('text', { x: r1(W + 9), y: r1(y + 3.5) });
     const d = d0 + (n + 1) * 10;
     t.textContent = `${d > 0 ? '+' : d < 0 ? '−' : ''}${Math.abs(d)}°`;
@@ -277,7 +307,76 @@ function frame(svg, W, H, rand, { pitch, dashed, b }) {
   } else {
     svg.append(timed(el('path', { d: box }, 'frame'), 'draw', b, 360));
   }
-  return step;
+  return { step, dy };
+}
+
+/** the constellation's territory, the way an atlas draws it: the grid cells its lines pass through (and whatever
+ *  they enclose), as one stepped area with a dashed boundary */
+function territory(W, H, step, segments) {
+  const cols = Math.round(W / step);
+  const rows = Math.ceil(H / step - 0.02);
+  const key = (c, r) => c * 1000 + r; // r counts from the bottom, like the grid
+  const inside = new Set();
+  const reach = step * 0.55;
+  for (const [p, q] of segments) {
+    const n = Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) / (step / 4)));
+    for (let k = 0; k <= n; k++) {
+      for (const [ox, oy] of [[0, 0], [reach, 0], [-reach, 0], [0, reach], [0, -reach], [reach * 0.7, reach * 0.7], [-reach * 0.7, reach * 0.7], [reach * 0.7, -reach * 0.7], [-reach * 0.7, -reach * 0.7]]) {
+        const c = Math.floor((p.x + ((q.x - p.x) * k) / n + ox) / step);
+        const r = Math.floor((H - (p.y + ((q.y - p.y) * k) / n + oy)) / step);
+        if (c >= 0 && c < cols && r >= 0 && r < rows) inside.add(key(c, r));
+      }
+    }
+  }
+  // whatever can't be reached from outside the window belongs to it as well
+  const out = new Set();
+  const walk = [[-1, -1]];
+  while (walk.length) {
+    const [c, r] = walk.pop();
+    if (c < -1 || r < -1 || c > cols || r > rows || inside.has(key(c, r)) || out.has(key(c, r))) continue;
+    out.add(key(c, r));
+    walk.push([c + 1, r], [c - 1, r], [c, r + 1], [c, r - 1]);
+  }
+  const owned = (c, r) => c >= 0 && r >= 0 && c < cols && r < rows && !out.has(key(c, r));
+  const X = (c) => r1(c * step);
+  const Y = (r) => r1(Math.max(0, H - r * step));
+  let area = '';
+  let edge = '';
+  for (let c = 0; c < cols; c++) {
+    for (let r = 0; r < rows; r++) {
+      if (!owned(c, r)) continue;
+      area += `M${X(c)} ${Y(r)}H${X(c + 1)}V${Y(r + 1)}H${X(c)}Z`;
+      // the window's own frame already closes the area where it meets the edge
+      if (c > 0 && !owned(c - 1, r)) edge += `M${X(c)} ${Y(r)}V${Y(r + 1)}`;
+      if (c < cols - 1 && !owned(c + 1, r)) edge += `M${X(c + 1)} ${Y(r)}V${Y(r + 1)}`;
+      if (r > 0 && !owned(c, r - 1)) edge += `M${X(c)} ${Y(r)}H${X(c + 1)}`;
+      if (r < rows - 1 && !owned(c, r + 1)) edge += `M${X(c)} ${Y(r + 1)}H${X(c + 1)}`;
+    }
+  }
+  return { area, edge };
+}
+
+const GAP = 6; // between the plates on a wall, and from the frame to them
+/** hang the wall: as many whole rows of plates as fill the window, each as close to 16:9 as it can be, none too
+ *  small to read; the rest stay hidden */
+function hangWall(wall, W, H) {
+  const shots = [...wall.children];
+  let best = null;
+  for (let cols = 1; cols <= 6; cols++) {
+    for (let rows = 1; rows <= 6; rows++) {
+      if (cols * rows > shots.length) continue;
+      const w = (W - GAP * (cols + 1)) / cols;
+      const h = (H - GAP * (rows + 1)) / rows;
+      if (w <= 0 || h <= 0) continue;
+      const cost = Math.abs(Math.log(w / h / (16 / 9))) * 2 + Math.abs(Math.log(w / 190));
+      if (!best || cost < best.cost) best = { cost, cols, rows };
+    }
+  }
+  const { cols, rows } = best ?? { cols: 1, rows: 1 };
+  wall.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+  wall.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
+  shots.forEach((s, k) => (s.hidden = k >= cols * rows));
+  return { cols, rows };
 }
 
 /** lay a figure out inside the window with its brightest star at (tx, ty) */
@@ -308,11 +407,28 @@ function drawWindow(li, i) {
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   const soon = li.classList.contains('is-soon');
   const rand = seeded(li.dataset.id || i);
-  const fig = FIGURES[Math.floor(rand() * FIGURES.length)];
   const b = PAGE(i);
+
+  // a wall of works: the frame's divisions are the wall's, with a star wherever four plates meet
+  const wall = win.querySelector('.wall');
+  if (wall) {
+    const { cols, rows } = hangWall(wall, W, H);
+    frame(svg, W, H, rand, { cols: cols * 4, stepY: H / rows / 2, major: 4, grid: false, b });
+    const pins = el('g', {});
+    const px = (W - GAP) / cols;
+    const py = (H - GAP) / rows;
+    for (let c = 1; c < cols; c++) {
+      for (let r = 1; r < rows; r++) pins.append(el('path', { d: star(c * px + GAP / 2, r * py + GAP / 2, 9, 0.34) }, 'pin'));
+    }
+    svg.append(timed(pins, 'light', b + 700, 200));
+    return;
+  }
+
+  const fig = FIGURES[i % FIGURES.length];
   const rows = [...li.querySelectorAll('.rank-row')].slice(0, 3);
-  // with a ranking, the window's width is the readout's scale: one grid column per tenth of it
-  frame(svg, W, H, rand, { pitch: rows.length ? W / 10 : 34, dashed: soon, b });
+  // with a ranking, the window's width is the readout's scale: one grid column per tenth of it (per twentieth when wide)
+  const tenths = W > 480 ? 20 : 10;
+  const { step } = frame(svg, W, H, rand, rows.length ? { cols: tenths, major: tenths / 2, b } : { cols: Math.max(2, Math.round(W / 34)), dashed: soon, b });
 
   const lines = el('g', {});
   const marks = el('g', {});
@@ -320,9 +436,10 @@ function drawWindow(li, i) {
 
   // the brightest star stands right above the first ranked star, so one straight leader joins them
   const first = rows[0];
-  const v = first ? Number(first.style.getPropertyValue('--v')) || 0 : soon ? 0.72 : 0.6;
-  const tx = Math.min(W - INSET - 6, Math.max(INSET + 6, v * W));
-  const stars = place(fig, tx, H * (soon ? 0.7 : 0.8), W, H);
+  const v = first ? Number(first.style.getPropertyValue('--v')) || 0 : soon ? 0.68 : 0.6;
+  const edge = first ? 9 : INSET + 6; // above a score it may stand close to the frame, so that the leader is upright
+  const tx = Math.min(W - edge, Math.max(edge, v * W));
+  const stars = place(fig, tx, H * 0.8, W, H);
 
   // draw order: outwards from the brightest star, star by star
   const depth = stars.map(() => Infinity);
@@ -348,6 +465,9 @@ function drawWindow(li, i) {
   }
 
   if (!soon) {
+    const land = territory(W, H, step, fig.edges.map(([a, c]) => [stars[a], stars[c]]));
+    lines.append(timed(el('path', { d: land.area }, 'land'), 'light', F + 120, 420));
+    lines.append(timed(el('path', { d: land.edge }, 'land-edge'), 'light', F + 260, 420));
     for (const [a, c] of fig.edges) {
       const [u, w] = depth[a] <= depth[c] ? [a, c] : [c, a];
       lines.append(timed(el('path', { d: pathOf(segment(stars[u], stars[w], stars[u].r + 4, stars[w].r + 4)) }, 'ln'), 'draw', F + depth[u] * STEP, DU));
@@ -369,10 +489,19 @@ function drawWindow(li, i) {
   }
 
   // still being surveyed: hollow stars, construction lines in starlight cyan (some stopped half way with a
-  // pencil tick), and a protractor laid in the window's lower left corner
+  // pencil tick), sight lines through the brightest star out to the frame, a radius struck round it, and a
+  // protractor laid in the window's lower left corner
   const reveal = revealMask(svg, W, H);
   const dashed = el('g', { mask: reveal.url });
   lines.append(dashed);
+  const eye = stars[0];
+  const span = Math.min(H * 0.52, W * 0.3);
+  const sight = el('g', {}, 'sight');
+  sight.append(el('path', { d: `M0 ${r1(eye.y)}H${r1(eye.x - 14)}M${r1(eye.x + 14)} ${r1(eye.y)}H${r1(W)}M${r1(eye.x)} 0V${r1(eye.y - 14)}M${r1(eye.x)} ${r1(eye.y + 14)}V${r1(H)}` }));
+  lines.append(timed(sight, 'wipe', b + 380, 420));
+  const from = { x: eye.x + span * Math.cos(-0.12), y: eye.y + span * Math.sin(-0.12) };
+  const to = { x: eye.x + span * Math.cos(-1.15), y: eye.y + span * Math.sin(-1.15) };
+  if (from.x < W - 4 && to.y > 4) lines.append(timed(el('path', { d: `M${r1(from.x)} ${r1(from.y)}A${r1(span)} ${r1(span)} 0 0 0 ${r1(to.x)} ${r1(to.y)}` }, 'arc'), 'draw', b + 620, 300));
   fig.edges.forEach(([a, c], k) => {
     const [u, w] = depth[a] <= depth[c] ? [a, c] : [c, a];
     const part = k % 3 === 1 ? 0.4 + rand() * 0.25 : 1;
@@ -403,7 +532,8 @@ function drawWindow(li, i) {
   loose.forEach((p, k) => marks.append(timed(el('path', { d: star(p.x, p.y, 2, 0.44) }, 'cs faint'), 'light', F + 60 + k * 38, 140)));
 }
 
-/** the plate: its edge (the top one is the ruler) and a binding line between neighbouring pages */
+/** the plate: its edge (the top one is the ruler), a binding line between neighbouring pages, and a star where
+ *  the lines cross */
 function drawPlate() {
   const plate = document.querySelector('.plate');
   const svg = plate?.querySelector('.plate-sky');
@@ -416,6 +546,7 @@ function drawPlate() {
   svg.append(el('path', { d: `M${W - 0.5} 0V${H - cut}L${W - cut} ${H - 0.5}H0.5V0` }, 'edge'));
 
   const pages = [...plate.querySelectorAll('.topic')];
+  const crossings = new Map();
   pages.forEach((li, k) => {
     if (!k) return;
     const side = Math.abs(pages[k - 1].offsetTop - li.offsetTop) < 2;
@@ -429,11 +560,14 @@ function drawPlate() {
     const n = 6;
     for (let j = 1; j < n; j++) {
       const p = side ? { x, y: y + 24 + ((len - 48) * j) / n } : { x: 24 + ((W - 48) * j) / n, y };
+      if (!side && Math.abs(p.x - W / 2) < 12) continue;
       marks.append(el('path', { d: side ? `M${p.x - 4} ${r1(p.y)}H${p.x + 4}` : `M${r1(p.x)} ${p.y - 4}V${p.y + 4}` }));
     }
     bind.append(timed(marks, 'light', PLATE + 520, 160));
     svg.append(bind);
+    if (side) for (const end of [y, y + len]) if (end > 2 && end < H - 2) crossings.set(end, x);
   });
+  for (const [y, x] of crossings) svg.append(timed(el('path', { d: star(x, y, 9, 0.34) }, 'crossing'), 'light', PLATE + 560, 200));
   pages.forEach(drawWindow);
 }
 
