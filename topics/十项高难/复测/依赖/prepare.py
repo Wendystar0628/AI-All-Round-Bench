@@ -127,7 +127,7 @@ def prepare(args):
             return
         try:
             result = module.restore(retest.TOPIC, args)
-            if key == "software" and local:
+            if key == "software" and (local or result):
                 if set(result or {}) != set(systems.QEMU_ALIASES):
                     raise ValueError("未返回本机 QEMU 两份构建凭据")
                 for name, spec in result.items():
@@ -135,7 +135,6 @@ def prepare(args):
                     if not dst.exists() and not args.check:
                         assets.install(Path(spec["path"]), dst, spec)
                     assets.verify(dst, spec)
-                print("仅限本机新卷。请用同一个 --local-baselines 目录制卷并独立生成评分盘。")
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, BadZipFile) as exc:
             problems.append(key)
             print(f"{key} 随卷依赖未完成。{exc}", file=sys.stderr)
@@ -156,6 +155,9 @@ def prepare(args):
         if any("/novapod/" in name for name in errors):
             print("NovaPod 原站曾返回 404。请使用有权访问的 --source-dir 或 --mirror。", file=sys.stderr)
         raise ValueError("已有文件均保留。按《外部文件准备》核对来源和工具链后重试。")
+    if "software" in keys and not args.answer_only:
+        print("系统优化随卷检查不含评分盘。按 依赖/linux/本机新卷.md 在独立评分机生成并核验评分盘，"
+              "沿用原卷全部计分目标，同批仅建一次。")
     print("所选范围的随卷依赖检查完成。专用运行环境仍需按分题说明验收。")
 
 

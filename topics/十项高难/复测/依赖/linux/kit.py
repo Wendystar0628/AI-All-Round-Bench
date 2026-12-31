@@ -51,6 +51,38 @@ def original(name):
     return f"{ROOT}/{BASE if name == 'task.md' else name}"
 
 
+def default_baselines(topic):
+    """在检出目录旁保存基准，Windows 和挂载同一检出的 WSL 使用相同路径。"""
+    repo = Path(topic).resolve().parents[1]
+    return repo.with_name(repo.name + "-retest") / "software-baselines"
+
+
+def installed_baselines(topic, folder=None):
+    if folder is not None:
+        return _location(topic, folder)
+    default = default_baselines(topic)
+    return _location(topic, default) if os.path.lexists(default) else None
+
+
+def preparation_folder(topic, args):
+    explicit = getattr(args, "local_baselines", None)
+    if getattr(args, "try_qemu_build", False):
+        if explicit is not None:
+            raise ValueError("显式基准目录与原件试编不能同时使用")
+        return None
+    folder = installed_baselines(topic, explicit)
+    if folder is not None or args.check:
+        return folder
+    # 已安装或离线提供的整套发行原件仍须精确核验。遇到残缺或冲突不得覆盖。
+    if any(assets.target(topic, original(k)).exists() for k in QEMU_ALIASES):
+        return None
+    if args.source_dir:
+        files = manifest()["files"]
+        if all(local(args, k, files[k]) is not None for k in QEMU_ALIASES):
+            return None
+    return default_baselines(topic)
+
+
 def local(args, name, spec):
     """同版专题目录、已展开的 paper 目录或独立文件。两个同名的模拟器另备独立别名。"""
     if args.source_dir:
@@ -290,11 +322,7 @@ def build_local(topic: Path, folder: Path, distro="Ubuntu") -> dict:
 def restore(topic: Path, args) -> dict | None:
     data = manifest()
     files = data["files"]
-    folder = getattr(args, "local_baselines", None)
-    if folder is not None:
-        folder = _location(topic, folder)
-        if getattr(args, "try_qemu_build", False):
-            raise ValueError("本地基准模式与原版试编不能同时使用")
+    folder = preparation_folder(topic, args)
     derived = defaultdict(list)
     pending = set()
     errors = []
@@ -358,9 +386,8 @@ def restore(topic: Path, args) -> dict | None:
             if mode in pending:
                 if mode != "array" and not getattr(args, "try_qemu_build", False):
                     key = BUILDS[mode][0]
-                    errors.append(f"缺少 {key}。用 --source-dir 指向获准的同版专题或 paper 目录，"
-                                  f"也可提供单独的 {QEMU_ALIASES[key]}。尝试自行构建需显式加 "
-                                  "--try-qemu-build，重编结果未必与原件一致。")
+                    errors.append(f"缺少 {key}。当前工程只有部分基准。请在干净检出中执行 "
+                                  "prepare.py --task software，自动编译并登记两份 QEMU。")
                     continue
                 try:
                     compile_kit(mode, topic, files, args)
@@ -375,7 +402,7 @@ def restore(topic: Path, args) -> dict | None:
             result = load_local(topic, folder)
         else:
             result = build_local(topic, folder, args.distro)
-        print(f"已核对 91 项原版材料及两份本地基准。仅适用于该本地卷。{folder}")
+        print(f"已核对 91 项随卷材料及两份本机基准。构建记录位于 {folder}")
         return result
     print("系统优化公开卷 93 项路径、大小和 SHA-256 均与原版一致。")
 

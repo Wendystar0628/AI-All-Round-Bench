@@ -84,12 +84,16 @@ def info(task, local_baselines=None):
     external = external_files(task["key"])
     from 依赖.inventory import check_materials
     variant = None
-    if task["key"] == "software" and local_baselines:
+    if task["key"] == "software":
         from 依赖.linux import kit
-        folder = Path(local_baselines).resolve(strict=True)
-        entries = kit.load_local(TOPIC, folder)
-        require(set(entries) == set(kit.QEMU_ALIASES), "缺少本机构建记录")
-        variant = {"folder": str(folder), "sha256": {k: v["sha256"] for k, v in entries.items()}}
+        try:
+            folder = kit.installed_baselines(TOPIC, local_baselines)
+            if folder is not None:
+                entries = kit.load_local(TOPIC, folder)
+                require(set(entries) == set(kit.QEMU_ALIASES), "缺少本机构建记录")
+                variant = {"folder": str(folder), "sha256": {k: v["sha256"] for k, v in entries.items()}}
+        except (KeyError, OSError, ValueError) as exc:
+            external["answer"].append(f"请先核对系统优化本机基准。{exc}")
     check_materials(TOPIC, task["key"], external, variant and variant["sha256"])
     missing = external["answer"]
     if not paper.is_file():
@@ -107,7 +111,8 @@ def info(task, local_baselines=None):
         meta["grading_missing"].append(guide.relative_to(ROOT).as_posix())
     if variant:
         meta["local_baselines"] = variant
-        print("系统优化使用本机新卷。按本机基准独立制盘，不能将所得分数当作原版成绩。")
+    if task["key"] == "software":
+        print("系统优化默认由复测方自建评分盘，沿用原卷计分目标。同批答卷共用一套盘，见 依赖/linux/本机新卷.md。")
     if task["key"] == "spatial":
         registration = guide.parent / "platform" / "registration.json"
         if registration.is_file():
@@ -438,7 +443,7 @@ def fetch_options(parser):
 
 def local_option(parser):
     parser.add_argument("--local-baselines", type=Path,
-                        help="仅系统优化本机新卷使用。指定独立目录保存两份本机基准和构建记录")
+                        help="自定义系统优化基准目录。默认保存在仓库旁的 <仓库名>-retest/software-baselines")
 
 
 def automatic(args):
@@ -479,6 +484,7 @@ def main():
     auto.add_argument("--product-timings", type=Path, help="可选的独立交付物分段测量记录")
     auto.add_argument("--time-evidence", type=Path, help="可选的参考机作答等待区间记录")
     fetch_options(auto)
+    local_option(auto)
     auto.set_defaults(check=False, answer_only=False, try_qemu_build=False)
     verify = sub.add_parser("verify", help="核对本机校准副本，默认不启动对局")
     verify.add_argument("--run", type=Path, required=True, help="已生成的校准卷目录")

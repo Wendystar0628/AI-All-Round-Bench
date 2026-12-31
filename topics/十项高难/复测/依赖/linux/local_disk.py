@@ -53,6 +53,7 @@ def check_generators():
 
 def public_identity(folder):
     files = kit.manifest()["files"].copy()
+    folder = kit.installed_baselines(TOPIC, folder)
     if folder:
         files.update(kit.load_local(TOPIC, folder))
     for name, spec in files.items():
@@ -140,9 +141,11 @@ def finish(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("build", "prepare", "finish", "check", "_generate"))
-    parser.add_argument("--root", required=True, type=Path)
-    parser.add_argument("--inputs", type=Path, help="已核验的制题原料目录")
-    parser.add_argument("--local-baselines", type=Path, help="自行编译的两份 QEMU 与构建记录所在目录")
+    parser.add_argument("--root", default=Path("/var/tmp/oneshot-local-paper-01"), type=Path,
+                        help="本机评分盘目录，默认 /var/tmp/oneshot-local-paper-01")
+    parser.add_argument("--inputs", type=Path, default=Path("/var/tmp/oneshot-local-inputs"),
+                        help="制题原料目录，默认 /var/tmp/oneshot-local-inputs")
+    parser.add_argument("--local-baselines", type=Path, help="自定义基准目录，默认沿用准备工具的目录")
     parser.add_argument("--step", choices=("paper", "array", "qemu"), help=argparse.SUPPRESS)
     args = parser.parse_args()
     os.umask(0o077)
@@ -153,14 +156,17 @@ def main():
         return generate(root, args.inputs, args.step)
     with Path("/run/lock/extreme-opt.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.action == "build" and (root / "aa/frozen.json").is_file():
+            print("已存在冻结配置，核对并复用本机评分盘。")
+            args.action = "check"
         if args.action in ("build", "prepare"):
-            check(args.inputs is not None, "请指定 --inputs")
             prepare(root, args.inputs, args.local_baselines)
         prepared(root, args.local_baselines)
         if args.action in ("build", "finish"):
             finish(root)
         elif args.action == "check":
-            freeze.verify(root / "aa/frozen.json", root / "paper")
+            config = freeze.verify(root / "aa/frozen.json", root / "paper")
+            check(config.get("mode") == "local-published", "本机卷必须使用公开计分目标")
             print("本机新卷和标尺已通过核对。", root)
         else:
             print("已制卷和重放，尚需 finish 标定。", root)

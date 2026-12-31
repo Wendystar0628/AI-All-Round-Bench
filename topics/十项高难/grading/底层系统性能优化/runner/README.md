@@ -1,6 +1,6 @@
 # 隔离执行器
 
-整卷用 [grade.py](../grade.py)。以下命令仅供验证执行环境，从私有评分目录运行。宿主为 x86-64 WSL2 Ubuntu 26.04，使用系统 Python、GCC、systemd、cgroup v2、overlayfs、loop 和带用户配额的 ext4。用 Linux root 启动可信裁判，勿在答卷目录加载裁判模块或直接执行答卷。
+整卷按[操作说明](../操作说明.md)核对本机评分盘，再用 [grade.py](../grade.py) 运行。以下命令仅供验证执行环境，从私有评分目录运行。宿主为 x86-64 WSL2 Ubuntu 26.04，使用系统 Python、GCC、systemd、cgroup v2、overlayfs、loop 和带用户配额的 ext4。用 Linux root 启动可信裁判，勿在答卷目录加载裁判模块或直接执行答卷。
 
 ```bash
 python3 -B -m unittest discover -s tests -p 'test_runner.py' -v

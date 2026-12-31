@@ -242,7 +242,7 @@ def calibrate(args):
     for key in keys:
         task = catalog[key]
         print(f"准备 {key} 的校准记录", flush=True)
-        row = machine.plan(hw, task) | api.info(task) | {"key": key}
+        row = machine.plan(hw, task) | api.info(task, getattr(args, "local_baselines", None)) | {"key": key}
         row["custom_reference"] = not matches_cpu_source(ref_machine)
         plan["tasks"][key] = row
         if row["blocked"] or row["missing"]:
