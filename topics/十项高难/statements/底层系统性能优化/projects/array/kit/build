@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+clean=0
+for arg in "$@"; do
+    case "$arg" in
+        --clean) clean=1 ;;
+        --release) ;;  # The default build already uses Release.
+        -h|--help) echo "usage: ./kit/build [--clean] [--release]"; exit 0 ;;
+        *) echo "unknown option: $arg (use --help)" >&2; exit 2 ;;
+    esac
+done
+export KIT_DIR="$PWD/kit" BUILD_DIR="$PWD/build" OUT="$PWD/out"
+export PATH="$KIT_DIR/bin:$PATH"
+if ((clean)); then
+    [[ ! -L build && ! -L out ]] || { echo 'build and out must be local directories' >&2; exit 2; }
+    rm -rf -- build out
+fi
+mkdir -p "$BUILD_DIR" "$OUT"
+cd answer
+exec /bin/bash ./build.sh "$OUT"

@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>双艇竞速 · 回放</title>
+<link rel="icon" href="data:,">
+<style>
+:root{
+  --bg:#eef1f5; --panel:#fff; --line:#d8dee7; --text:#1c2533; --sub:#5b6778;
+  --a:#1d5fd6; --a2:#0e8fb8; --b:#d9480f; --b2:#c2255c; --accent:#1c2533;
+  font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);overflow:hidden}
+body{display:flex;flex-direction:column}
+button,select{font:inherit}
+header{display:flex;align-items:center;gap:14px;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+header h1{font-size:17px;margin:0}
+#meta{color:var(--sub);font-size:14px;flex:1}
+.btn{border:1px solid var(--line);background:#f7f9fb;border-radius:8px;padding:5px 12px;cursor:pointer;font-size:14px;color:var(--text)}
+.btn:hover{background:#edf1f6}
+.btn.main{background:var(--accent);border-color:var(--accent);color:#fff;min-width:76px}
+main{flex:1;display:flex;min-height:0}
+#stage{flex:1;position:relative;min-width:0;padding:10px}
+canvas{display:block;width:100%;height:100%;border-radius:12px;background:#fbfcfe}
+#empty{position:absolute;inset:10px;display:flex;align-items:center;justify-content:center;border:2px dashed #b4bfcd;border-radius:12px;background:#fbfcfe;color:var(--sub);text-align:center;line-height:2}
+#empty b{color:var(--text);font-size:20px}
+aside{width:360px;display:flex;flex-direction:column;background:var(--panel);border-left:1px solid var(--line);min-height:0}
+.team{padding:10px 14px;border-bottom:1px solid var(--line)}
+.team h2{font-size:15px;margin:0 0 6px;display:flex;justify-content:space-between}
+.team.a h2{color:var(--a)} .team.b h2{color:var(--b)}
+.timer{height:6px;border-radius:3px;background:#e7ebf1;overflow:hidden;margin-bottom:8px}
+.timer i{display:block;height:100%}
+.team.a .timer i{background:var(--a)} .team.b .timer i{background:var(--b)}
+.timer.low i{background:#c92a2a!important}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+td,th{padding:3px 4px;text-align:right;white-space:nowrap}
+th{color:var(--sub);font-weight:400}
+td:first-child,th:first-child{text-align:left}
+.badge{display:inline-block;width:20px;height:20px;line-height:20px;border-radius:50%;color:#fff;text-align:center;font-size:12px;font-weight:700}
+.note{color:var(--sub);font-size:12px;height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#events{flex:1;overflow:auto;font-size:13px;min-height:80px}
+#events div{display:flex;gap:10px;padding:4px 14px;cursor:pointer;border-bottom:1px solid #f0f3f7}
+#events div:hover{background:#f3f6fa}
+#events div.now{background:#fff4d6}
+#events span{width:34px;text-align:right;color:var(--sub);font-variant-numeric:tabular-nums}
+footer{display:flex;align-items:center;gap:8px;padding:8px 16px;background:var(--panel);border-top:1px solid var(--line);flex-wrap:wrap}
+footer canvas{flex:1;min-width:240px;height:40px;border-radius:6px;cursor:pointer}
+footer label{font-size:13px;display:flex;gap:4px;align-items:center}
+#turn{min-width:92px;text-align:center;font-variant-numeric:tabular-nums;font-size:14px}
+select{border:1px solid var(--line);border-radius:8px;padding:4px;background:#f7f9fb}
+</style>
+</head>
+<body>
+<header>
+  <h1>双艇竞速</h1><div id="meta"></div>
+  <button class="btn" id="open">打开回放</button><input type="file" id="file" accept=".txt" hidden>
+</header>
+<main>
+  <div id="stage"><canvas id="view"></canvas><div id="empty"><div><b>把回放 .txt 拖到这里</b><br>或点右上角“打开回放”</div></div></div>
+  <aside>
+    <div class="team a" id="team0"></div>
+    <div class="team b" id="team1"></div>
+    <div id="events"></div>
+  </aside>
+</main>
+<footer>
+  <button class="btn" id="back" title="左方向键">上一回合</button>
+  <button class="btn main" id="play" title="空格">播放</button>
+  <button class="btn" id="next" title="右方向键">下一回合</button>
+  <select id="speed"><option value="4">0.5 倍</option><option value="8" selected>1 倍</option><option value="16">2 倍</option><option value="32">4 倍</option></select>
+  <span id="turn"></span>
+  <canvas id="chart" title="四艘艇的赛程进度，点按跳转"></canvas>
+  <label><input type="checkbox" id="trail" checked>轨迹</label>
+  <label><input type="checkbox" id="aim" checked>目标线</label>
+</footer>
+<script>
+const $ = id => document.getElementById(id), COLORS = ['#1d5fd6', '#0e8fb8', '#d9480f', '#c2255c'];
+const REASON = {finish: '完赛', timeout: '对方超时计数归零', limit: '满 500 回合，进度领先', fault: '对方程序故障'};
+let game = null, at = 0, playing = false, last = 0;
+
+function parse(text) {
+  const g = {names: ['', ''], cps: [], turns: [], winner: -1};
+  let moves = [], hits = [];
+  for (const line of text.split(/\r?\n/)) {
+    const w = line.trim().split(/\s+/), n = w.slice(1).map(Number);
+    if (w[0] === 'seed') g.seed = w[1];
+    else if (w[0] === 'first' || w[0] === 'second') g.names[w[0] === 'first' ? 0 : 1] = line.slice(w[0].length + 1);
+    else if (w[0] === 'checkpoints') for (let i = 0; i < n.length; i += 2) g.cps.push([n[i], n[i + 1]]);
+    else if (w[0] === 'move') moves[n[0]] = {x: n[1], y: n[2], act: w[4], note: w.slice(5).join(' ')};
+    else if (w[0] === 'hit') hits.push({a: n[0], b: n[1], x: n[2], y: n[3], j: n[4]});
+    else if (w[0] === 'turn') {
+      const pods = [];
+      for (let i = 0; i < 4; i++) {
+        const [x, y, vx, vy, deg, next, shield, boosted] = n.slice(3 + i * 8, 11 + i * 8);
+        pods.push({x, y, vx, vy, deg, next, shield, boosted});
+      }
+      g.turns.push({timer: [n[1], n[2]], pods, moves, hits});
+      moves = []; hits = [];
+    } else if (w[0] === 'winner') { g.winner = n[0]; g.reason = w[2]; }
+  }
+  if (!g.turns.length || !g.cps.length) throw new Error('不是双艇竞速回放');
+  // 首回合前没有朝向，按第一次的朝向显示。
+  if (g.turns[1]) g.turns[0].pods.forEach((p, i) => p.deg = g.turns[1].pods[i].deg);
+  // 进度 = 已过检查点数 + 当前路段走完的比例。
+  const N = g.cps.length, leg = k => Math.hypot(g.cps[k % N][0] - g.cps[(k + N - 1) % N][0], g.cps[k % N][1] - g.cps[(k + N - 1) % N][1]);
+  g.goal = 3 * N;
+  for (const t of g.turns) for (const p of t.pods) {
+    const c = g.cps[p.next % N], d = Math.max(0, Math.hypot(c[0] - p.x, c[1] - p.y) - 600);
+    p.done = p.next - 1 + Math.max(0, 1 - d / Math.max(1, leg(p.next) - 600));
+  }
+  g.events = [];
+  g.turns.forEach((t, k) => {
+    if (!k) return;
+    t.pods.forEach((p, i) => {
+      const who = ['先手', '后手'][i >> 1] + (i % 2 + 1) + ' 号', was = g.turns[k - 1].pods[i];
+      if (p.next > was.next) g.events.push([k, i, who + ' 穿过检查点 ' + was.next % N + ((p.next - 1) % N === 0 ? '，完成第 ' + (p.next - 1) / N + ' 圈' : '')]);
+      if (p.boosted && !was.boosted) g.events.push([k, i, who + ' 冲刺']);
+    });
+    t.hits.filter(h => h.j >= 600).forEach(h => g.events.push([k, h.a, '重撞，冲量 ' + h.j]));
+  });
+  if (g.winner >= 0) g.events.push([g.turns.length - 1, g.winner * 2, g.names[g.winner] + ' 获胜，' + REASON[g.reason]]);
+  return g;
+}
+
+function load(text) {
+  try { game = parse(text); } catch (e) { $('meta').textContent = e.message; return; }
+  $('empty').style.display = 'none';
+  $('meta').textContent = `${game.names[0]}（先手）对 ${game.names[1]}（后手），种子 ${game.seed}，${game.turns.length - 1} 回合` +
+    (game.winner >= 0 ? `，${game.names[game.winner]} 获胜` : '');
+  $('events').innerHTML = '';
+  game.events.forEach(([k, i, text]) => {
+    const d = document.createElement('div'), s = document.createElement('span');
+    s.textContent = k; d.append(s, text); d.style.color = COLORS[i]; d.onclick = () => seek(k);
+    $('events').append(d);
+  });
+  at = 0; toggle(true);
+}
+
+function size(c) {
+  const r = devicePixelRatio || 1, w = Math.round(c.clientWidth * r), h = Math.round(c.clientHeight * r);
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const x = c.getContext('2d'); x.setTransform(r, 0, 0, r, 0, 0); x.clearRect(0, 0, c.clientWidth, c.clientHeight);
+  return x;
+}
+
+function draw() {
+  const c = $('view'), x = size(c);
+  if (!game) return;
+  const pad = 1300, k = Math.min(c.clientWidth / (16000 + 2 * pad), c.clientHeight / (9000 + 2 * pad));
+  x.translate((c.clientWidth - 16000 * k) / 2, (c.clientHeight - 9000 * k) / 2); x.scale(k, k);
+  const px = 1 / k, i0 = Math.floor(at), f = at - i0, now = game.turns[i0], nxt = game.turns[Math.min(i0 + 1, game.turns.length - 1)];
+  x.strokeStyle = '#e4e9f0'; x.lineWidth = px;
+  x.beginPath();
+  for (let g = 0; g <= 16000; g += 1000) { x.moveTo(g, 0); x.lineTo(g, 9000); }
+  for (let g = 0; g <= 9000; g += 1000) { x.moveTo(0, g); x.lineTo(16000, g); }
+  x.stroke();
+  x.strokeStyle = '#aeb9c7'; x.lineWidth = 1.5 * px; x.strokeRect(0, 0, 16000, 9000);
+  x.setLineDash([180, 140]); x.strokeStyle = '#b9c3d0'; x.lineWidth = 2 * px; x.beginPath();
+  game.cps.forEach((p, i) => i ? x.lineTo(...p) : x.moveTo(...p)); x.closePath(); x.stroke(); x.setLineDash([]);
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  game.cps.forEach((p, i) => {
+    x.beginPath(); x.arc(p[0], p[1], 600, 0, 7); x.fillStyle = '#fff'; x.fill();
+    x.strokeStyle = '#7d8a9c'; x.lineWidth = 2 * px; x.stroke();
+    now.pods.filter(q => q.next % game.cps.length === i).forEach((q, j) => {
+      x.beginPath(); x.arc(p[0], p[1], 600 + 70 * (j + 1), 0, 7); x.strokeStyle = COLORS[now.pods.indexOf(q)]; x.lineWidth = 45; x.stroke();
+    });
+    x.fillStyle = '#4b5768'; x.font = '700 520px system-ui'; x.fillText(i, p[0], p[1] + 30);
+  });
+  const pos = now.pods.map((p, i) => [p.x + (nxt.pods[i].x - p.x) * f, p.y + (nxt.pods[i].y - p.y) * f]);
+  if ($('trail').checked) for (let i = 0; i < 4; i++) {
+    x.strokeStyle = COLORS[i]; x.lineWidth = 60; x.lineCap = 'round';
+    for (let t = Math.max(1, i0 - 45); t <= i0; t++) {
+      const a = game.turns[t - 1].pods[i], b = game.turns[t].pods[i];
+      x.globalAlpha = .5 * (1 - (i0 - t) / 46);
+      x.beginPath(); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); x.stroke();
+    }
+    x.globalAlpha = .5; x.beginPath(); x.moveTo(now.pods[i].x, now.pods[i].y); x.lineTo(...pos[i]); x.stroke(); x.globalAlpha = 1;
+  }
+  for (let i = 0; i < 4; i++) {
+    const p = now.pods[i], q = nxt.pods[i], m = nxt.moves[i], [cx, cy] = pos[i];
+    const turn = ((q.deg - p.deg + 540) % 360) - 180, a = (p.deg + turn * Math.min(1, f * 2)) * Math.PI / 180;
+    if ($('aim').checked && m && nxt !== now) {
+      const d = Math.hypot(m.x - cx, m.y - cy) || 1, s = Math.min(1, 3000 / d);
+      x.strokeStyle = COLORS[i]; x.globalAlpha = .45; x.lineWidth = 2 * px; x.setLineDash([120, 90]);
+      x.beginPath(); x.moveTo(cx, cy); x.lineTo(cx + (m.x - cx) * s, cy + (m.y - cy) * s); x.stroke(); x.setLineDash([]); x.globalAlpha = 1;
+    }
+    const thrust = !m || p.shield > 0 || m.act === 'SHIELD' ? 0 : m.act === 'BOOST' ? 650 : +m.act;
+    x.save(); x.translate(cx, cy); x.rotate(a);
+    if (thrust && nxt !== now) {
+      const len = 250 + thrust * 1.6;
+      x.fillStyle = '#f2a516'; x.beginPath(); x.moveTo(-330, -170); x.lineTo(-330 - len, 0); x.lineTo(-330, 170); x.fill();
+    }
+    x.beginPath(); x.arc(0, 0, 400, 0, 7); x.fillStyle = COLORS[i]; x.fill();
+    x.fillStyle = '#fff'; x.beginPath(); x.moveTo(365, 0); x.lineTo(150, -190); x.lineTo(150, 190); x.fill();
+    x.restore();
+    x.fillStyle = '#fff'; x.font = '700 330px system-ui'; x.fillText(i % 2 + 1, cx - Math.cos(a) * 110, cy - Math.sin(a) * 110 + 20);
+    if (m && m.act === 'SHIELD') { x.beginPath(); x.arc(cx, cy, 480, 0, 7); x.strokeStyle = '#1c2533'; x.lineWidth = 90; x.stroke(); }
+  }
+  if (nxt !== now) for (const h of nxt.hits) {
+    x.globalAlpha = 1 - f; x.strokeStyle = '#c92a2a'; x.lineWidth = 70;
+    x.beginPath(); x.arc(h.x, h.y, 150 + Math.min(900, h.j) * f, 0, 7); x.stroke(); x.globalAlpha = 1;
+  }
+  panel(i0, now, nxt);
+  chart();
+}
+
+let shown = -1;
+function panel(i, now, nxt) {
+  if (shown === i) return;
+  shown = i;
+  $('turn').textContent = `${i} / ${game.turns.length - 1} 回合`;
+  for (let k = 0; k < 2; k++) {
+    const el = $('team' + k), low = now.timer[k] < 30, N = game.cps.length;
+    const rows = [0, 1].map(j => {
+      const id = 2 * k + j, p = now.pods[id], m = nxt.moves[id], lap = Math.min(3, Math.floor((p.next - 1) / N) + 1);
+      return `<tr><td><b class="badge" style="background:${COLORS[id]}">${j + 1}</b></td><td>${lap}/3 圈</td><td>${p.next - 1}/${3 * N}</td>` +
+        `<td>${Math.round(Math.hypot(p.vx, p.vy))}</td><td>${m && nxt !== now ? ({BOOST: '冲刺', SHIELD: '护盾'}[m.act] || m.act) : ''}</td><td>${p.boosted ? '已用' : '可用'}</td></tr>`;
+    }).join('');
+    el.innerHTML = `<h2><span class="name"></span><span>超时计数 ${now.timer[k]}</span></h2><div class="timer${low ? ' low' : ''}"><i style="width:${now.timer[k]}%"></i></div>` +
+      `<table><tr><th>艇</th><th>圈</th><th>过点</th><th>速度</th><th>动作</th><th>冲刺</th></tr>${rows}</table><div class="note"></div>`;
+    el.querySelector('.name').textContent = game.names[k] + (k ? '（后手）' : '（先手）');
+    el.querySelector('.note').textContent = [0, 1].map(j => nxt.moves[2 * k + j]?.note).filter(Boolean).join(' ｜ ');
+  }
+  let cur = null;
+  [...$('events').children].forEach((d, n) => { const on = game.events[n][0] === i; d.classList.toggle('now', on); if (on && !cur) cur = d; });
+  if (cur) $('events').scrollTop = cur.offsetTop - $('events').offsetTop - 80;
+}
+
+function chart() {
+  const c = $('chart'), x = size(c), w = c.clientWidth, h = c.clientHeight, T = game.turns.length - 1 || 1;
+  x.strokeStyle = '#e4e9f0'; x.lineWidth = 1;
+  for (let l = 1; l < 3; l++) { x.beginPath(); x.moveTo(0, h - 3 - (h - 6) * l / 3); x.lineTo(w, h - 3 - (h - 6) * l / 3); x.stroke(); }
+  for (let i = 0; i < 4; i++) {
+    x.strokeStyle = COLORS[i]; x.lineWidth = 1.5; x.beginPath();
+    game.turns.forEach((t, k) => x.lineTo(k / T * w, h - 3 - (h - 6) * t.pods[i].done / game.goal));
+    x.stroke();
+  }
+  x.strokeStyle = '#1c2533'; x.lineWidth = 2; x.beginPath(); x.moveTo(at / T * w, 0); x.lineTo(at / T * w, h); x.stroke();
+}
+
+function seek(t) { if (!game) return; at = Math.max(0, Math.min(game.turns.length - 1, t)); toggle(false); shown = -1; draw(); }
+function toggle(on) { playing = on && !!game; $('play').textContent = playing ? '暂停' : '播放'; last = performance.now(); if (playing) requestAnimationFrame(tick); }
+function tick(t) {
+  if (!playing) return;
+  at += Math.max(0, t - last) / 1000 * $('speed').value; last = t;
+  if (at >= game.turns.length - 1) { at = game.turns.length - 1; toggle(false); }
+  draw();
+  if (playing) requestAnimationFrame(tick);
+}
+$('play').onclick = () => { if (game && at >= game.turns.length - 1) at = 0; toggle(!playing); };
+$('back').onclick = () => seek(Math.ceil(at) - 1);
+$('next').onclick = () => seek(Math.floor(at) + 1);
+$('open').onclick = () => $('file').click();
+$('file').onchange = e => e.target.files[0]?.text().then(load);
+$('trail').onchange = $('aim').onchange = draw;
+$('chart').onclick = e => seek(Math.round(e.offsetX / $('chart').clientWidth * (game?.turns.length - 1)));
+addEventListener('resize', draw);
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); e.dataTransfer.files[0]?.text().then(load); });
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT') return;
+  if (e.key === ' ') { e.preventDefault(); $('play').click(); }
+  if (e.key === 'ArrowLeft') $('back').click();
+  if (e.key === 'ArrowRight') $('next').click();
+});
+</script>
+</body>
+</html>

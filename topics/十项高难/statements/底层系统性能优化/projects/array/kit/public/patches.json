@@ -1,0 +1,22 @@
+{
+  "stage": "U", "type": "I16", "shape": [3, 5, 11, 37, 63],
+  "source": "random",
+  "sessions": [
+    [
+      {"op": "read", "extent": [2, 2, 3, 5, 17], "repeat": 4},
+      {"op": "commit", "repeat": 3, "patches": [
+        {"lo": [0, 1, 3, 10, 6], "hi": [2, 2, 8, 28, 52], "data": "random"},
+        {"lo": [1, 1, 6, 15, 9], "hi": [3, 3, 9, 37, 63], "data": {"pattern": "12 34"}},
+        {"extent": [1, 2, 1, 3, 9], "data": "random"}
+      ]},
+      {"op": "read", "lo": [0, 1, 3, 10, 6], "hi": [3, 3, 9, 37, 63]},
+      {"op": "gather", "count": 64, "repeat": 8, "tail": true}
+    ],
+    [
+      {"op": "gather", "count": 256, "repeat": 4},
+      {"op": "commit", "patches": [
+        {"lo": [2, 4, 10, 36, 62], "hi": [3, 5, 11, 37, 63], "data": {"hex": "ff 7f"}}
+      ]}
+    ]
+  ]
+}

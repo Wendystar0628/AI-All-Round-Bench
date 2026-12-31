@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>围棋 · 棋谱回放</title>
+<style>
+:root{color-scheme:light;--ink:#172d35;--soft:#52656b;--line:#c9d5d5;--action:#1f5f66;--page:#f0f5f4;--wood:#e3b980;--serif:"Source Han Serif SC","Noto Serif CJK SC","Songti SC",SimSun,serif;--sans:"Source Sans 3","Microsoft YaHei UI","PingFang SC",sans-serif;font-family:var(--sans);color:var(--ink);background:var(--page)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh}
+main{max-width:1270px;margin:auto;padding:18px clamp(12px,3vw,44px) 28px}
+header{display:flex;justify-content:space-between;align-items:center;gap:18px;margin:0 0 18px}
+h1,h2,p,dl,dd{margin:0}
+h1{font-family:var(--serif);letter-spacing:.06em;font-size:clamp(25px,3.6vw,42px);line-height:1.3}
+#file-name{font-size:13px;color:var(--soft);overflow-wrap:anywhere;margin-top:4px}
+button,input{font:inherit}
+button{cursor:pointer;color:inherit}
+button:focus-visible,input:focus-visible,summary:focus-visible,.file:focus-within{outline:3px solid #397f94;outline-offset:3px}
+.file{position:relative;display:inline-flex;align-items:center;background:var(--action);color:white;border-radius:5px;white-space:nowrap;padding:10px 15px;font-weight:600;cursor:pointer}
+.file input{opacity:0;position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+#message:empty{display:none}
+#message{background:#f7dfd9;color:#722f22;padding:10px 14px;margin-bottom:12px;overflow-wrap:anywhere}
+.layout{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(245px,.75fr);align-items:start;gap:clamp(16px,3vw,38px)}
+.table{min-width:0;border-radius:9px;overflow:hidden;background:#243d43;color:#f6f8f7}
+.wood{width:100%;aspect-ratio:1;background:var(--wood)}
+canvas{width:100%;height:100%;display:block}
+.controls{padding:12px 17px 14px}
+.playhead{display:flex;align-items:center;gap:14px;margin-bottom:10px}
+#position{min-width:90px;font-size:14px;font-variant-numeric:tabular-nums}
+#scrub{min-width:0;flex:1;accent-color:#93d3ca;cursor:pointer}
+.buttons{display:flex;justify-content:space-between;gap:8px}
+.buttons button{flex:1;background:transparent;border:1px solid #738e91;color:inherit;border-radius:4px;padding:6px 3px;min-height:34px;font-size:14px}
+.buttons button:hover:enabled{background:#38585d}
+button:disabled{opacity:.45;cursor:default}
+aside{display:flex;flex-direction:column;min-width:0}
+.players{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:7px 0 16px;border-bottom:1px solid var(--line)}
+.side{min-width:0}
+.color{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--soft)}
+.stone{display:inline-block;border-radius:50%;width:15px;height:15px;flex:none;background:#242a2e;border:1px solid #1a2326}
+.stone.white{background:#fcfcf5;border-color:#939c9a}
+.player-name{overflow-wrap:anywhere;font-family:var(--serif);font-size:clamp(16px,1.7vw,23px);font-weight:bold;line-height:1.35;margin:5px 0 7px}
+.stats{display:grid;gap:3px;color:var(--soft);font-size:13px;font-variant-numeric:tabular-nums}
+.section{margin:15px 0 0}
+h2,summary{font-size:15px;letter-spacing:.03em;font-weight:650}
+#now{font:600 clamp(18px,2.3vw,27px)/1.4 var(--serif);margin-top:3px}
+.muted{color:var(--soft);font-size:13px;line-height:1.5}
+#comment{margin-top:5px;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}
+details{border-top:1px solid var(--line);padding:11px 0 0;margin:13px 0 0}
+summary{cursor:pointer}
+dl{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;padding-top:8px;font-size:13px;line-height:1.5}
+dt{color:var(--soft)}
+dd{overflow-wrap:anywhere}
+#record{margin-top:6px;max-height:clamp(140px,30vh,320px);overflow:auto;scrollbar-gutter:stable}
+.move{width:100%;border:0;border-bottom:1px solid var(--line);padding:6px 7px;display:grid;grid-template-columns:3ch 13px 1fr auto;align-items:center;gap:10px;background:transparent;text-align:left;font-variant-numeric:tabular-nums;font-size:14px}
+.move .stone{width:12px;height:12px}
+.move .num,.move .time{color:var(--soft);font-size:12px}
+.move:hover{background:#dceae9}
+.move[aria-current="step"]{background:#d1e7e2;box-shadow:inset 3px 0 var(--action);font-weight:bold}
+#empty{padding:9px 0}
+.drag .wood{outline:4px dashed var(--action);outline-offset:-8px}
+[hidden]{display:none!important}
+@media(max-width:720px){main{max-width:610px;padding-top:14px}.layout{grid-template-columns:minmax(0,1fr);gap:12px}header{margin-bottom:10px}.players{padding-top:0}#record{max-height:210px}}
+@media(min-width:721px) and (min-height:650px){.layout{grid-template-columns:minmax(0,min(68%,calc(100svh - 190px))) minmax(245px,1fr)}}
+</style>
+<main>
+<header>
+<div><h1>棋谱回放</h1><p id="file-name">将 SGF 文件拖入棋盘，或选择本地文件。</p></div>
+<label class="file">打开棋谱<input id="file" type="file" accept=".sgf,application/x-go-sgf" aria-label="打开本地 SGF 棋谱"></label>
+</header>
+<p id="message" role="alert"></p>
+<div class="layout">
+<section class="table" aria-label="棋盘与回放控制">
+<div class="wood"><canvas id="board" role="img" aria-label="19 路空棋盘，横轴 A 至 T 跳过 I，纵轴从下向上 1 至 19"></canvas></div>
+<div class="controls">
+<div class="playhead"><output id="position" for="scrub">第 0 / 0 手</output><input type="range" min="0" max="0" value="0" id="scrub" aria-label="选择手数" disabled></div>
+<div class="buttons"><button id="first" title="Home" disabled>开局</button><button id="prev" title="方向键 ←" disabled>上一手</button><button id="next" title="方向键 →" disabled>下一手</button><button id="last" title="End" disabled>终局</button></div>
+</div>
+</section>
+<aside aria-label="对局记录">
+<div class="players">
+<div class="side"><p class="color"><i class="stone"></i>黑方</p><p class="player-name" id="pb">—</p><div class="stats"><span id="cb">提子 0</span><span id="tb">最近一手 —</span></div></div>
+<div class="side"><p class="color"><i class="stone white"></i>白方</p><p class="player-name" id="pw">—</p><div class="stats"><span id="cw">提子 0</span><span id="tw">最近一手 —</span></div></div>
+</div>
+<div class="section"><h2>当前局面</h2><p id="now" aria-live="polite">开局</p><p class="muted" id="markers"></p><p id="comment"></p></div>
+<details open><summary>对局信息</summary><dl><dt>规则</dt><dd id="rules">—</dd><dt>贴子</dt><dd id="komi">—</dd><dt>终局结果</dt><dd id="result">—</dd></dl></details>
+<div class="section"><h2>着手记录</h2><p class="muted" id="empty">打开棋谱后，可点选任意一手。</p><div id="record"></div></div>
+</aside></div></main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const letters = "ABCDEFGHJKLMNOPQRST";
+const size = 19;
+const sideName = ["", "黑", "白"];
+const pointName = p => letters[p % size] + (size - Math.floor(p / size));
+const firstValue = (node, key, fallback = "—") => node[key]?.[0] ?? fallback;
+const moveName = frame => frame.point === null ? "停一手" : pointName(frame.point);
+const seconds = t => t === null ? "—" : Number(t.toFixed(6)) + " 秒";
+function initial() {
+  return { grid: new Uint8Array(size*size), captures: [0,0,0], times: [null,null,null],
+    marks: [], comments: [], side: 0, point: null };
+}
+let frames = [initial()], meta = {}, current = 0;
+function parseMainLine(source) {
+  const text = source.replace(/^\uFEFF/, "").replace(/\r\n?/g,"\n");
+  let i = 0, seen = false, node = null;
+  const frames = [], nodes = [];
+  const skip = () => {while (i < text.length && /\s/.test(text[i])) i++;};
+  while (true) {
+    skip();
+    if (i === text.length) break;
+    const ch = text[i++], parent = frames.at(-1);
+    if (ch === "(") {
+      if (parent && !parent.hasNode) throw Error("SGF 分支前缺少节点");
+      const use = parent ? parent.use && !parent.child : !seen;
+      if (parent) parent.child = true;
+      frames.push({use, child:false, hasNode:false});
+      seen = true; node = null;
+    } else if (ch === ")" && parent) {
+      if (!parent.hasNode) throw Error("SGF 空分支");
+      frames.pop(); node = null;
+    } else if (ch === ";" && parent && !parent.child) {
+      node = Object.create(null); parent.hasNode = true;
+      if (parent.use) nodes.push(node);
+    } else if (/[A-Z]/.test(ch) && node) {
+      let key = ch;
+      while (i < text.length && /[A-Z]/.test(text[i])) key += text[i++];
+      skip();
+      if (text[i] !== "[" || node[key]) throw Error("SGF 属性缺值或重复 " + key);
+      node[key] = [];
+      while (text[i] === "[") {
+        i++;
+        let value = "";
+        while (i < text.length && text[i] !== "]") {
+          let c = text[i++];
+          if (c === "\\") {
+            if (i === text.length) throw Error("SGF 属性末尾有孤立转义符");
+            c = text[i++];
+            if (c === "\n") continue;
+          }
+          value += c;
+        }
+        if (i === text.length) throw Error("SGF 属性缺少右方括号 " + key);
+        i++; node[key].push(value); skip();
+      }
+    } else throw Error("SGF 第 " + i + " 个字符不符合节点语法");
+  }
+  if (frames.length || !nodes.length) throw Error("SGF 缺少棋谱或括号未闭合");
+  return nodes;
+}
+function point(s) {
+  if (!/^[a-s]{2}$/.test(s)) throw Error("棋盘坐标无效 " + s);
+  return (s.charCodeAt(1)-97)*size + s.charCodeAt(0)-97;
+}
+function expand(values) {
+  const result = new Set();
+  for (const value of values || []) {
+    if (!value) continue;
+    const ends = value.split(":").map(point);
+    const a = ends[0], b = ends.at(-1);
+    if (ends.length>2 || a%size>b%size || Math.floor(a/size)>Math.floor(b/size)) throw Error("棋盘矩形无效 " + value);
+    for (let y=Math.floor(a/size);y<=Math.floor(b/size);y++)
+      for (let x=a%size;x<=b%size;x++) result.add(y*size+x);
+  }
+  return result;
+}
+const neighbors = Array.from({length:size*size}, (_,p) => {
+  const n = [];
+  if (p%size !== 0) n.push(p-1);
+  if (p%size !== size-1) n.push(p+1);
+  if (p>=size) n.push(p-size);
+  if (p<size*(size-1)) n.push(p+size);
+  return n;
+});
+function group(grid, p) {
+  const stones = new Set([p]), pending = [p];
+  let alive = false;
+  while (pending.length) {
+    for (const q of neighbors[pending.pop()]) {
+      if (!grid[q]) alive = true;
+      else if (grid[q] === grid[p] && !stones.has(q)) {
+        stones.add(q); pending.push(q);
+      }
+    }
+  }
+  return {stones,alive};
+}
+function place(frame) {
+  const {grid,side,point:p} = frame;
+  if (grid[p]) throw Error(pointName(p) + " 已有棋子");
+  grid[p] = side;
+  for (const q of neighbors[p]) {
+    if (grid[q] !== 3-side) continue;
+    const g = group(grid,q);
+    if (!g.alive) {
+      frame.captures[side] += g.stones.size;
+      for (const s of g.stones) grid[s] = 0;
+    }
+  }
+  if (!group(grid,p).alive) throw Error(pointName(p) + " 为自杀着");
+}
+function decode(text) {
+  const nodes = parseMainLine(text), root = nodes[0];
+  if (firstValue(root,"GM","1") !== "1" || firstValue(root,"SZ","19") !== "19") throw Error("请使用 19 路围棋棋谱");
+  const states = [initial()];
+  let f = states[0];
+  for (const node of nodes) {
+    const side = node.B ? 1 : node.W ? 2 : 0;
+    if (side) {
+      f = {grid:f.grid.slice(), captures:[...f.captures], times:[...f.times], marks:[], comments:[], side,point:null};
+      states.push(f);
+    }
+    const setup = new Set();
+    for (const [key,s] of [["AB",1],["AW",2],["AE",0]]) {
+      for (const p of expand(node[key])) {
+        if (setup.has(p)) throw Error("同一节点重复设置点位 " + pointName(p));
+        setup.add(p); f.grid[p] = s;
+      }
+    }
+    if (side) {
+      const moves = node.B || node.W;
+      if ((node.B && node.W) || moves.length!==1) throw Error("同一节点只能记录一手");
+      f.point = moves[0] === "" || moves[0] === "tt" ? null : point(moves[0]);
+      if (f.point !== null) place(f);
+      const raw = firstValue(node,"TS",null);
+      const t = raw === null ? null : Number(raw);
+      if (raw !== null && (!raw.trim() || !Number.isFinite(t) || t<0)) throw Error("无效着手用时 " + raw);
+      f.times[side] = t;
+    }
+    for (const p of expand(node.MA)) if (!f.marks.includes(p)) f.marks.push(p);
+    if (node.C) f.comments.push(...node.C);
+  }
+  return {root,states};
+}
+function draw() {
+  const canvas = $("board"), ctx = canvas.getContext("2d");
+  const w = canvas.clientWidth, ratio = Math.min(window.devicePixelRatio || 1, 3);
+  canvas.width = Math.round(w*ratio); canvas.height = canvas.width;
+  if (!w) return;
+  ctx.setTransform(canvas.width/w,0,0,canvas.width/w,0,0);
+  const f = frames[current], pad = w*.064, unit = (w-2*pad)/(size-1);
+  const coord = i => pad+i*unit;
+  const circle = (x,y,r,fill) => {ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);ctx.fillStyle=fill;ctx.fill();};
+  ctx.fillStyle = "#e3b980"; ctx.fillRect(0,0,w,w);
+  ctx.strokeStyle = "#674e33"; ctx.lineWidth = Math.max(.62,unit*.037);
+  ctx.beginPath();
+  for(let i=0;i<size;i++){
+    const v=coord(i);ctx.moveTo(pad,v);ctx.lineTo(w-pad,v);ctx.moveTo(v,pad);ctx.lineTo(v,w-pad);
+  }
+  ctx.stroke();
+  ctx.lineWidth=Math.max(1,unit*.06);ctx.strokeRect(pad,pad,w-2*pad,w-2*pad);
+  for(const i of [3,9,15])for(const j of [3,9,15])circle(coord(i),coord(j),unit*.09,"#503b28");
+  ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="#503b28";
+  ctx.font=Math.max(9,unit*.42)+"px 'Segoe UI', sans-serif";
+  for(let i=0;i<size;i++){
+    const v=coord(i);ctx.fillText(letters[i],v,pad*.39);ctx.fillText(letters[i],v,w-pad*.39);
+    ctx.fillText(String(size-i),pad*.40,v);ctx.fillText(String(size-i),w-pad*.40,v);
+  }
+  for(let p=0;p<f.grid.length;p++){
+    if (!f.grid[p]) continue;
+    const x=coord(p%size),y=coord(Math.floor(p/size)),r=unit*.467, black=f.grid[p]===1;
+    circle(x+r*.075,y+r*.115,r,"rgba(60,42,24,.25)");
+    const shade=ctx.createRadialGradient(x-r*.32,y-r*.4,r*.05,x,y,r);
+    shade.addColorStop(0,black?"#535c5c":"#fffef6");shade.addColorStop(1,black?"#172125":"#d5d4c8");
+    circle(x,y,r,shade);
+    ctx.lineWidth=Math.max(.6,unit*.026);ctx.strokeStyle=black?"#182323":"#948975";ctx.stroke();
+  }
+  if(f.point!==null && f.grid[f.point]){
+    const x=coord(f.point%size),y=coord(Math.floor(f.point/size));
+    ctx.strokeStyle=f.grid[f.point]===1?"#ede8d5":"#354c50";ctx.lineWidth=Math.max(1,unit*.06);
+    ctx.beginPath();ctx.arc(x,y,unit*.16,0,2*Math.PI);ctx.stroke();
+  }
+  for(const p of f.marks){
+    const x=coord(p%size),y=coord(Math.floor(p/size)),r=unit*.23;
+    ctx.strokeStyle=f.grid[p]===1?"#ffbd8d":"#924022";ctx.lineWidth=Math.max(1.5,unit*.105);
+    ctx.beginPath();ctx.moveTo(x-r,y-r);ctx.lineTo(x+r,y+r);ctx.moveTo(x+r,y-r);ctx.lineTo(x-r,y+r);ctx.stroke();
+  }
+}
+function refresh(scroll=true) {
+  const f=frames[current], end=frames.length-1;
+  $("scrub").value=current; $("scrub").disabled=!end;
+  $("position").textContent="第 "+current+" / "+end+" 手";
+  $("first").disabled=$("prev").disabled=!current;
+  $("last").disabled=$("next").disabled=current===end;
+  $("now").textContent=current ? sideName[f.side]+" "+moveName(f) : "开局";
+  $("board").setAttribute("aria-label",$("position").textContent+"，"+$("now").textContent+"。黑提 "+f.captures[1]+" 子，白提 "+f.captures[2]+" 子");
+  $("cb").textContent="提子 "+f.captures[1];$("cw").textContent="提子 "+f.captures[2];
+  $("tb").textContent="最近一手 "+seconds(f.times[1]);$("tw").textContent="最近一手 "+seconds(f.times[2]);
+  $("comment").textContent=f.comments.join("\n");
+  $("markers").textContent=f.marks.length ? "× 标记 "+f.marks.length+" 点（裁判终局标记死子）" : "";
+  const record=$("record"), old=record.querySelector('[aria-current="step"]');
+  if(old) old.removeAttribute("aria-current");
+  if(current){
+    const row=record.children[current-1];row.setAttribute("aria-current","step");
+    if(scroll){
+      const dy=row.getBoundingClientRect().top-record.getBoundingClientRect().top;
+      if(dy<0 || dy+row.offsetHeight>record.clientHeight) record.scrollTop+=dy-record.clientHeight/2+row.offsetHeight/2;
+    }
+  } else record.scrollTop=0;
+  draw();
+}
+function seek(n) {current=Math.max(0,Math.min(frames.length-1,n));refresh();}
+function loadRecord(text, filename) {
+  const parsed=decode(text);
+  frames=parsed.states; meta=parsed.root; current=0;
+  $("file-name").textContent=filename;
+  for (const [id,key] of [["pb","PB"],["pw","PW"],["rules","RU"],["komi","KM"]]) $(id).textContent=firstValue(meta,key);
+  const result = firstValue(meta,"RE");
+  const outcomes = new Map([["0","和棋（0）"], ["Draw","和棋（Draw）"], ["Void","无结果（Void）"]]);
+  $("result").textContent=outcomes.get(result) ?? result;
+  $("scrub").max=frames.length-1;
+  const rows=document.createDocumentFragment();
+  for(let i=1;i<frames.length;i++){
+    const f=frames[i], row=document.createElement("button");
+    row.type="button";row.className="move";row.dataset.idx=i;
+    row.setAttribute("aria-label","第 "+i+" 手 "+sideName[f.side]+" "+moveName(f)+"，用时 "+seconds(f.times[f.side]));
+    for(const [cls,txt] of [["num",i],["stone"+(f.side===2?" white":""),""],["vertex",moveName(f)],["time",seconds(f.times[f.side])]]){
+      const span=document.createElement("span");span.className=cls;span.textContent=txt;row.append(span);
+    }
+    rows.append(row);
+  }
+  $("record").replaceChildren(rows); $("empty").hidden=frames.length>1; $("empty").textContent="本谱没有着手记录。";
+  refresh(false);
+}
+let latest=0;
+async function openFile(file) {
+  if(!file) return;
+  const id=++latest;
+  try{
+    const content=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
+    if(id!==latest)return;
+    loadRecord(content,file.name); $("message").textContent="";
+  } catch(err){if(id===latest)$("message").textContent="无法读取 "+file.name+"。"+err.message;}
+}
+$("file").addEventListener("change",e=>{openFile(e.target.files[0]);e.target.value="";});
+document.addEventListener("dragover",e=>{e.preventDefault();document.body.classList.add("drag");});
+document.addEventListener("dragleave",e=>{if(!e.relatedTarget)document.body.classList.remove("drag");});
+document.addEventListener("drop",e=>{e.preventDefault();document.body.classList.remove("drag");openFile(e.dataTransfer.files[0]);});
+$("first").onclick=()=>seek(0);$("last").onclick=()=>seek(frames.length-1);
+$("prev").onclick=()=>seek(current-1);$("next").onclick=()=>seek(current+1);
+$("scrub").oninput=e=>seek(Number(e.target.value));
+$("record").onclick=e=>{const row=e.target.closest(".move");if(row)seek(Number(row.dataset.idx));};
+document.addEventListener("keydown",e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey||e.target=== $("scrub")||e.target=== $("file"))return;
+  const keys={ArrowLeft:current-1,ArrowRight:current+1,Home:0,End:frames.length-1};
+  if(Object.hasOwn(keys,e.key)){e.preventDefault();seek(keys[e.key]);}
+});
+new ResizeObserver(draw).observe($("board"));
+draw();
+</script>
+</html>

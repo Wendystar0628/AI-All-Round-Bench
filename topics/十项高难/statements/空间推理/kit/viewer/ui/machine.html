@@ -1,0 +1,49 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>三维装配回放</title><style>@@STYLE@@</style>
+</head><body>
+<div id="view"></div>
+<header>
+<div class="identity"><svg viewBox="-22 -22 44 44" class="seal" aria-hidden="true">
+<rect x="-21" y="-21" width="42" height="42" rx="10" fill="#1D555C"/>
+<path fill="#f3f8f7" d="M0-14 13-7 0 0-13-7Z"/>
+<path fill="#a6d7d1" d="M-13-4.6-1 1.8V15l-12-6.5Z"/>
+<path fill="#efb451" d="M13-4.6 1 1.8V15l12-6.5Z"/></svg>
+<div><strong>三维装配回放</strong><div id="source">正在载入</div></div></div>
+<nav id="angles" aria-label="取景"></nav>
+<div class="buttons">
+<button id="clip" title="沿观察方向剖开 (C)" aria-label="沿观察方向剖开"><svg viewBox="0 0 24 24"><path d="m3 6 9-4 9 4-9 4zM3 6v11l9 5 9-5V6M12 10v12M2 12l10 4.5L22 12"/></svg><span>剖切</span></button>
+<button id="reset" title="恢复当前视角与隐藏件 (R)" aria-label="复原"><svg viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 3v7h7"/></svg></button>
+<button id="clean" title="隐藏界面 (H)，Esc 恢复" aria-label="隐藏界面"><svg viewBox="0 0 24 24"><path d="M3 9V3h6M15 3h6v6M3 15v6h6M21 15v6h-6"/></svg></button>
+</div></header>
+<div id="slice" hidden><label for="depth">剖切深度</label><input type="range" min="-70" max="70" step=".5" value="0" id="depth"></div>
+<div class="corner" id="read"><span id="state"></span><strong id="progress"></strong></div>
+<div id="part" hidden><span></span><button id="hide">隐藏</button><button id="focus">聚焦</button><button id="clear" aria-label="关闭">×</button></div>
+<div id="note"></div>
+<button id="warnings" hidden></button><pre id="details" hidden></pre>
+<div id="empty" hidden></div>
+<div id="loading"><div class="spinner"></div><span>正在生成三维画面</span></div>
+<footer>
+<div class="run"><label for="route">操作</label><select id="route" aria-label="操作记录"></select></div>
+<div class="transport">
+<button id="prev" aria-label="上一步" title="上一步 (←)"><svg viewBox="0 0 24 24"><path d="M5 5v14"/><path d="M19 5 9 12l10 7Z" fill="currentColor"/></svg></button>
+<button id="play" aria-label="播放" title="播放或暂停 (空格)"><svg viewBox="0 0 24 24"><path d="M6 3v18l15-9z" stroke="none" fill="currentColor"/></svg></button>
+<button id="next" aria-label="下一步" title="下一步 (→)"><svg viewBox="0 0 24 24"><path d="M19 5v14"/><path d="M5 5 15 12 5 19Z" fill="currentColor"/></svg></button>
+</div>
+<div class="timeline"><div class="row"><span id="input"></span><span id="frame"></span></div><div class="track"><div id="marks"></div><input id="seek" type="range" aria-label="时间条" min="0" max="10000" value="0" step=".01"></div></div>
+<select id="rate" aria-label="速度"><option value=".125">⅛ ×</option><option value=".25">¼ ×</option><option value=".5">½ ×</option><option selected value="1">1 ×</option><option value="2">2 ×</option><option value="4">4 ×</option></select>
+</footer>
+<script id="payload" type="application/octet-stream">@@DATA@@</script>
+<script type="module">
+const el=id=>document.getElementById(id)
+function bytes(x){const a=atob(x),out=new Uint8Array(a.length);for(let i=0;i<a.length;i++)out[i]=a.charCodeAt(i);return out}
+function mod(source){return URL.createObjectURL(new Blob([source],{type:"text/javascript"}))}
+try {
+const text64=s=>new TextDecoder().decode(bytes(s)),core=mod(bytes("@@CORE@@")),lib=mod(text64("@@THREE@@").replaceAll("./three.core.min.js",core)),orb=mod(text64("@@ORBIT@@").replaceAll("./three.module.min.js",lib))
+const T=await import(lib),{OrbitControls}=await import(orb)
+const compressed=bytes(el('payload').textContent.trim())
+const raw=await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('deflate'))).text()
+const data=JSON.parse(raw)
+@@CODE@@
+} catch(e){el("loading").textContent="无法生成画面  "+e.message;console.error(e);window.viewerError=e.stack}
+</script></body></html>

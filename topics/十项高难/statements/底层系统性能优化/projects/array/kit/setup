@@ -1,0 +1,45 @@
+#!/bin/bash
+# Prepare a fresh project in its final Linux location, before the clock starts.
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+if (( $# > 1 )) || [[ $# == 1 && $1 != --no-warm ]]; then
+    echo 'usage: bash kit/setup [--no-warm]' >&2
+    exit 2
+fi
+umask 022
+if [[ -e answer/src && ${1:-} != --no-warm ]]; then
+    echo 'answer/src already exists' >&2
+    exit 2
+fi
+
+python3 - <<'PY'
+from pathlib import Path
+from shutil import copy2
+from stat import S_ISLNK
+from zipfile import ZipFile
+
+for name in ("c-blosc2-v3.9.2", "lz4-v1.11.1", "zstd-v1.6.0"):
+    with ZipFile("kit/dist/" + name + ".zip") as source:
+        source.extractall("kit/src")
+        for item in source.infolist():
+            path = Path("kit/src") / item.filename
+            if item.external_attr >> 16 & 0o111 and not item.is_dir():
+                path.chmod(0o755)
+        # Materialize three upstream aliases for file-only answer transfers.
+        for item in source.infolist():
+            if S_ISLNK(item.external_attr >> 16):
+                path = Path("kit/src") / item.filename
+                target = (path.parent / source.read(item).decode()).resolve()
+                target.relative_to(Path("kit/src").resolve())
+                copy2(target, path)
+PY
+python3 -m zipfile -e kit/dist/meson-1.9.0-py3-none-any.whl kit/deps/meson
+chmod +x kit/setup kit/build kit/bin/meson kit/baseline/bin/array kit/check kit/sdk/build.sh
+bash kit/sdk/build.sh
+if [[ ! -e answer/src ]]; then
+    cp -a --reflink=auto kit/src answer/src
+    chmod +x answer/build.sh
+fi
+if [[ ${1:-} != --no-warm ]]; then
+    ./kit/build
+fi

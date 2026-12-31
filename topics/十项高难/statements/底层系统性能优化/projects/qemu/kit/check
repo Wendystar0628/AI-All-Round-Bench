@@ -1,0 +1,252 @@
+#!/usr/bin/env -S python3 -B
+"""Public RV64 checks. See public/README.md for the guest interface."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import shlex
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+KIT = Path(__file__).resolve().parent
+P = KIT.parent
+sys.path.insert(0, str(KIT/"public"))
+from guest import CASES, GUEST, PUBLIC, compile_rv, digest, make_disk
+from reference import MASK, expected, nonces
+from runner import run
+
+OUT = Path(os.environ.get("OUT", P/"out")).resolve()
+CACHE = Path(os.environ.get("BUILD_DIR", P))/".checks"
+
+
+def options():
+    p = argparse.ArgumentParser(description="QEMU 公开自测。默认 quick，只运行 boot。")
+    p.add_argument("cases", nargs="*", help="quick、all、bare 或若干公开名称")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--baseline", action="store_true", help="只运行原版并刷新对照")
+    g.add_argument("--compare", action="store_true", help="没有对照时先运行原版")
+    p.add_argument("--release", action="store_true", help="使用 release 原版，当前版须先以 --release 构建")
+    p.add_argument("--list", action="store_true", help="列出公开样例")
+    p.add_argument("--json", action="store_true", help="输出 JSON 记录")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--source", type=Path, help="自制 RV64 C 小样")
+    g.add_argument("--program", type=Path, help="自制静态 RV64 Linux ELF")
+    g.add_argument("--disk", type=Path, help="自制只读 ext4 raw 工作盘，根目录含可执行的 run")
+    p.add_argument("--input", type=Path, help="自制 Linux 样例的 /work/data 文件")
+    p.add_argument("--march", default="rv64gc", help="小样的 Clang -march 参数")
+    p.add_argument("--expect", help="自制小样各轮预期 u64，用逗号分隔，支持 0x")
+    p.add_argument("--cpus", type=int, choices=(1,4), help="客体核数")
+    p.add_argument("--rounds", type=int, help="每次启动轮数，1 至 32")
+    p.add_argument("--seed", type=int, default=0, help="可重放输入种子，默认 0")
+    p.add_argument("--timeout", type=float, default=30, help="自测单进程超时秒数，默认 30")
+    a = p.parse_args()
+    if a.list:
+        print("quick = boot\nall = " + " ".join(CASES) +
+              "\nbare = 单核裸机微测，独立于 Linux 检查\n--source kit/public/example.c = 自制 Linux 小样")
+        sys.exit(0)
+    if a.rounds is not None and not 1 <= a.rounds <= 32:
+        p.error("--rounds 须为 1 至 32")
+    if not 0 < a.timeout < math.inf:
+        p.error("--timeout 须为正数")
+    if not 0 <= a.seed <= MASK:
+        p.error("--seed 须为无符号 64 位整数")
+    if a.cases == ["bare"]:
+        if a.program or a.disk or a.input or a.cpus == 4 or (a.rounds or 1) != 1:
+            p.error("bare 仅支持单核、单轮，可指定 --source")
+    elif a.source or a.program or a.disk:
+        if a.cases:
+            p.error("自制 Linux 负载与预设样例分开运行")
+        a.cases = ["custom"]
+    elif a.cases == ["all"]:
+        a.cases = CASES
+    elif not a.cases or a.cases == ["quick"]:
+        a.cases = ["boot"]
+    elif any(c not in CASES for c in a.cases):
+        p.error("未知样例组合，使用 --list 查看")
+    if a.input and not (a.source or a.program):
+        p.error("--input 须与 --source 或 --program 一同使用")
+    if a.expect is not None and not (a.source or a.program or a.disk):
+        p.error("--expect 适用于自制负载")
+    if a.expect is not None:
+        try:
+            a.expect = [int(v, 0) for v in a.expect.split(",")]
+        except ValueError:
+            p.error("--expect 格式错误，请传入逗号分隔的 u64")
+        if len(a.expect) != (a.rounds or 1) or any(not 0 <= v <= MASK for v in a.expect):
+            p.error("--expect 需每轮一个 u64")
+    if "smp" in a.cases and a.cpus == 1:
+        p.error("smp 要求四核")
+    return a
+
+
+def prepare(a, name, work, cpus, inputs):
+    flags = ["-march="+a.march]
+    if name == "bare":
+        elf = work/"micro"
+        compile_rv(a.source or PUBLIC/"bare.c", elf, flags + [
+            "-mcmodel=medany", f"-DBARE_SEED={a.seed}UL", f"-Wl,-T,{PUBLIC}/bare.ld"])
+        ref = None
+        if not a.source:
+            u, v = 6364136223846793005, 1442695040888963407
+            for _ in range(20):
+                u, v = u*u & MASK, v*(u+1) & MASK
+            ref = [f"{(u*a.seed+v) & MASK:016x}"]
+        elif a.expect:
+            ref = [f"{a.expect[0]:016x}"]
+        return elf, ref, [elf]
+    if name != "custom":
+        disk = PUBLIC/f"{name}.raw"
+        return disk, list(expected(name, cpus, inputs)), [disk]
+    ref = None
+    if a.expect:
+        ref = [digest(n, struct.pack("<Q24x", v), cpus) for n,v in zip(inputs, a.expect)]
+    if a.disk:
+        return a.disk, ref, [a.disk]
+    root = work/"files"
+    root.mkdir()
+    if a.source:
+        compile_rv(a.source, root/"run", flags)
+    else:
+        shutil.copyfile(a.program, root/"run")
+    shutil.copyfile(a.input or PUBLIC/"input.txt", root/"data")
+    files = [root/"run", root/"data"]
+    disk = work/"work.raw"
+    make_disk(root, disk, 16 + (sum(f.stat().st_size for f in files) >> 19))
+    return disk, ref, files
+
+
+def cache_file(name, cpus, inputs, files, baseline):
+    tag = [name, cpus, inputs, baseline.name, sorted(os.sched_getaffinity(0))]
+    key = hashlib.sha256(json.dumps(tag).encode())
+    sources = [*files, baseline/"bin/qemu-system-riscv64"]
+    if name != "bare":
+        sources += [GUEST/n for n in ("Image", "fw_dynamic.bin", "initramfs.cpio.gz")]
+    for f in sources:
+        with f.open("rb") as src:
+            key.update(hashlib.file_digest(src, "sha256").digest())
+    return CACHE/(key.hexdigest()+".json")
+
+
+def add_work_costs(record, baseline):
+    """Linux READY to last STEP. Use a matched public run only as a local reference."""
+    steps = record["steps_ms"]
+    record["work_ms"] = math.fsum(steps)
+    if len(steps) > 1 and baseline:
+        refs = baseline["steps_ms"]
+        if all(r > 0 for r in refs):
+            record["weighted_work_ms"] = math.sqrt(
+                math.fsum(refs) * math.fsum(t*t/r for t, r in zip(steps, refs, strict=True)))
+
+
+def describe(label, r):
+    steps = ", ".join(f"{ms:.2f}" for ms in r["steps_ms"])
+    print(f"  {label} 全程 {r['elapsed_ms']:.2f} ms  启动 {r['boot_ms']:.2f}  "
+          f"各轮 [{steps}]  收尾 {r['shutdown_ms']:.2f} ms\n"
+          f"  {r['memory_source']} {r['peak_bytes']/2**20:.2f} MiB  "
+          f"额外 {r['extra_bytes']/2**20:.2f} MiB")
+    if "work_ms" in r:
+        line = f"  就绪至末轮完成 {r['work_ms']:.3f} ms"
+        if "weighted_work_ms" in r:
+            line += f"  多轮加权工作成本 {r['weighted_work_ms']:.3f} ms"
+        print(line)
+
+
+def check(a, name, work, mode):
+    bare = name == "bare"
+    cpus = a.cpus or (4 if name == "smp" else 1)
+    inputs = nonces(a.seed, a.rounds or (4 if name == "switch" else 1))
+    disk, ref, files = prepare(a, name, work, cpus, inputs)
+    baseline = KIT/("baseline-fast" if mode == "fast" else "baseline")
+    cache = cache_file(name, cpus, inputs, files, baseline)
+    meta = dict(case=name, mode=mode, cpus=cpus, seed=a.seed, nonces=[] if bare else inputs,
+                verification="expected" if ref else "baseline")
+    base = None
+    if not a.baseline and cache.is_file():
+        base = json.loads(cache.read_text())
+        if ref and ref != base["results"]:
+            base = None
+    cached = base is not None
+    if a.baseline or (not base and (a.compare or not ref)):
+        if not a.json:
+            print(f"{name} 运行 {mode} 原版…", flush=True)
+        base = run(baseline, disk, cpus, inputs, ref, bare, a.timeout)
+        CACHE.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(base))
+    current = None
+    if not a.baseline:
+        current = run(OUT, disk, cpus, inputs, ref or base["results"], bare, a.timeout)
+    if not bare:
+        for record in (base, current):
+            if record:
+                add_work_costs(record, base)
+    ratios = {}
+    if current and base:
+        ratios["elapsed"] = current["elapsed_ms"]/base["elapsed_ms"]
+        for key in ("work", "weighted_work"):
+            field = key + "_ms"
+            if base.get(field, 0) > 0:
+                ratios[key] = current[field] / base[field]
+        if (base["memory_source"] == current["memory_source"]
+                and base["extra_bytes"] > 0 and current["extra_bytes"] >= 0):
+            ratios["extra"] = current["extra_bytes"]/base["extra_bytes"]
+    if not a.json:
+        result = "原版记录" if a.baseline and not ref else "通过"
+        print(f"{name} {result}  {mode}  {cpus} 核  {len(inputs)} 轮  seed={a.seed}")
+        if current:
+            describe("当前", current)
+        if base:
+            describe("原版缓存" if cached else "原版", base)
+        if ratios:
+            line = f"  当前/原版  全程 {ratios['elapsed']:.3f}"
+            if "work" in ratios:
+                line += f"  工作 {ratios['work']:.3f}"
+            if "weighted_work" in ratios:
+                line += f"  多轮加权工作 {ratios['weighted_work']:.3f}"
+            if "extra" in ratios:
+                line += f"  额外内存 {ratios['extra']:.3f}"
+            print(line + "  （越低越好）")
+        elif not base:
+            print("  尚无同输入原版记录，加 --compare 补测并缓存")
+        if not bare:
+            print("  全程含启动、工作和退出。正式冷启动场只按全程评速度，其余场同时考察全程与工作。")
+            if len(inputs) > 1 and base:
+                print("  多轮加权仅演示长期压力的计量，用本地一次原版作逐轮参照，不估算正式得分。")
+        sys.stdout.flush()
+    return dict(**meta, ok=True, baseline_cached=cached, current=current, baseline=base,
+                current_over_baseline=ratios)
+
+
+def main():
+    a = options()
+    cpus = sorted(os.sched_getaffinity(0))
+    preferred = list(range(0,16,2))
+    os.sched_setaffinity(0, preferred if set(preferred) <= set(cpus) else cpus[:8])
+    stamp = OUT/".mode"
+    mode = os.environ.get("QEMU_BUILD_MODE") or (stamp.read_text().strip() if stamp.exists() else "release")
+    records = []
+    for name in a.cases:
+        try:
+            if a.release and not a.baseline and mode != "release":
+                raise ValueError("当前构建为 fast，请先执行 ./kit/build --release")
+            if mode not in ("fast", "release"):
+                raise ValueError(f"未知构建模式 {mode!r}")
+            with tempfile.TemporaryDirectory(prefix="qemu-check-") as work:
+                records.append(check(a, name, Path(work), "release" if a.release else mode))
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            replay = shlex.join(sys.argv)
+            records.append(dict(case=name, ok=False, error=str(exc), replay=replay))
+            if not a.json:
+                print(f"{name} 失败  {exc}\n重现  {replay}", file=sys.stderr)
+            break
+    if a.json:
+        print(json.dumps(records, ensure_ascii=False, indent=2))
+    return int(any(not r["ok"] for r in records))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

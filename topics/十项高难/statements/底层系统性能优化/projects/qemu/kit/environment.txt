@@ -1,0 +1,35 @@
+跨架构整机模拟优化 · 公开构建环境
+
+在 projects/qemu 下操作。首次进入时，已有完整源码、开发构建缓存和 out/bin/qemu-system-riscv64。
+可随意修改 answer/src、answer/build.sh，或在 answer 内添加构建所需的其他文件。
+
+./kit/build                     增量快编，使用 build/fast
+./kit/build --release           按评卷方式构建，使用 build/release
+./kit/build --clean             清空快编缓存与 out 后快编
+./kit/build --release --clean   从空的 build/release 和 out 构建
+./kit/check --compare boot      当前程序与同模式原版进行启动测试
+
+两种构建都在 answer/ 中调用 /bin/bash ./build.sh "$OUT"。KIT_DIR、BUILD_DIR、OUT
+均为绝对路径。开发时 QEMU_BUILD_MODE 为 fast 或 release。评卷直接调用 build.sh，
+没有快编标志，目录初始为空。自定义脚本可自行选择编译器、参数和构建方法。
+初始脚本用 Ninja 跟踪已修改的源码和头文件。更换构建系统时可用 --clean。
+切换模式会替换 out，保留两套增量缓存。构建失败时先检查终端报错及对应目录的 configure.log。
+
+初始 fast 使用 GCC -O1 -march=x86-64-v3，关闭 LTO，使用 LLD 链接。
+初始 release 使用 GCC -O3 -march=x86-64-v3 和 8 路 LTO，使用 GNU ld。
+kit/baseline-fast 和 kit/baseline 分别为这两套参数下的原版，正式版配置见
+kit/baseline/configure.sh。./kit/check 依据 out/.mode 匹配原版，快编结果只供开发参考。
+两个版本都只构建 riscv64-softmmu。需要从 shell 直接运行产物时可使用
+LD_LIBRARY_PATH="$PWD/out/lib" ./out/bin/qemu-system-riscv64 --version
+
+x86-64 Linux，Ubuntu 26.04，glibc 2.43
+Bash 5.3，Python 3.14.4（含 venv、pip），GCC/G++ 15.2.0，GNU ld 2.46
+Clang、LLD 21.1.8，CMake 4.2.3，Ninja 1.13.2，zlib 1.3.1
+kit/env.sh 提供 Make 4.4.1、pkgconf 2.5.1、GLib 2.88.0、Pixman 0.46.4、libfdt 1.7.2
+以及 kit/bin/meson 1.9.0。在 build.sh 中可用 source "$KIT_DIR/env.sh" 启用。
+QEMU 的离线 Python 包位于 src/python/wheels，含 Meson 1.9.0 和 pycotap 1.3.1。
+将运行所需的自制文件放入 OUT，额外动态库放入 OUT/lib。初始脚本会复制 libfdt.so.1。
+
+kit/src 为 QEMU 10.2.1 上游完整源码，授权文本见 kit/src/COPYING 和 kit/src/COPYING.LIB。
+answer/src 初始副本只省略了与本目标无关、指向树外的 macOS X11 软链接
+roms/edk2/EmulatorPkg/Unix/Host/X11IncludeHack。

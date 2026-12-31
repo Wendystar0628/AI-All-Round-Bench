@@ -1,0 +1,30 @@
+高维数据无损压缩与读写优化
+
+x86-64 Linux，Ubuntu 26.04，Intel Core i7-14700KF，8 个逻辑 CPU。
+可用 SSE4.2、AVX2、FMA、BMI2 和 AVX-VNNI。未启用 AVX-512。
+Bash 5.3.9，Python 3.14.4（标准库），GCC/G++ 15.2.0，binutils 2.46，
+CMake 4.2.3，Ninja 1.13.2，Meson 1.9.0（kit/bin/meson），glibc 2.43。
+运行环境包含动态加载器、libc、libm、libgcc_s 和 libstdc++。
+
+answer/src/array.cpp 实现 array.h 中的六个函数。answer/src/CMakeLists.txt 声明初始构建目标。
+./kit/build 和 ./kit/build --release 均生成 Release 版 out/bin/array。
+./kit/build --clean 先清空本题的 build/ 和 out/，再调用 answer/build.sh。
+CMake 配置日志位于 build/configure.log。修改源码后可重复执行 ./kit/build。
+
+初始工程从 answer/src 的本地源码编译下列三个库，静态链接进程序。
+原始副本在 kit/src/，原始发布包在 kit/dist/。上游项目及许可文件如下。
+
+C-Blosc2 3.9.2（含 B2ND）  https://github.com/Blosc/c-blosc2/tree/v3.9.2
+  c-blosc2-3.9.2/LICENSE.txt
+LZ4 1.11.1  https://github.com/lz4/lz4/tree/v1.11.1
+  lz4-1.11.1/LICENSE，lz4-1.11.1/lib/LICENSE
+Zstandard 1.6.0  https://github.com/facebook/zstd/tree/v1.6.0
+  zstd-1.6.0/LICENSE，zstd-1.6.0/COPYING
+Meson 1.9.0  https://github.com/mesonbuild/meson/tree/1.9.0
+  kit/deps/meson/meson-1.9.0.dist-info/licenses/COPYING
+
+kit/sdk/array.h 和 kit/sdk/libarray_driver.a 提供接口与驱动。
+若改用自己的构建方法，可直接链接 kit/sdk/libblosc2.a，其中含 LZ4 和 Zstandard。
+对应头文件分别位于 kit/src/c-blosc2-3.9.2/include、kit/src/lz4-1.11.1/lib、
+kit/src/zstd-1.6.0/lib。使用 g++ 链接时将驱动和编解码库放在实现文件之后，并传 -pthread -ldl -lm。
+初始构建只使用 kit/sdk 中的驱动与接口头文件，修改 answer/src 中的库源码会生效。

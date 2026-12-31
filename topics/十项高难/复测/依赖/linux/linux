@@ -1,0 +1,65 @@
+#!/usr/bin/python3 -I
+"""wsl.exe --exec ./linux 'ls projects' or pipe a Bash script on stdin."""
+import fcntl
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+PROJECTS = ("qemu", "array")
+
+
+def workspace(marker=".workspace"):
+    name = Path(marker).read_text(encoding="ascii").strip()
+    if not re.fullmatch("exo-[0-9a-f]{32}", name):
+        raise SystemExit("工作目录标记无效")
+    return Path("/var/tmp") / name
+
+
+def environment(root, *, preparing=False):
+    system, work = root / "system", root / "work"
+    cmd = [str(system / "usr/bin/bwrap"), "--unshare-all", "--die-with-parent", "--new-session",
+           "--cap-drop", "ALL", "--ro-bind", str(system), "/", "--dev", "/dev", "--proc", "/proc",
+           "--tmpfs", "/tmp", "--bind", str(work), "/work", "--chdir", "/work", "--clearenv",
+           "--setenv", "HOME", "/tmp", "--setenv", "LANG", "C.UTF-8",
+           "--setenv", "PATH", "/usr/bin:/usr/sbin:/bin:/sbin", "--setenv", "PIP_NO_INDEX", "1",
+           "--setenv", "PYTHONDONTWRITEBYTECODE", "1"]
+    if not preparing:
+        for name in PROJECTS:
+            kit = f"projects/{name}/kit"
+            cmd.extend(["--ro-bind", str(work / kit), "/work/" + kit])
+    return cmd + ["--", "/bin/bash", "--noprofile", "--norc"]
+
+
+def main():
+    if len(sys.argv) > 2:
+        raise SystemExit("用法  wsl.exe --exec ./linux 'ls projects'  或从标准输入传入多行 Bash")
+    root = workspace()
+    with (root / "lock").open("rb") as lock, tempfile.TemporaryFile() as script:
+        cmd = environment(root)
+        if len(sys.argv) == 2:
+            cmd += ["-c", sys.argv[1].replace("\r\n", "\n")]
+            stdin = None
+        else:
+            script.write(sys.stdin.buffer.read().replace(b"\r\n", b"\n"))
+            script.seek(0)
+            stdin = script
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        if not (root / "active").is_file():
+            raise SystemExit("此工作目录未开放")
+        with subprocess.Popen(cmd, stdin=stdin) as job:
+            while job.poll() is None:
+                if not (root / "active").is_file():
+                    job.kill()
+                    break
+                try:
+                    job.wait(timeout=0.2)
+                except subprocess.TimeoutExpired:
+                    pass
+    return job.returncode if job.returncode >= 0 else 128 - job.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

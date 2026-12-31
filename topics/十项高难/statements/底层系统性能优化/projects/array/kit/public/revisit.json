@@ -1,0 +1,36 @@
+{
+  "stage": "U", "type": "U16", "shape": [16, 128, 256],
+  "source": "field",
+  "sessions": [
+    [
+      {"op": "read", "lo": [6, 48, 96], "hi": [10, 80, 160]},
+      {"op": "commit", "patches": [
+        {"lo": [7, 60, 120], "hi": [9, 68, 136], "data": {"pattern": "11 22"}},
+        {"lo": [7, 63, 124], "hi": [9, 65, 132], "data": "random"}
+      ]},
+      {"op": "gather", "indices": [278654, 245627, 245628, 245628, 0], "recheck": true},
+      {"op": "read", "lo": [7, 56, 96], "hi": [9, 72, 160], "recheck": true},
+      {"op": "gather", "count": 64, "repeat": 4, "tail": true},
+      {"op": "commit", "patches": [
+        {"lo": [8, 64, 126], "hi": [9, 73, 135], "data": {"pattern": "00 80"}},
+        {"lo": [15, 127, 254], "hi": [16, 128, 256], "data": {"hex": "de ad be ef"}}
+      ]}
+    ],
+    [
+      {"op": "gather", "indices": [524287, 278653, 278654, 245628, 278654], "recheck": true},
+      {"op": "read", "lo": [7, 60, 120], "hi": [9, 76, 140], "recheck": true},
+      {"op": "read", "lo": [13, 96, 192], "hi": [16, 128, 256]},
+      {"op": "gather", "count": 32, "repeat": 3},
+      {"op": "read", "lo": [6, 48, 96], "hi": [10, 80, 160]},
+      {"op": "commit", "patches": [
+        {"lo": [7, 63, 124], "hi": [9, 65, 132], "data": {"pattern": "11 22"}}
+      ]}
+    ],
+    [
+      {"op": "gather", "indices": [245628, 278654, 524287, 245627, 0], "recheck": true},
+      {"op": "read", "lo": [0, 64, 126], "hi": [16, 65, 127], "recheck": true},
+      {"op": "gather", "count": 64, "repeat": 4, "tail": true},
+      {"op": "read", "lo": [0, 63, 120], "hi": [16, 65, 130]}
+    ]
+  ]
+}

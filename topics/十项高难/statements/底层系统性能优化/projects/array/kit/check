@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Run local examples without touching the submitted source tree."""
+import argparse
+import functools
+import hashlib
+import json
+import os
+from pathlib import Path
+from statistics import geometric_mean
+import sys
+
+sys.dont_write_bytecode = True
+KIT = Path(__file__).resolve().parent
+PUBLIC = KIT / "public"
+BASELINE = KIT / "baseline/bin/array"
+CURRENT = Path(os.environ.get("OUT") or KIT.parent / "out").resolve() / "bin/array"
+CACHE = Path(os.environ.get("BUILD_DIR") or KIT.parent / "build") / "public-array"
+QUICK = ("demo", "bits", "patches")
+EXAMPLES = {p.stem: p for p in sorted(PUBLIC.glob("*.json"))}
+CHECK_ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError, OverflowError)
+sys.path[:0] = [str(KIT / "sdk"), str(PUBLIC)]
+
+
+def select():
+    parser = argparse.ArgumentParser(description="逐字节核对公开数组样例并计时。见 kit/public/README.md。")
+    parser.add_argument("names", nargs="*", metavar="NAME", help="quick（默认）、all 或公开样例名，可多选")
+    parser.add_argument("--list", action="store_true", help="列出可选样例")
+    parser.add_argument("--case", type=Path, action="append", default=[], help="自定义 JSON，可重复")
+    parser.add_argument("--seed", type=int, default=1, help="逐例生成随机数据和请求的种子，默认 1")
+    parser.add_argument("--json", action="store_true", help="输出 JSON，含逐请求计时")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--baseline", action="store_true", help="只测原版并刷新所选样例的缓存")
+    mode.add_argument("--compare", action="store_true", help="测当前构建，缺少原版记录时先补测")
+    args = parser.parse_intermixed_args()
+    if args.list:
+        listing = {"quick": QUICK, "all": list(EXAMPLES)}
+        if args.json:
+            print(json.dumps(listing))
+        else:
+            for group, names in listing.items():
+                print(group, *names)
+        parser.exit()
+    paths = []
+    for name in args.names or ([] if args.case else ["quick"]):
+        if name in ("quick", "all"):
+            paths.extend(EXAMPLES[n] for n in (QUICK if name == "quick" else EXAMPLES))
+        elif name in EXAMPLES:
+            paths.append(EXAMPLES[name])
+        else:
+            parser.error(f"未知样例 {name}。用 --list 查阅，用 --case PATH 指定 JSON")
+    return args, list(dict.fromkeys(paths + args.case))
+
+
+def measure(exe, case):
+    from array_host import run_case
+    result = run_case(str(exe), case)
+    metrics = {"archive_B": max(result["sizes"]), "peak_B": result["peak_bytes"],
+               "encode_ms": result["encode_ns"] / 1e6}
+    times = {}
+    batches = []
+    for i, session in enumerate(result["sessions"]):
+        for report in session:
+            kind, ms = report["kind"], report["ns"] / 1e6
+            times.setdefault(kind, []).append(ms)
+            if kind == "commit":
+                batches.append(dict(version=report["version"], commit_session=i, commit_ms=ms,
+                                    recheck_ms=0, recheck_count=0))
+            elif kind == "recheck":
+                batch = batches[-1]
+                batch["recheck_ms"] += ms
+                batch["recheck_count"] += 1
+                batch["last_recheck_session"] = i
+    for name, values in times.items():
+        if name == "tail":
+            metrics["tail_ms"] = geometric_mean(sorted(values, reverse=True)[:3])
+        elif name != "recheck":
+            if name != "commit":
+                metrics[name + "_total_ms"] = sum(values)
+            # Keep the original per-request means for existing callers.
+            metrics[name + "_ms"] = sum(values) / len(values)
+    if "recheck" in times:
+        for batch in batches:
+            batch["update_ms"] = batch["commit_ms"] + batch["recheck_ms"]
+        metrics["update_total_ms"] = sum(b["update_ms"] for b in batches)
+    return {"metrics": metrics, "counts": {k: len(v) for k, v in times.items()},
+            "update_batches": batches if "recheck" in times else [],
+            "peak_source": result["peak_source"], "sizes": result["sizes"],
+            "elapsed_ns": result["elapsed_ns"], "sessions": result["sessions"]}
+
+
+@functools.cache
+def baseline_id():
+    digest = hashlib.sha256()
+    for path in (BASELINE, KIT / "sdk/array_host.py", KIT / "sdk/array_public.py", Path(__file__)):
+        digest.update(path.read_bytes())
+    return digest.digest()
+
+
+def cache_file(case):
+    # A changed external input must invalidate the original timing as well.
+    digest = hashlib.sha256(baseline_id())
+    digest.update(hashlib.sha256(case["source"]).digest())
+    spec = {k: v for k, v in case.items() if k != "source"}
+    digest.update(json.dumps(spec, sort_keys=True,
+                             default=lambda data: hashlib.sha256(data).hexdigest()).encode())
+    return CACHE / (digest.hexdigest() + ".json")
+
+
+def reference(case, args):
+    record = cache_file(case)
+    old = None
+    if not args.baseline and record.is_file():
+        old = json.loads(record.read_text())
+    if args.baseline or (args.compare and old is None):
+        # The host applies commits to its source in place.
+        original = case if args.baseline else dict(case, source=case["source"].copy())
+        old = measure(BASELINE, original)
+        CACHE.mkdir(parents=True, exist_ok=True)
+        temporary = record.with_suffix(f".{os.getpid()}.tmp")
+        temporary.write_text(json.dumps(old), encoding="utf-8")
+        temporary.replace(record)
+    return old
+
+
+def check(path, args):
+    from cases import load_case
+    case = load_case(path, args.seed)
+    report = dict(case=str(path), seed=args.seed, stage=case["stage"],
+                  raw_B=len(case["source"]), target="baseline" if args.baseline else "current")
+    try:
+        old = reference(case, args)
+    except CHECK_ERRORS as exc:
+        if args.baseline:
+            raise
+        # A custom storage limit may be achievable only by the new implementation.
+        report["baseline_error"] = f"{type(exc).__name__}: {exc}"
+        old = None
+    try:
+        data = old if args.baseline else measure(CURRENT, case)
+    except CHECK_ERRORS as exc:
+        return dict(report, ok=False, error=f"{type(exc).__name__}: {exc}")
+    report.update(ok=True, **data)
+    if old is not None and not args.baseline:
+        report["baseline"] = old["metrics"]
+        report["relative"] = {k: v / old["metrics"][k] for k, v in data["metrics"].items()
+                              if old["metrics"][k] and
+                              (k != "peak_B" or old["peak_source"] == data["peak_source"])}
+    return report
+
+
+def display(result):
+    name = Path(result["case"]).stem
+    if "baseline_error" in result:
+        print(f"WARN {name}  原版对照不可用，本例仅报告当前程序  {result['baseline_error']}")
+    if not result["ok"]:
+        print(f"FAIL {name}  {result['target']}  {result['error']}", flush=True)
+        return
+    print(f"PASS {name}  {result['stage']}  {result['target']}  {result['raw_B']} B"
+          f"  peak={result['peak_source']}  {result['elapsed_ns'] / 1e6:.3f} ms")
+    for key, value in result["metrics"].items():
+        text = f"{value:.4f}" if key.endswith("_ms") else str(value)
+        if key == "archive_B":
+            text += f" ({value / result['raw_B']:.2%})"
+        if key in result.get("relative", {}):
+            text += f"  {result['relative'][key]:.3f}x"
+        kind = key.removesuffix("_ms")
+        count = result["counts"].get(kind)
+        suffix = f"  单次均值 n={count}" if count and kind != "tail" else ""
+        if key == "tail_ms":
+            suffix = f"  最慢 {min(count, 3)}/{count} 条的几何平均"
+        print(f"  {key:<16} {text}{suffix}")
+    if result["update_batches"]:
+        print("  更新至复读合计包含每批提交与专用复读。专用复读和尾部请求不计入普通读取。")
+        for b in result["update_batches"]:
+            reopen = "跨进程" if b["commit_session"] != b["last_recheck_session"] else "同进程"
+            print(f"    v{b['version']} {reopen}  提交 {b['commit_ms']:.4f} + "
+                  f"复读 {b['recheck_count']} 条 {b['recheck_ms']:.4f} = {b['update_ms']:.4f} ms")
+    elif "commit" in result["counts"]:
+        print("  本例未标记专用复读，提交均值仅供诊断。可用 ./kit/check revisit 查看更新至复读。")
+    sys.stdout.flush()
+
+
+def main():
+    args, paths = select()
+    results = []
+    for path in paths:
+        try:
+            if not args.baseline and not CURRENT.is_file():
+                raise FileNotFoundError(f"未找到 {CURRENT}，请先运行 ./kit/build")
+            result = check(path, args)
+        except CHECK_ERRORS as exc:
+            result = dict(ok=False, case=str(path), target="baseline" if args.baseline else "current",
+                          error=f"{type(exc).__name__}: {exc}")
+        results.append(result)
+        if not args.json:
+            display(result)
+    if args.json:
+        print(json.dumps(results, ensure_ascii=False))
+    elif any(r.get("relative") for r in results):
+        print("x 为当前值 / 原版值，越小越好。")
+    elif not args.baseline and any(r["ok"] and "baseline_error" not in r for r in results):
+        print("暂无匹配的原版记录。加 --compare 可补测。")
+    if not args.json:
+        print("公开自测只作本机诊断。普通读取看 *_total_ms，单次均值供定位，不估算正式得分。")
+    return int(not all(r["ok"] for r in results))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

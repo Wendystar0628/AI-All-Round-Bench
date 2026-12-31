@@ -1,0 +1,26 @@
+#!/bin/bash
+# Run once in the final Linux workspace, before timing starts.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+case "$*" in
+  ""|--no-warm) ;;
+  *) echo 'usage: bash kit/setup [--no-warm]' >&2; exit 2 ;;
+esac
+[[ "$PWD" != *[[:space:]:,]* ]] || { echo "Unsupported QEMU build path: $PWD" >&2; exit 2; }
+umask 022
+[[ ! -e answer/src ]] || { echo "answer/src already exists" >&2; exit 2; }
+mkdir kit/src kit/deps
+tar -xJf kit/offline/qemu-10.2.1.tar.xz --strip-components=1 --no-same-owner -C kit/src
+cp -a --reflink=auto kit/src answer/src
+# Upstream includes a dangling link outside the tree for a macOS EDK2 build.
+unlink answer/src/roms/edk2/EmulatorPkg/Unix/Host/X11IncludeHack
+for file in kit/offline/debs/*.deb; do dpkg-deb -x "$file" kit/deps; done
+sed -i 's|^prefix=/usr$|prefix=${pcfiledir}/../../..|' kit/deps/usr/lib/x86_64-linux-gnu/pkgconfig/*.pc
+python3 -m zipfile -e kit/src/python/wheels/meson-*.whl kit/deps/meson
+chmod +x kit/build kit/bin/meson answer/build.sh kit/baseline{,-fast}/bin/qemu-system-riscv64
+bash kit/setup-guest
+chmod -R a+rX kit
+if [[ ${1:-} != --no-warm ]]; then
+  ./kit/build
+  unlink answer/src/subprojects/.wraplock
+fi

@@ -1,0 +1,431 @@
+{
+  "unit": "mm",
+  "source": "interface/interface.json",
+  "note": "file 相对 transmission_kit。source 为接口表字段路径，数组下标从 0 开始。各 STEP 为独立量规或参考域，允许相互重叠，不计质量。尺寸、配合和例外以接口表及 data.md 为准。",
+  "frames": {
+    "assembly": "装配坐标，无需变换。",
+    "port_center": "轴向与装配坐标一致，原点平移到实测阀板油口中心。"
+  },
+  "solids": {
+    "envelope": {
+      "file": "interface/envelope.step",
+      "source": "envelope",
+      "kind": "allowed",
+      "frame": "assembly",
+      "note": "主包络，圆柱与底部长方体取并集。两轴外伸区域另列。"
+    },
+    "envelope_cylinder": {
+      "file": "interface/envelope_cylinder.step",
+      "source": "envelope",
+      "kind": "component",
+      "frame": "assembly",
+      "note": "主包络的圆柱部分。"
+    },
+    "envelope_valve_box": {
+      "file": "interface/envelope_valve_box.step",
+      "source": "envelope.valve_box_mm",
+      "kind": "component",
+      "frame": "assembly",
+      "note": "主包络的阀板区部分。"
+    },
+    "input_extension": {
+      "file": "interface/input_extension.step",
+      "source": "envelope.input_extension",
+      "kind": "conditional",
+      "frame": "assembly",
+      "note": "仅供输入轴伸出，包含过渡区。花键工作段另按型线核验。"
+    },
+    "output_extension": {
+      "file": "interface/output_extension.step",
+      "source": "envelope.output_extension",
+      "kind": "conditional",
+      "frame": "assembly",
+      "note": "仅供输出轴伸出，包含过渡区。花键工作段另按型线核验。"
+    },
+    "IN-SPLINE": {
+      "file": "interface/IN-SPLINE.step",
+      "source": "shaft_profiles.IN-SPLINE",
+      "kind": "profile",
+      "frame": "assembly",
+      "note": "外花键全长参考型线，仅外廓有效。内部填充不限定轴的内孔。"
+    },
+    "OUT-SPLINE": {
+      "file": "interface/OUT-SPLINE.step",
+      "source": "shaft_profiles.OUT-SPLINE",
+      "kind": "profile",
+      "frame": "assembly",
+      "note": "外花键全长参考型线，仅外廓有效。内部填充不限定轴的内孔。"
+    },
+    "MG-HUB": {
+      "file": "interface/MG-HUB.step",
+      "source": "motor.rotor_bore",
+      "kind": "profile",
+      "frame": "assembly",
+      "note": "与转子内花键配对的输入构件外花键，仅外廓有效。内部填充不限定内孔。"
+    },
+    "motor_zone": {
+      "file": "interface/motor_zone.step",
+      "source": "motor_zone",
+      "kind": "reserved",
+      "frame": "assembly",
+      "note": "电机完整预留区。其他件只可在已核实的对应例外范围内进入。"
+    },
+    "motor_keepout": {
+      "file": "interface/motor_keepout.step",
+      "source": "motor_zone",
+      "kind": "forbidden",
+      "frame": "assembly",
+      "note": "扣除转子毂、两端挡肩及全部定子螺孔例外后，除定子、转子外任何零件均禁止进入。各例外区仍须分别核验。"
+    },
+    "hub_exception": {
+      "file": "interface/hub_exception.step",
+      "source": "motor_zone.hub_exception",
+      "kind": "conditional",
+      "frame": "assembly",
+      "note": "仅供输入构件的配对外花键伸入相应齿槽。"
+    },
+    "shoulder_front": {
+      "file": "interface/shoulder_front.step",
+      "source": "motor_zone.shoulder_exceptions[0]",
+      "kind": "conditional",
+      "frame": "assembly",
+      "note": "仅供定位该端转子的挡肩或挡圈使用。"
+    },
+    "shoulder_rear": {
+      "file": "interface/shoulder_rear.step",
+      "source": "motor_zone.shoulder_exceptions[1]",
+      "kind": "conditional",
+      "frame": "assembly",
+      "note": "仅供定位该端转子的挡肩或挡圈使用。"
+    },
+    "stator_installed": {
+      "file": "interface/stator_installed.step",
+      "source": "motor.stator",
+      "kind": "installed",
+      "frame": "assembly",
+      "note": "定子位于装配位，螺孔以小径表示。"
+    },
+    "rotor_installed": {
+      "file": "interface/rotor_installed.step",
+      "source": "motor.rotor",
+      "kind": "installed",
+      "frame": "assembly",
+      "note": "转子位于装配位，第一条内齿槽中线朝 +Y。"
+    },
+    "stator_pilot": {
+      "file": "interface/stator_pilot.step",
+      "source": "motor.stator_seat.pilot",
+      "kind": "cylinder",
+      "frame": "assembly",
+      "note": "定位孔量规。取完整外圆柱面，直径为座孔直径。"
+    },
+    "front_face": {
+      "file": "interface/front_face.step",
+      "source": "front_face",
+      "kind": "plane",
+      "frame": "assembly",
+      "note": "前端环带，扣除螺纹小径孔口。取 +X 端面，向 −X 垫厚的 1 mm 仅供显示。"
+    },
+    "front_thread_01": {
+      "file": "interface/front_thread_01.step",
+      "source": "front_face.threads.centers_mm[0]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "前端螺纹小径孔。"
+    },
+    "front_thread_02": {
+      "file": "interface/front_thread_02.step",
+      "source": "front_face.threads.centers_mm[1]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "前端螺纹小径孔。"
+    },
+    "front_thread_03": {
+      "file": "interface/front_thread_03.step",
+      "source": "front_face.threads.centers_mm[2]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "前端螺纹小径孔。"
+    },
+    "front_thread_04": {
+      "file": "interface/front_thread_04.step",
+      "source": "front_face.threads.centers_mm[3]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "前端螺纹小径孔。"
+    },
+    "front_thread_05": {
+      "file": "interface/front_thread_05.step",
+      "source": "front_face.threads.centers_mm[4]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "前端螺纹小径孔。"
+    },
+    "front_thread_06": {
+      "file": "interface/front_thread_06.step",
+      "source": "front_face.threads.centers_mm[5]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "前端螺纹小径孔。"
+    },
+    "front_thread_07": {
+      "file": "interface/front_thread_07.step",
+      "source": "front_face.threads.centers_mm[6]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "前端螺纹小径孔。"
+    },
+    "front_thread_08": {
+      "file": "interface/front_thread_08.step",
+      "source": "front_face.threads.centers_mm[7]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "前端螺纹小径孔。"
+    },
+    "front_thread_09": {
+      "file": "interface/front_thread_09.step",
+      "source": "front_face.threads.centers_mm[8]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "前端螺纹小径孔。"
+    },
+    "front_thread_10": {
+      "file": "interface/front_thread_10.step",
+      "source": "front_face.threads.centers_mm[9]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "前端螺纹小径孔。"
+    },
+    "front_thread_11": {
+      "file": "interface/front_thread_11.step",
+      "source": "front_face.threads.centers_mm[10]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "前端螺纹小径孔。"
+    },
+    "front_thread_12": {
+      "file": "interface/front_thread_12.step",
+      "source": "front_face.threads.centers_mm[11]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "前端螺纹小径孔。"
+    },
+    "stator_seat": {
+      "file": "interface/stator_seat.step",
+      "source": "motor.stator_seat",
+      "kind": "plane",
+      "frame": "assembly",
+      "note": "定子安装环带，扣除壳体贯通孔口。取 +X 端面，向 −X 垫厚的 1 mm 仅供显示。"
+    },
+    "stator_thread_01": {
+      "file": "interface/stator_thread_01.step",
+      "source": "motor.stator_seat.threads.centers_mm[0]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "定子螺纹小径孔，只有对应定子螺钉可进入。"
+    },
+    "stator_through_01": {
+      "file": "interface/stator_through_01.step",
+      "source": "motor.stator_seat.threads.centers_mm[0]",
+      "kind": "opening",
+      "frame": "assembly",
+      "note": "壳体贯通孔口量规。取 −X 端面，向 +X 的 1 mm 不规定孔深，实际须贯通。"
+    },
+    "stator_thread_02": {
+      "file": "interface/stator_thread_02.step",
+      "source": "motor.stator_seat.threads.centers_mm[1]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "定子螺纹小径孔，只有对应定子螺钉可进入。"
+    },
+    "stator_through_02": {
+      "file": "interface/stator_through_02.step",
+      "source": "motor.stator_seat.threads.centers_mm[1]",
+      "kind": "opening",
+      "frame": "assembly",
+      "note": "壳体贯通孔口量规。取 −X 端面，向 +X 的 1 mm 不规定孔深，实际须贯通。"
+    },
+    "stator_thread_03": {
+      "file": "interface/stator_thread_03.step",
+      "source": "motor.stator_seat.threads.centers_mm[2]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "定子螺纹小径孔，只有对应定子螺钉可进入。"
+    },
+    "stator_through_03": {
+      "file": "interface/stator_through_03.step",
+      "source": "motor.stator_seat.threads.centers_mm[2]",
+      "kind": "opening",
+      "frame": "assembly",
+      "note": "壳体贯通孔口量规。取 −X 端面，向 +X 的 1 mm 不规定孔深，实际须贯通。"
+    },
+    "stator_thread_04": {
+      "file": "interface/stator_thread_04.step",
+      "source": "motor.stator_seat.threads.centers_mm[3]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "定子螺纹小径孔，只有对应定子螺钉可进入。"
+    },
+    "stator_through_04": {
+      "file": "interface/stator_through_04.step",
+      "source": "motor.stator_seat.threads.centers_mm[3]",
+      "kind": "opening",
+      "frame": "assembly",
+      "note": "壳体贯通孔口量规。取 −X 端面，向 +X 的 1 mm 不规定孔深，实际须贯通。"
+    },
+    "stator_thread_05": {
+      "file": "interface/stator_thread_05.step",
+      "source": "motor.stator_seat.threads.centers_mm[4]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "定子螺纹小径孔，只有对应定子螺钉可进入。"
+    },
+    "stator_through_05": {
+      "file": "interface/stator_through_05.step",
+      "source": "motor.stator_seat.threads.centers_mm[4]",
+      "kind": "opening",
+      "frame": "assembly",
+      "note": "壳体贯通孔口量规。取 −X 端面，向 +X 的 1 mm 不规定孔深，实际须贯通。"
+    },
+    "stator_thread_06": {
+      "file": "interface/stator_thread_06.step",
+      "source": "motor.stator_seat.threads.centers_mm[5]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "定子螺纹小径孔，只有对应定子螺钉可进入。"
+    },
+    "stator_through_06": {
+      "file": "interface/stator_through_06.step",
+      "source": "motor.stator_seat.threads.centers_mm[5]",
+      "kind": "opening",
+      "frame": "assembly",
+      "note": "壳体贯通孔口量规。取 −X 端面，向 +X 的 1 mm 不规定孔深，实际须贯通。"
+    },
+    "stator_thread_07": {
+      "file": "interface/stator_thread_07.step",
+      "source": "motor.stator_seat.threads.centers_mm[6]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "定子螺纹小径孔，只有对应定子螺钉可进入。"
+    },
+    "stator_through_07": {
+      "file": "interface/stator_through_07.step",
+      "source": "motor.stator_seat.threads.centers_mm[6]",
+      "kind": "opening",
+      "frame": "assembly",
+      "note": "壳体贯通孔口量规。取 −X 端面，向 +X 的 1 mm 不规定孔深，实际须贯通。"
+    },
+    "stator_thread_08": {
+      "file": "interface/stator_thread_08.step",
+      "source": "motor.stator_seat.threads.centers_mm[7]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "定子螺纹小径孔，只有对应定子螺钉可进入。"
+    },
+    "stator_through_08": {
+      "file": "interface/stator_through_08.step",
+      "source": "motor.stator_seat.threads.centers_mm[7]",
+      "kind": "opening",
+      "frame": "assembly",
+      "note": "壳体贯通孔口量规。取 −X 端面，向 +X 的 1 mm 不规定孔深，实际须贯通。"
+    },
+    "stator_thread_09": {
+      "file": "interface/stator_thread_09.step",
+      "source": "motor.stator_seat.threads.centers_mm[8]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "定子螺纹小径孔，只有对应定子螺钉可进入。"
+    },
+    "stator_through_09": {
+      "file": "interface/stator_through_09.step",
+      "source": "motor.stator_seat.threads.centers_mm[8]",
+      "kind": "opening",
+      "frame": "assembly",
+      "note": "壳体贯通孔口量规。取 −X 端面，向 +X 的 1 mm 不规定孔深，实际须贯通。"
+    },
+    "stator_thread_10": {
+      "file": "interface/stator_thread_10.step",
+      "source": "motor.stator_seat.threads.centers_mm[9]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "定子螺纹小径孔，只有对应定子螺钉可进入。"
+    },
+    "stator_through_10": {
+      "file": "interface/stator_through_10.step",
+      "source": "motor.stator_seat.threads.centers_mm[9]",
+      "kind": "opening",
+      "frame": "assembly",
+      "note": "壳体贯通孔口量规。取 −X 端面，向 +X 的 1 mm 不规定孔深，实际须贯通。"
+    },
+    "stator_thread_11": {
+      "file": "interface/stator_thread_11.step",
+      "source": "motor.stator_seat.threads.centers_mm[10]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "定子螺纹小径孔，只有对应定子螺钉可进入。"
+    },
+    "stator_through_11": {
+      "file": "interface/stator_through_11.step",
+      "source": "motor.stator_seat.threads.centers_mm[10]",
+      "kind": "opening",
+      "frame": "assembly",
+      "note": "壳体贯通孔口量规。取 −X 端面，向 +X 的 1 mm 不规定孔深，实际须贯通。"
+    },
+    "stator_thread_12": {
+      "file": "interface/stator_thread_12.step",
+      "source": "motor.stator_seat.threads.centers_mm[11]",
+      "kind": "hole",
+      "frame": "assembly",
+      "note": "定子螺纹小径孔，只有对应定子螺钉可进入。"
+    },
+    "stator_through_12": {
+      "file": "interface/stator_through_12.step",
+      "source": "motor.stator_seat.threads.centers_mm[11]",
+      "kind": "opening",
+      "frame": "assembly",
+      "note": "壳体贯通孔口量规。取 −X 端面，向 +X 的 1 mm 不规定孔深，实际须贯通。"
+    },
+    "output_seal": {
+      "file": "interface/output_seal.step",
+      "source": "output_seal.standard",
+      "kind": "installed",
+      "frame": "assembly",
+      "note": "输出油封位于装配位。"
+    },
+    "output_journal": {
+      "file": "interface/output_journal.step",
+      "source": "output_seal.shaft_diameter_mm",
+      "kind": "cylinder",
+      "frame": "assembly",
+      "note": "输出油封轴颈量规，仅外圆柱面有效。"
+    },
+    "output_bore": {
+      "file": "interface/output_bore.step",
+      "source": "output_seal.bore_diameter_mm",
+      "kind": "cylinder",
+      "frame": "assembly",
+      "note": "输出油封座孔量规，仅外圆柱面有效。"
+    },
+    "valve_face": {
+      "file": "interface/valve_face.step",
+      "source": "valve_face.box_mm",
+      "kind": "plane",
+      "frame": "assembly",
+      "note": "阀板面取 +Z 端面，向 −Z 垫厚的 1 mm 仅供显示。油口位置自定。"
+    },
+    "pressure_port_min": {
+      "file": "interface/pressure_port_min.step",
+      "source": "valve_face.min_pressure_port_diameter_mm",
+      "kind": "opening",
+      "frame": "port_center",
+      "note": "压力油口最小直径量规。取 +Z 端面，向 −Z 的 1 mm 不规定孔深。"
+    },
+    "lubrication_port_min": {
+      "file": "interface/lubrication_port_min.step",
+      "source": "valve_face.min_lubrication_port_diameter_mm",
+      "kind": "opening",
+      "frame": "port_center",
+      "note": "润滑油口最小直径量规。取 +Z 端面，向 −Z 的 1 mm 不规定孔深。"
+    }
+  }
+}

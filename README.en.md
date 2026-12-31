@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/自述配图/hero-en.png" width="100%" alt="AI All-Round Bench. AI Decathlon covers 13 tasks in 10 categories, with 60–100 minutes per task. AI Aesthetics has an untimed music video and nine other briefs of 60–150 minutes each. AI Decathlon Hard, with ten timed tasks scored by programs, and AI Model Archaeology, which retests flagship models by release period, are in preparation."></p>
+<p align="center"><img src="assets/自述配图/hero-en.png" width="100%" alt="AI All-Round Bench. AI Decathlon covers 13 tasks in 10 categories, with 60–100 minutes per task. AI Aesthetics has an untimed music video and nine other briefs of 60–150 minutes each. AI Decathlon Hard has released ten timed tasks and a replication guide. AI Model Archaeology is in preparation."></p>
 
 <h1 align="center">AI All-Round Bench</h1>
 
@@ -17,7 +17,7 @@
 - [Introduction](#introduction)
 - [AI Decathlon](#ai-decathlon)
 - [AI Aesthetics](#ai-aesthetics)
-- [AI Decathlon Hard (In Preparation)](#ai-decathlon-hard-in-preparation)
+- [AI Decathlon Hard](#ai-decathlon-hard)
 - [AI Model Archaeology (In Preparation)](#ai-model-archaeology-in-preparation)
 - [How Tests Run](#how-tests-run)
   - [Ground Rules](#ground-rules)
@@ -36,7 +36,7 @@ We test **a model together with the coding agent it uses**, such as Claude Code 
 |---|---|---|---|
 | [AI Decathlon](#ai-decathlon) | 13 tasks in 10 categories, 60–100 minutes each | Each task scored 0–100, combined into a weighted total | [Online](https://octathlon.wendystars.com/decathlon/en/) |
 | [AI Aesthetics](#ai-aesthetics) | 10 creative directions: an untimed music video and nine tasks of 60–150 minutes | Works shown side by side, with AI judges' reviews and audience voting | [Online](https://octathlon.wendystars.com/aesthetics/en/) |
-| [AI Decathlon Hard](#ai-decathlon-hard-in-preparation) | 10 timed tasks of higher difficulty | Scored entirely by programs, averaged over the ten tasks | In preparation |
+| [AI Decathlon Hard](#ai-decathlon-hard) | 10 timed tasks of higher difficulty | Scored entirely by programs, averaged over the ten tasks | [Tasks and replication](topics/十项高难/README.md) |
 | [AI Model Archaeology](#ai-model-archaeology-in-preparation) | Flagship models from each period, tested again | Separate tasks per period, with scores compared only within a period | In preparation |
 
 ## AI Decathlon
@@ -103,9 +103,9 @@ The website shows images of every work. Works can be downloaded in eight directi
 | How the showcase runs, how stills are chosen and how to open a downloaded work | [Notes](https://octathlon.wendystars.com/aesthetics/en/about/) |
 | Original statements, times and ports | [Topic README (Chinese)](topics/十项审美/README.md) |
 
-## AI Decathlon Hard (In Preparation)
+## AI Decathlon Hard
 
-AI Decathlon Hard consists of ten timed tasks, each more difficult than those in AI Decathlon and all scored by programs. The tasks are not public during preparation.
+The [ten tasks and grading guides](topics/十项高难/README.md) cover timed challenges of 60–180 minutes each. The [replication guide and prompts](topics/十项高难/复测/README.md) use the original conditions by default. Hardware calibration is optional. **Scores from different machines should not be compared directly, even after calibration.** Some large dependencies and third-party practice bots and opponents must be [obtained separately](topics/十项高难/复测/外部文件准备.md).
 
 ## AI Model Archaeology (In Preparation)
 

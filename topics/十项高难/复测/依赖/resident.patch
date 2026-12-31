@@ -1,0 +1,51 @@
+--- a/cpp/command/gtp.cpp
++++ b/cpp/command/gtp.cpp
+@@ -34,6 +34,7 @@
+   "rectangular_boardsize",
+ 
+   "clear_board",
++  "kata-bench-reset",
+   "set_position",
+   "komi",
+   //GTP extension - get KataGo's current komi setting
+@@ -2424,6 +2425,40 @@
+       }
+     }
+ 
++    else if(command == "kata-bench-reset") {
++      // Fixed 19x19, alternating, no handicap. Keep only deterministic NN servers warm.
++      uint64_t seed = 0;
++      if(pieces.empty() || !Global::tryStringToUInt64(pieces[0],seed) ||
++         engine->nnEval->getDoRandomize() || (engine->humanEval != NULL && engine->humanEval->getDoRandomize())) {
++        responseIsError = true;
++        response = "Expected a game seed and nnRandomize=false";
++      }
++      else {
++        engine->stopAndWait();
++        engine->clearCache();
++        delete engine->bot;
++        engine->bot = NULL;
++        engine->lastSearchFactor = 1.0;
++        engine->desiredDynamicPDAForWhite = 0.0;
++        engine->bTimeControls = TimeControls();
++        engine->wTimeControls = TimeControls();
++        engine->genmoveTimeSum = 0.0;
++        engine->genmoveSamples.clear();
++        cfg.overrideKey("searchRandSeed","go-search-" + Global::uint64ToString(seed));
++        engine->setOrResetBoardSize(cfg,logger,seedRand,19,19,logger.isLoggingToStderr());
++        response = Global::uint64ToString(seed);
++        // Adjudication supplies the whole, validated move list in a single request.
++        for(size_t i = 1; i < pieces.size(); i++) {
++          Loc loc;
++          if(!tryParseLoc(pieces[i],engine->bot->getRootBoard(),loc) ||
++             !engine->play(loc,(i%2 == 1) ? P_BLACK : P_WHITE)) {
++            responseIsError = true;
++            response = "Illegal move at " + Global::intToString((int)i);
++            break;
++          }
++        }
++      }
++    }
+     else if(command == "clear_board") {
+       maybeSaveAvoidPatterns(false);
+       if(autoAvoidPatterns && shouldReloadAutoAvoidPatterns) {
