@@ -191,7 +191,16 @@ If an API error, exhausted quota or machine fault interrupts a run, finished fil
 
 ## Replication
 
-The [replication guide (Chinese)](测试说明.md) covers the full setup: environment, task handout, timing, failure handling and grading.
+> [!CAUTION]
+> **Do not give the tested model this whole repository.** It contains the grading guides, full-mark targets and reference answers. Letting a model work inside the repository, or sending it the repository link, makes the test open-book.
+
+1. **Deploy**: the host clones the repository to a directory the tested account cannot read, then installs the dependencies for the chosen tasks.
+2. **Prepare**: create a workspace outside the repository that holds only the task's statement and handout materials.
+3. **Isolate**: run the model under a separate account or in a virtual machine, cut network access as the statement requires, and check that it cannot open the repository.
+4. **Run**: open a blank session in that workspace and start the clock with the opening prompt. A host AI that has read the repository must not answer the task itself.
+5. **Grade**: collect the submission at the deadline, grade it in a separate environment with the grading guide, and report how the run was isolated.
+
+The [deployment and test flow (Chinese)](测试说明.md#部署和测试流程) lists what may and may not be handed out for each topic. The [replication guide (Chinese)](测试说明.md) covers the full setup: environment, task handout, timing, failure handling and grading.
 
 - **AI Decathlon**: ray tracing runs on an RTX 4080 and circuit simulation on an i7-14700KF. Different hardware changes speedups and scores, so the baseline and the submission must be measured again on the same machine.
 - **AI Decathlon Hard**: install the dependencies for the chosen tasks from the [environment setup (Chinese)](topics/十项高难/复测/环境搭建.md), then follow the [replication guide (Chinese)](topics/十项高难/复测/README.md) to prepare, time and grade the runs.
