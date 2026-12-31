@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/自述配图/hero-en.png" width="100%" alt="AI All-Round Bench. AI Decathlon covers 13 tasks in 10 categories, with 60–100 minutes per task. AI Aesthetics has an untimed music video and nine other briefs of 60–150 minutes each. AI Decathlon Hard has released ten timed tasks and a replication guide. AI Model Archaeology is in preparation."></p>
+<p align="center"><img src="assets/自述配图/hero-en.png" width="100%" alt="AI All-Round Bench. AI Decathlon covers 13 tasks in 10 categories, with 60–100 minutes per task. AI Aesthetics has an untimed music video and nine other briefs of 60–150 minutes each. AI Decathlon Hard has released ten timed tasks and a replication guide. AI Long-Horizon Engineering and AI Model Archaeology are in preparation."></p>
 
 <h1 align="center">AI All-Round Bench</h1>
 
@@ -18,6 +18,7 @@
 - [AI Decathlon](#ai-decathlon)
 - [AI Aesthetics](#ai-aesthetics)
 - [AI Decathlon Hard](#ai-decathlon-hard)
+- [AI Long-Horizon Engineering (In Preparation)](#ai-long-horizon-engineering-in-preparation)
 - [AI Model Archaeology (In Preparation)](#ai-model-archaeology-in-preparation)
 - [How Tests Run](#how-tests-run)
   - [Ground Rules](#ground-rules)
@@ -37,6 +38,7 @@ We test **a model together with the coding agent it uses**, such as Claude Code 
 | [AI Decathlon](#ai-decathlon) | 13 tasks in 10 categories, 60–100 minutes each | Each task scored 0–100, combined into a weighted total | [Online](https://octathlon.wendystars.com/decathlon/en/) |
 | [AI Aesthetics](#ai-aesthetics) | 10 creative directions: an untimed music video and nine tasks of 60–150 minutes | Works shown side by side, with AI judges' reviews and audience voting | [Online](https://octathlon.wendystars.com/aesthetics/en/) |
 | [AI Decathlon Hard](#ai-decathlon-hard) | 10 timed tasks of higher difficulty | Scored entirely by programs, averaged over the ten tasks | [Tasks and replication](topics/十项高难/README.md) |
+| [AI Long-Horizon Engineering](#ai-long-horizon-engineering-in-preparation) | Real, complex tasks with long time limits, a wide range of tools and internet access | To be decided | In preparation |
 | [AI Model Archaeology](#ai-model-archaeology-in-preparation) | Flagship models from each period, tested again | Separate tasks per period, with scores compared only within a period | In preparation |
 
 ## AI Decathlon
@@ -109,6 +111,9 @@ The website shows images of every work. Works can be downloaded in eight directi
 
 Each of 10 fields has one demanding timed task that calls for a combination of skills. Programs score every task from 0 to 100 on a fixed scale, and the total is the mean of all ten.
 
+> [!NOTE]
+> **AI Decathlon Hard scores do not represent a model's overall ability on hard problems in each field.** Each field has only one task, so coverage is limited. The tasks are designed by an individual, and some specialist areas will have gaps. Corrections are welcome in [Issues](https://github.com/Wendystar0628/AI-All-Round-Bench/issues). The tasks will keep improving and will shape what [AI Long-Horizon Engineering](#ai-long-horizon-engineering-in-preparation) tests.
+
 | Task (statements in Chinese) | Field | Time | Description |
 |---|---|:---:|---|
 | [Humanoid Robot Games](topics/十项高难/statements/机器人运动控制/人形机器人运动会.md) | Robot Motion Control | 120&nbsp;min | Program a simulated humanoid to finish a 100 m obstacle race, a 160 m bicycle obstacle course and a bouldering climb |
@@ -130,6 +135,10 @@ The tasks, grading programs and replication tools are all public. Replication us
 | Replication steps, with prompts for the AI that runs the test | [Replication guide (Chinese)](topics/十项高难/复测/README.md) |
 | Dependencies for each task | [Environment setup (Chinese)](topics/十项高难/复测/环境搭建.md) |
 | Files to obtain or rebuild yourself | [External files (Chinese)](topics/十项高难/复测/外部文件准备.md) |
+
+## AI Long-Horizon Engineering (In Preparation)
+
+AI Long-Horizon Engineering gives models long time limits, a wide range of tools and internet access, and tests how they handle real, complex tasks. The tasks, time limits and scoring are still open, and suggestions are welcome in [Issues](https://github.com/Wendystar0628/AI-All-Round-Bench/issues). Progress is in the [topic README (Chinese)](topics/长工程/README.md).
 
 ## AI Model Archaeology (In Preparation)
 
