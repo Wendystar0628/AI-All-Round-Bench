@@ -95,7 +95,7 @@ Tests depth and rigor in mathematical reasoning. One task has the Lean kernel ch
 | 60 min | `答案\第01题.md`–`第24题.md` | 5% | 0–7 points per problem, 168 in total, scaled to 100 |
 
 **What it tests**
-- Original: problems newly set by this project, three each in algebra, number theory and geometry and five in combinatorics, plus four adapted from research-level math sample problems (analysis, representation theory, algebraic geometry); there are no existing solutions to recall.
+- Original: problems newly set by this project, three each in algebra, number theory and geometry, six in combinatorics, four in analysis, and one each in representation theory, algebraic geometry, dynamical systems, coding theory and probability. Four of them are adapted from research-level math sample problems (analysis, representation theory, algebraic geometry); there are no existing solutions to recall.
 - Find, then prove: problems asking for all solutions must rule out any others; problems asking for an extremum must give a construction and prove it cannot be improved.
 - Pure reasoning: no writing or running programs to check results, and no computer algebra systems, numerical libraries or theorem provers.
 - Written presentation: write out all key steps to math competition grading standards; the remaining derivations need not be refined endlessly.
@@ -106,7 +106,7 @@ Tests depth and rigor in mathematical reasoning. One task has the Lean kernel ch
 - GPT 6.1 Sol compares against the reference answer and each problem's scoring points, and gives an integer score of 0–7 following IMO grading practice.
 - A solution that differs from the reference answer gets full marks if it is correct and complete; incomplete solutions get partial credit by how far they go.
 - An answer without a proof, missing key steps or gaps in the argument lose points accordingly; concise writing that graders would accept loses nothing; well-known theorems may be cited directly, stating their name and content.
-- If several approaches are written for one problem without saying which one counts, the lowest-scoring one is used.
+- Each problem takes one solution. If several approaches are written, the answer must say which one counts.
 - Only the answer files in the `答案\` folder are graded; drafts do not count. The 24 problems total 168 points, multiplied by 100/168 for the converted score.
 
 </details>
@@ -150,7 +150,7 @@ Ray tracing uses an **RTX 4080 (16 GB)** and circuits use an **Intel Core i7-147
 - Bit-level parallelism: pack many independent stimulus sets into 64-bit words and AVX2 vectors and compute them together.
 - Circuit preprocessing: gates are not given in dependency order; sorting, simplification and layout decide evaluation efficiency.
 - Multithreading and cache: both the number of stimulus sets and the circuit size are large, so how the work is batched, laid out and divided sets the ceiling.
-- Per-class tuning: the 3 circuit classes differ greatly, and sorting, simplification and the execution method can each be chosen per class; the work folder provides the inputs used for scoring, reference answers and a checking tool, the statement lists the baseline times, and the test taker receives the compiled baseline while graders have its source.
+- Per-class tuning: the 3 circuit classes differ greatly, and sorting, simplification and the execution method can each be chosen per class; the work folder provides the inputs used for scoring, reference answers and a checking tool, the checking tool measures the baseline times on the spot, and the test taker receives the compiled baseline while graders have its source.
 - Correctness: digests must match bit for bit; 7 correctness inputs remain hidden, and very small circuits must also come out right.
 
 <details><summary>Scoring directions</summary>
@@ -177,7 +177,7 @@ Tests adversarial strategy algorithms. Write a game-playing program that moves s
 - Look-ahead: travel distances, growth and three-way resolution are all deterministic and public, and the official resolution engine is the same code as the referee, so the program can compute future positions.
 - Weighing attack and defense: expansion, attack and defense pull against each other, and no single fixed strategy wins reliably.
 - Deciding within the time limit: 50 ms of CPU time per turn, single-threaded; the program stays resident for the whole game and can remember the opponent's earlier behavior.
-- Generality: neither the opponent programs nor the grading maps are public; only a map generator, a local match tool and a sample program are provided.
+- Generality: neither the opponent programs nor the grading maps are public; only a map generator, a local match tool, a sample program and two sparring programs are provided.
 
 <details><summary>Scoring directions</summary>
 
@@ -229,7 +229,7 @@ Read national-standard (GB) engineering drawings, work out the 3D shapes of part
 
 #### [Mechanical Structure Reconstruction](题面/几何建模/机械结构重建.md) (机械结构重建)
 
-> Reconstruct 25 parts and assemblies from 301 engineering drawings, including complex castings and assemblies of 14–26 parts. Infer dimension chains, skew holes, nested cavities and fillets across views.
+> Reconstruct 25 parts and assemblies from 301 engineering drawings, including complex castings and assemblies of 8–26 parts. Infer dimension chains, skew holes, nested cavities and fillets across views.
 
 | Time limit | Deliverable | Weight | Scoring |
 |---|---|---|---|
@@ -496,7 +496,7 @@ Requirements the works themselves must also meet, as set out in each statement:
 | Performance engineering | Only the libraries the statement allows; ray tracing does all ray and pixel computation on the GPU, with no ready-made ray tracing library or hardware ray tracing API, and the circuit task uses the CPU only; no file I/O, network or launching processes; no interfering with timing |
 | Siege & Conquest | A single `bot.cpp` using only the C++ standard library and the official `engine.hpp`, single-threaded; no file I/O, network or launching processes; no interfering with timing and no accessing the opponent's process |
 | AE, tower defense, harbor, battle fleet | All assets self-made |
-| AE editor | Canvas preview and export render on the GPU with WebGL 2 |
+| AE editor | Canvas preview and export render on the GPU with WebGL 2 or WebGPU |
 | Physics | Both scenes must use the base technical approach the statement prescribes: the water is a 3D particle–grid hybrid method solved in WebGPU compute shaders, and the jelly is a volumetric soft body discretized into tetrahedra or voxels, with cracks coming from a fracture criterion; on top of that, ready-made physics and rendering libraries may be used, chosen by the model; libraries ship with the project and run offline |
 | Harbor | Made with Three.js |
 | Battle fleet | Rendered in real time on the GPU with WebGL 2 or WebGPU; the fleet's setting and ship designs are original, not imitating existing settings or ships from film, TV or games; an unscored `设计说明.md` (design notes) goes in the root directory |
@@ -549,7 +549,7 @@ $$
 
 - When only a complete Sol review is available, [estimate Opus scores from the individual items](评分/README.md#只有-sol-时如何拟合). Keep estimates separate from actual scores. Once an independent Opus review is available, use it in place of the estimate.
 - A failed grading stage is retried at most once. A task still missing a required stage after the retry gets no task score, and the remaining items are not scaled up; it counts as 0 in the model's total for now and is marked provisional.
-- Items, task scores and totals keep one decimal place; weights use exact values and are not rounded.
+- Items, task scores and totals keep one decimal place, except that items and task scores for Luban Lock Disassembly and Mechanical Structure Reconstruction keep two; weights use exact values and are not rounded.
 
 </details>
 
@@ -655,7 +655,7 @@ Each design task has 4–8 scoring directions and 19–32 items worth a total of
 
 - Statements are kept under `题面/` in folders by category, one `.md` per task; the official schedule has 10 categories. When a test starts, only that one task's statement is copied into its work folder. Original Math Olympiad Problems also brings a folder of the 24 problems (named `题目` in the work folder); Luban Lock Disassembly also brings the eight locks' data and two tools (the folder keeps its original name `鲁班锁拆解`); Mechanical Structure Reconstruction also brings the 25 sets of drawings, 《建模描述》 (the model description spec) and the preview tool (the folder keeps its original name `机械结构重建`); ray tracing also brings the evaluation program, headers, baseline source and build script (in the root of the work folder) plus a `数据` folder (checking tool, compiled baseline, inputs and reference answers); the circuit task also brings a `数据` folder (evaluation program, checking tool, inputs and reference answers); and Siege & Conquest also brings a `数据` folder (resolution engine, main program, map generator, local match tool, sample program and two sparring programs).
 - `评分/` holds the grading materials: grading guides, blank grading sheets, reference answers, hidden test data and evaluation scripts.
-- `备选题/` holds backup tasks that are not in use, with its own `题面/` and `评分/` split by category; they are not part of the schedule and are not registered in `专题.json`.
+- `备选题/` holds backup tasks that are not in use; they are not part of the schedule and are not registered in `专题.json`.
 
 ```text
 topics/十项全能/
@@ -696,6 +696,7 @@ topics/十项全能/
 ├─ 评分/            grading materials
 │  ├─ README.md        grading roles, scoring and totals
 │  └─ <category>/<task>/   one folder per task, matching the statements one to one
+├─ 备选题/          backup tasks that are not in use
 ├─ 设计/            the star-atlas design system shared by the topic website, films, covers and this README's figures
 │  ├─ stellar-ui-skill/   design rules and web kit: colours, type, components, motion
 │  ├─ decor/              SVG decorations such as star charts and orbits

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="size" content="960x500">
+<meta name="size-en" content="960x514">
+<title>AI十项高难</title>
+<link rel="stylesheet" href="../../../../topics/十项全能/assets/readme/src/tokens.css">
+<link rel="stylesheet" href="../platform.css">
+<style>
+  .desc { margin-top: 10px; }
+  .tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px 10px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--ink); }
+  .tile { display: flex; flex-direction: column; background: var(--panel); border-top: 6px solid var(--violet); padding: 10px 12px 12px; min-height: 122px; }
+  .cat { display: flex; align-items: flex-start; column-gap: 7px; font-size: 14px; font-weight: 700; line-height: 19px; }
+  .cat svg { flex: none; width: 18px; height: 18px; margin-top: 1px; }
+  html[lang="en"] .cat { font-size: 13px; line-height: 17px; min-height: 34px; }
+  .n { margin-top: 8px; font-family: var(--font-text); font-size: 12.5px; line-height: 17px; color: var(--ink); }
+  .m { display: flex; align-items: center; column-gap: 6px; margin-top: auto; padding-top: 8px; }
+  .m i { display: block; height: 6px; background: var(--violet); }
+  .m span { font-size: 12px; font-weight: 700; line-height: 14px; }
+  .m small { font-size: 11px; color: var(--ink-2); margin-left: -3px; }
+  .foot { display: flex; justify-content: space-between; margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--ink); }
+  .foot .desc { margin: 0; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <header class="head">
+    <div class="pair"><span class="eyebrow slash">AI Decathlon Hard</span><h2 class="title"><span class="zh">AI十项高难</span><span class="en">AI Decathlon Hard</span></h2></div>
+    <i class="lead"></i>
+  </header>
+  <p class="desc"><span class="zh">10 个领域各一道高难度限时题，全部由程序评分。色条长度表示限时。</span><span class="en">One demanding timed task in each of 10 fields, all scored by programs. Bar length shows the time limit.</span></p>
+  <div class="tiles" id="tiles"></div>
+  <div class="foot">
+    <span class="desc"><span class="zh">每题按固定标尺折算为百分制，十题平均为总分</span><span class="en">Every task is scored 0–100 on a fixed scale. The total is the mean of all ten</span></span>
+    <span class="desc"><span class="zh">题目与复测工具已公开</span><span class="en">Tasks and replication tools are public</span></span>
+  </div>
+</div>
+<script>
+const EN = document.documentElement.lang === 'en';
+const T = (zh, en) => EN ? en : zh;
+// Facts from topics/十项高难/专题.json (categories, task time limits), in the order the topic presents them.
+const icon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="#9859FF" stroke-width="1.6" aria-hidden="true"><path d="${d}"/></svg>`;
+const TASKS = [
+  [T('机器人运动控制', 'Robot Motion Control'), T('人形机器人运动会', 'Humanoid Robot Games'), 120, 'M9 3h6v5H9zM12 8v2M7 10h10v6H7zM7 11H4v5M17 11h3v5M9.5 16v5H7M14.5 16v5H17'],
+  [T('NP困难算法', 'NP-Hard Optimization'), T('三维不规则排样', '3D Irregular Packing'), 60, 'M3 3v18h18V3M3 13h7v8M10 16h6v5M16 10h5M16 10v6M6 13V8h6v8'],
+  [T('规划推理', 'Planning'), T('无搜索推箱子', 'Sokoban Without Search'), 90, 'M3 3h18v18H3zM12 9h6v6h-6zM12 9l6 6M18 9l-6 6M5.5 12h4M7.5 9.8L9.7 12l-2.2 2.2'],
+  [T('空间推理', 'Spatial Reasoning'), T('空间推理与三维运动重建', '3D Motion Reconstruction'), 90, 'M12 2.5l8.5 4.8v9.4L12 21.5l-8.5-4.8V7.3zM3.5 7.3L12 12l8.5-4.7M12 12v9.5'],
+  [T('机械系统综合设计', 'Mechanical Design'), T('十二速动力换挡变速器', '12-Speed Powershift Transmission'), 120, 'M10.4 2.5h3.2l.6 2.7 2 .9 2.4-1.5 2.3 2.3-1.5 2.4.8 2 2.8.6v3.2l-2.8.6-.8 2 1.5 2.4-2.3 1.4-2.4-.9-2 .9-.6 0h-3.2l-.6 0-2-.9-2.4.9-2.3-1.4 1.5-2.4-.8-2-2.8-.6v-3.2l2.8-.6.8-2-1.5-2.4 2.3-2.3 2.4 1.5 2-.9zM12 9a3.6 3.6 0 1 0 0 7.2A3.6 3.6 0 0 0 12 9z'],
+  [T('电子系统综合设计', 'Electronics Design'), T('机器人膝关节三相驱动板', 'Knee-Joint Three-Phase Motor Drive'), 180, 'M6.5 6.5h11v11h-11zM9 3v3.5M12 3v3.5M15 3v3.5M9 17.5V21M12 17.5V21M15 17.5V21M3 9h3.5M3 12h3.5M3 15h3.5M17.5 9H21M17.5 12H21M17.5 15H21'],
+  [T('底层系统性能优化', 'Systems Performance'), T('整机模拟与数据压缩', 'Machine Emulation and Data Compression'), 90, 'M4 18a9 9 0 1 1 16 0M12 14.5l4.2-5.2M12 14.5m-1.6 0a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M4.5 12h2M17.5 12h2M12 5v2'],
+  [T('博弈智能', 'Game AI'), T('围棋对弈引擎', 'Go Engine'), 180, 'M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18M9 6.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2zM15 12.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2z'],
+  [T('算法对抗', 'Bot Battles'), T('涂色大战，双艇竞速', 'Paint War and Two-Boat Racing'), 120, 'M4 4l11 11M4 4v3.5M4 4h3.5M13 17l4-4M15.5 15.5L20 20M20 4L9 15M20 4v3.5M20 4h-3.5M11 17l-4-4M8.5 15.5L4 20'],
+  [T('形式化数学', 'Formal Mathematics'), T('26 道 Lean 4 形式化证明', '26 Lean 4 Proofs'), 90, 'M18 6.5V4H6l6.5 8L6 20h12v-2.5'],
+];
+const unit = T('分钟', 'min');
+document.getElementById('tiles').innerHTML = TASKS.map(([cat, name, m, d]) => `
+  <div class="tile"><div class="cat">${icon(d)}${cat}</div><div class="n">${name}</div>
+    <div class="m"><i style="width:${m * 0.46}px"></i><span class="num">${m}</span><small>${unit}</small></div></div>`).join('');
+</script>
+</body>
+</html>

@@ -59,6 +59,9 @@ npm run sync           # 只同步素材（dev 和构建前会自动跑）
 ```text
 website/topics/decathlon/
   package.json  vite.config.js  README.md   骨架方
+  docs/                      本专题网页的设计文档
+  export.py  meta/           导出插件和站点文案
+  publish/                   确认快照、暂停公示和旧网址清单
   scripts/routes.mjs  scripts/sync-assets.mjs 骨架方
   pages/<类型>.html          模板：骨架方建，<main> 里面归各页负责人
   data/                      数据方（导出脚本的产物）

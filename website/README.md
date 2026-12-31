@@ -59,5 +59,5 @@ website/
 
 1. 照上面的契约在 `website/topics/<id>/` 建站点项目，写导出插件 `export.py` 和 `meta/card.json`。
 2. 把 `topics/<名>/专题.json` 的 `website_status` 改为 `draft`，本地预览没问题后改为 `online`。
-3. 开发预览：在 `.claude/launch.json` 加一项 `<id>-dev`（`npm --prefix website/topics/<id> run dev`）。
+3. 开发预览：运行 `npm --prefix website/topics/<id> run dev`，本机的 `.claude/launch.json` 可加一项 `<id>-dev`。
 4. 总站不用改：卡片由导出插件给出。插件要用一种总站还不会画的展示块时，按 `hub/README.md` 给总站加一种画法。

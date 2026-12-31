@@ -55,7 +55,7 @@
   - 来源在 `CORS_ORIGINS` 里时，回复带 `Access-Control-Allow-Origin: <该来源>`、`Access-Control-Allow-Credentials: true`、`Access-Control-Expose-Headers: Retry-After`；预检（`OPTIONS`）再加 `Access-Control-Allow-Methods: GET, POST, DELETE`、`Access-Control-Allow-Headers: Content-Type`、`Access-Control-Max-Age: 600`，回 204。
   - 所有回复都带 `Vary: Origin`。
   - 别的来源一律回 `Access-Control-Allow-Origin: <CORS_ORIGINS 的第一个>`，浏览器比对不上就拦下。这样写是因为函数计算会给回复里缺的跨源头补默认值，其中 Allow-Origin 是把请求的 Origin 原样填回；函数自己回了，它就不补。
-- **Cookie**：第一次投票时发，之后每次投票或撤回都续期：`octa_voter=<观测者 ID>.<签名>; Max-Age=63072000; Path=/api/votes/; HttpOnly; Secure; SameSite=Lax`。不带 `Domain`，只属于 `api.wendystars.com`。网站和接口同站，`SameSite=Lax` 的 Cookie 在带凭证的 `fetch` 里照常收发；网站页面自己读不到它（`HttpOnly`）。签名对不上的 Cookie 当作没有。
+- **Cookie**：第一次投票或点亮时发，之后每次投票、撤回、点亮或取消都续期：`octa_voter=<观测者 ID>.<签名>; Max-Age=63072000; Path=/api/votes/; HttpOnly; Secure; SameSite=Lax`。不带 `Domain`，只属于 `api.wendystars.com`。网站和接口同站，`SameSite=Lax` 的 Cookie 在带凭证的 `fetch` 里照常收发；网站页面自己读不到它（`HttpOnly`）。签名对不上的 Cookie 当作没有。
 - **正文**必须是 `Content-Type: application/json`，不超过 4 KB；`task`、`model` 是小写字母数字加连字符的 id。这种请求要先过预检，不在 `CORS_ORIGINS` 里的站点发不出来；别的站点又不是同站，带不上 Cookie。
 - **错误**一律是 `{error, message: {zh, en}}`：
 
@@ -75,10 +75,10 @@
 
 - **撤回没投过的作品**不算错，返回 200 和这一卷当前的票（前端乐观更新时以返回为准）。
 - **名单外的旧票**留在库里、不计入任何显示，`me` 里也不出现，**也不占这一卷的三个孔位**。这位观测者在这一卷再投新票时，旧票才从他的票上清掉（对应作品的计数减一）。作品重新上架时，没被清掉的旧票照常计入。
-- **新观测者 ID 只在投票时发**，撤回和 `me` 不发；领 ID 那一次先过「同一 IP 一段时间里的新 ID 上限」，再过限频。
-- **限频**按固定的一分钟窗计数，投票和撤回都算，被拒的请求也算（不合格的正文和名单外的作品不算）。
+- **新观测者 ID 只在投票或点亮时发**，撤回、取消点亮和 `me` 不发；领 ID 那一次先过「同一 IP 一段时间里的新 ID 上限」，再过限频。
+- **限频**按固定的一分钟窗计数，投票、撤回、点亮和取消都算，被拒的请求也算（不合格的正文和名单外的作品不算）。
 - **观测者数**：某位观测者在一卷从没票变成有票时本卷加一、全撤回时减一；他在专题里所有卷都没票时专题的观测者数减一。并发下可能差一，每天对账修正。
-- **无感校验**（第八节那个关着的开关）：`POW_DIFFICULTY` 大于 0 时，投票（撤回不用）要在正文里带 `pow: {challenge, nonce}`，满足 `sha256("<challenge>:<nonce>")` 的前导零位数不少于难度；题目 5 分钟内有效，一题只能用一次。前端拿题有两处：`me` 的 `pow`，或被拒时 403 正文里的 `pow`。难度 16 在普通电脑上要几十毫秒。
+- **无感校验**（第八节那个关着的开关）：`POW_DIFFICULTY` 大于 0 时，投票和点亮（撤回和取消不用）要在正文里带 `pow: {challenge, nonce}`，满足 `sha256("<challenge>:<nonce>")` 的前导零位数不少于难度；题目 5 分钟内有效，一题只能用一次。前端拿题有两处：`me` 的 `pow`，或被拒时 403 正文里的 `pow`。难度 16 在普通电脑上要几十毫秒。
 
 ## 存储接口
 
@@ -129,12 +129,12 @@
 | `VOTABLE_URL` | `https://octathlon.wendystars.com/aesthetics/data/votable.json` | 能投的名单 |
 | `VOTABLE_OVERRIDE` | 空 | 测试用：直接给一份名单 JSON，不读网址；由 `deploy.mjs --votable-override` 注入 |
 | `VOTABLE_CACHE_SECONDS` | `180` | 名单缓存几秒。网址回 4xx 或格式不对立即关闭；网络错或 5xx 时沿用上一份最多 30 分钟 |
-| `RATE_IP_PER_MINUTE` | `60` | 同一 IP 每分钟投票加撤回的次数，≤0 不限 |
+| `RATE_IP_PER_MINUTE` | `60` | 同一 IP 每分钟投票、撤回、点亮和取消的总次数，≤0 不限 |
 | `RATE_VOTER_PER_MINUTE` | `20` | 同一观测者 ID 每分钟的次数 |
 | `NEW_IDS_PER_IP` | `20` | 同一 IP 在一个时间窗里能领的新观测者 ID 数 |
 | `NEW_ID_WINDOW_SECONDS` | `3600` | 上面那个时间窗，最长 86400 |
 | `POW_DIFFICULTY` | `0` | 无感校验的难度（前导零位数），0 为关 |
-| `VOTES_CLOSED` | `0` | `1` 时投票和撤回回 503 `closed`，计票和 `me` 照常 |
+| `VOTES_CLOSED` | `0` | `1` 时投票、撤回、点亮和取消都回 503 `closed`，计票和 `me` 照常 |
 | `CLIENT_IP_HEADER` | 空 | 取观测者 IP 的请求头。空 = `x-forwarded-for` 的最右一项（函数计算自己追加的对端地址，伪造不了）。接口域名前面没有 CDN，保持空 |
 | `CORS_ORIGINS` | `https://octathlon.wendystars.com` | 允许带凭证跨源调用的来源，逗号分隔。网站也从 `www.octathlon.wendystars.com` 访问的话加上它 |
 | `OTS_ENDPOINT` | `https://octathlon-votes.cn-hangzhou.ots.aliyuncs.com` | 表格存储公网地址 |

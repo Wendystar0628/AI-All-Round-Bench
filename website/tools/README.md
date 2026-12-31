@@ -1,6 +1,6 @@
 # 网站导出、预览与发布
 
-以下命令在仓库根目录运行。拼音索引依赖 `pypinyin`，可用 `python -m pip install pypinyin==0.53.0` 安装。站点项目的七条构建约定见 [网站说明](../README.md)。
+以下命令在测试机的仓库根目录运行，导出和发布要用 `orchestrator/` 的模块，它不在公开仓库。只看网站时，在各站点目录运行 `npm run dev` 即可。拼音索引依赖 `pypinyin`，可用 `python -m pip install pypinyin==0.53.0` 安装。站点项目的七条构建约定见 [网站说明](../README.md)。
 
 ## 日常命令
 
@@ -37,7 +37,7 @@
 - `topics/<名>/参测.json` 以同一个 `key` 登记该专题的作答工具 `agent`、推理强度 `effort`、测评日期 `tested` 和待审核标记 `audit`。日期留空时取该型号在本专题最近一次作答的开始日期。用户明确确认后，以 `--confirm` 更新该型号的快照并解除审核标记。解除标记失败会恢复上一份快照。正式导出同时核对网址 ID 和厂商/型号，防止换型号沿用旧成绩。
 - 本机私有身份在 `orchestrator/private_models.json` 里按 `topics.<id>` 登记参测信息。私有型号只进入忽略跟踪的 `data-local/`。确认公开成绩需要该型号已在公开身份表和本专题参测表登记。
 - 单题的实时成绩可以先展示。十项全能须有全套 13 题最终成绩才有总分和名次，按规则判为 0 分也计入。正式数据从已确认快照筛选当前公开且通过审核的条目。
-- 本地和正式构建的开销都取当前专题台账，按网站白名单导出金额、Token、用时、吞吐率、套餐与计价来源。内部推算依据、题目级明细、运行路径和会话号留在平台。套餐、汇率及计价来源在 `orchestrator/billing.json`，本专题的核算调整在 `orchestrator/topics/<id>/billing.json`。详见 [测试开销](../../orchestrator/docs/测试开销.md)。
+- 本地和正式构建的开销都取当前专题台账，按网站白名单导出金额、Token、用时、吞吐率、套餐与计价来源。内部推算依据、题目级明细、运行路径和会话号留在平台。套餐、汇率及计价来源在 `orchestrator/billing.json`，本专题的核算调整在 `orchestrator/topics/<id>/billing.json`。详见 `orchestrator/docs/测试开销.md`。
 
 ## 专题插件
 

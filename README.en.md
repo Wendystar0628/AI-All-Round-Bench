@@ -105,11 +105,35 @@ The website shows images of every work. Works can be downloaded in eight directi
 
 ## AI Decathlon Hard
 
-The [ten tasks and grading guides](topics/十项高难/README.md) cover timed challenges of 60–180 minutes each. The [replication guide and prompts](topics/十项高难/复测/README.md) use the original conditions by default. Hardware calibration is optional. **Scores from different machines should not be compared directly, even after calibration.** Some large dependencies and third-party practice bots and opponents must be [obtained separately](topics/十项高难/复测/外部文件准备.md).
+<p align="center"><img src="assets/自述配图/decathlonhard-en.png" width="100%" alt="AI Decathlon Hard: one timed task in each of 10 fields, namely Robot Motion Control, NP-Hard Optimization, Planning, Spatial Reasoning, Mechanical Design, Electronics Design, Systems Performance, Game AI, Bot Battles and Formal Mathematics, 60–180 minutes each and all scored by programs"></p>
+
+Each of 10 fields has one demanding timed task that calls for a combination of skills. Programs score every task from 0 to 100 on a fixed scale, and the total is the mean of all ten.
+
+| Task (statements in Chinese) | Field | Time | Description |
+|---|---|:---:|---|
+| [Humanoid Robot Games](topics/十项高难/statements/机器人运动控制/人形机器人运动会.md) | Robot Motion Control | 120&nbsp;min | Program a simulated humanoid to finish a 100 m obstacle race, a 160 m bicycle obstacle course and a bouldering climb |
+| [3D Irregular Packing](topics/十项高难/statements/NP困难算法/三维不规则排样.md) | NP-Hard Optimization | 60&nbsp;min | Pack 960 irregular parts into a container with a 160 × 160 mm base, without overlaps and as low as possible |
+| [Sokoban Without Search](topics/十项高难/statements/规划推理/无搜索推箱子.md) | Planning | 90&nbsp;min | Work out the moves for nine maps without programming a solver |
+| [Spatial Reasoning and 3D Motion Reconstruction](topics/十项高难/grading/空间推理/paper/task.md) | Spatial Reasoning | 90&nbsp;min | Rebuild a 3D assembly driven by external inputs from 60 images |
+| [12-Speed Powershift Transmission](topics/十项高难/statements/机械系统综合设计/十二速动力换挡变速器.md) | Mechanical Design | 120&nbsp;min | Design the gearing, clutches and oil supply, and submit an assembly file with STEP solids |
+| [High-Power-Density Three-Phase Drive for a Robot Knee](topics/十项高难/statements/电子系统综合设计/机器人膝关节高功率密度三相驱动板设计.md) | Electronics Design | 180&nbsp;min | Design a three-phase power drive and submit a KiCad schematic, a six-layer PCB and a bill of materials |
+| [Low-Level System Optimization](topics/十项高难/statements/底层系统性能优化/底层系统性能优化.md) | Systems Performance | 90&nbsp;min | Speed up two projects, 50 points each: cross-architecture machine emulation, and compressed storage for high-dimensional data |
+| [Go Engine](topics/十项高难/statements/博弈智能/围棋对弈引擎.md) | Game AI | 180&nbsp;min | Write the strongest possible 19×19 Go engine from scratch, scored by its results in official matches |
+| [Bot Battles](topics/十项高难/statements/算法对抗/task.md) | Bot Battles | 120&nbsp;min | Write a Java team for Paint War and a C++ program for Two-Boat Racing, 50 points each |
+| [Formal Mathematics](topics/十项高难/statements/形式化数学/形式化数学.md) | Formal Mathematics | 90&nbsp;min | Complete 26 formal proofs in Lean 4 |
+
+The tasks, grading programs and replication tools are all public. Replication uses the original conditions by default, and hardware calibration is optional. **Scores from different machines should not be compared directly, even after calibration.** Some large files and the third-party practice bots and opponents must be obtained separately.
+
+| Content | Link |
+|---|---|
+| Statement, deliverables and grading guide for each task | [Topic README (Chinese)](topics/十项高难/README.md) |
+| Replication steps, with prompts for the AI that runs the test | [Replication guide (Chinese)](topics/十项高难/复测/README.md) |
+| Dependencies for each task | [Environment setup (Chinese)](topics/十项高难/复测/环境搭建.md) |
+| Files to obtain or rebuild yourself | [External files (Chinese)](topics/十项高难/复测/外部文件准备.md) |
 
 ## AI Model Archaeology (In Preparation)
 
-<p align="center"><img src="assets/自述配图/archaeology-en.png" width="100%" alt="AI Model Archaeology, in preparation: 7 periods by release date, all of 2024, the two halves of 2025 and the four quarters of 2026; rosters set for period 1 (6 models) and period 4 (10 models), the rest to come"></p>
+<p align="center"><img src="assets/自述配图/archaeology-en.png" width="100%" alt="AI Model Archaeology, in preparation: 7 periods by release date, all of 2024, the two halves of 2025 and the four quarters of 2026; rosters set for periods 1 and 4 (6 models each), the rest to come"></p>
 
 AI Model Archaeology tests flagship models from each period again to show how AI coding agents have changed over time. The series is divided by release date, and each period has its own tasks. Rosters and progress are in the [series README (Chinese)](topics/模型考古/README.md).
 
@@ -123,7 +147,7 @@ Models work independently by default and may use subagents only when the brief e
 
 ### Timing and Submission
 
-<p align="center"><img src="assets/自述配图/run-en.png" width="100%" alt="Timed runs. AI Decathlon sends up to five continuation prompts per open design task. Standard-judged tasks receive prompts until the deadline. AI Aesthetics sends up to five before a minimum duration. After an interruption the clock resumes with the time left."></p>
+<p align="center"><img src="assets/自述配图/run-en.png" width="100%" alt="Timed runs. Standard-judged AI Decathlon tasks and all AI Decathlon Hard tasks receive continuation prompts until the deadline. Open design tasks receive up to five. AI Aesthetics sends up to five before a minimum duration. After an interruption the clock resumes with the time left."></p>
 
 Each timed task has its own clock, which starts when the platform sends the opening prompt. When the agent finishes a turn, the platform may send a **continuation prompt** in the same session. The deadline does not change.
 
@@ -133,6 +157,7 @@ Each timed task has its own clock, which starts when the platform sends the open
 | AI Decathlon, open design | Up to 5 per task | When the turn after the fifth prompt ends normally, or at the deadline |
 | AI Aesthetics, timed | Up to 5 before the minimum time | At the next normal end of turn after the minimum time or the fifth prompt, or at the maximum time |
 | AI Aesthetics, MV Design | None | At the first normal end of turn |
+| AI Decathlon Hard | After every normal end of turn, plus one halfway reminder of the time left | At the deadline |
 
 If an API error, exhausted quota or machine fault interrupts a run, finished files are kept, time spent on recovery is not counted, and the run resumes with the time left. The full rules are in the [replication guide (Chinese)](测试说明.md#六故障处理).
 
@@ -151,20 +176,25 @@ If an API error, exhausted quota or machine fault interrupts a run, finished fil
 
 - **AI Decathlon**: GPT 6.1 Sol verifies the standard-judged tasks against the grading guides. Open design tasks are scored item by item, averaging the item scores for GPT 6.1 Sol and Claude Opus 5.5. The method and its error are described in the [grading notes (Chinese)](topics/十项全能/评分/README.md).
 - **AI Aesthetics**: one AI judge reviews each direction. The team captures video and screenshots, selects stills and publishes the works for audience voting once confirmed.
+- **AI Decathlon Hard**: scored entirely by programs, with each task worth 10%. A missing submission scores 0, and a model is ranked once all ten tasks are done.
 
 ## Replication
 
-The [replication guide (Chinese)](测试说明.md) covers the full setup: environment, task handout, timing, failure handling and grading. Ray tracing runs on an RTX 4080 and circuit simulation on an i7-14700KF. Different hardware changes speedups and scores, so the baseline and the submission must be measured again on the same machine.
+The [replication guide (Chinese)](测试说明.md) covers the full setup: environment, task handout, timing, failure handling and grading.
+
+- **AI Decathlon**: ray tracing runs on an RTX 4080 and circuit simulation on an i7-14700KF. Different hardware changes speedups and scores, so the baseline and the submission must be measured again on the same machine.
+- **AI Decathlon Hard**: install the dependencies for the chosen tasks from the [environment setup (Chinese)](topics/十项高难/复测/环境搭建.md), then follow the [replication guide (Chinese)](topics/十项高难/复测/README.md) to prepare, time and grade the runs.
 
 ## Repository Layout
 
 | Content | Location |
 |---|---|
 | Topic manifest: tasks, times, answering resources, evaluation and weights | `topics/<topic>/专题.json` |
-| Original statements and public materials given to tested models | `topics/<topic>/题面/`, e.g. [AI Decathlon](topics/十项全能/题面/), [AI Aesthetics](topics/十项审美/题面/) |
-| Grading guides, blank score sheets, reference answers, hidden data and evaluation scripts | [topics/十项全能/评分/](topics/十项全能/评分/) |
+| Original statements and public materials given to tested models | [AI Decathlon](topics/十项全能/题面/), [AI Aesthetics](topics/十项审美/题面/), [AI Decathlon Hard](topics/十项高难/statements/) |
+| Grading guides, reference answers, test data and evaluation programs | [AI Decathlon](topics/十项全能/评分/), [AI Decathlon Hard](topics/十项高难/grading/) |
+| Replication tools and authoring material for AI Decathlon Hard | [复测/](topics/十项高难/复测/), [authoring/](topics/十项高难/authoring/) |
 | Tested models, their agents and reasoning effort | `topics/<topic>/参测.json` |
-| Submissions, costs, score sheets and evidence per model, with SHA256 for each file | [archives/](archives/)`<topic id>/<vendor>/<model>/` |
+| Submissions, costs, score sheets and evidence per model | [archives/](archives/)`<topic id>/<vendor>/<model>/`, with untimed runs in [archives/decathlon-if/unlimited/](archives/decathlon-if/unlimited/) |
 | Model information and vendor icons | [models.json](models.json), [assets/厂商图标/](assets/厂商图标/) |
 | Source of the hub and topic websites | [website/](website/) |
 | Figures on this page and their sources | [assets/自述配图/](assets/自述配图/) |
