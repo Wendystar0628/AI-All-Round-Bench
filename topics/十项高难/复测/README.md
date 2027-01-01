@@ -136,7 +136,7 @@ if ($LASTEXITCODE) { throw '校正副本未完成，检查依赖、环境和版�
 Get-Content -LiteralPath "$run\operator.md","$run\prompt.txt" -Encoding UTF8
 ~~~
 
-九道非围棋题可参考七种 CPU 核组的[原始计时](reference/README.md)。围棋、双艇、运动会和系统优化另有[专项实测](reference/special.json)。缺同题参考时保留原专项预算，缺可靠[作答等待时间线](作答时长.md)时保留整卷原时长。`--no-cap` 仅跳过 Windows 份额试验。围棋和双艇的 `--matches` 会制卷并启动真实预热或对照赛，只有需要这些操作时才按[专页](跨机自动校准.md)执行。
+九道非围棋题可参考七种 CPU 核组的[原始计时](reference/README.md)。围棋、双艇、运动会和系统优化另有[专项实测](reference/reference.json)。缺同题参考时保留原专项预算，缺可靠[作答等待时间线](作答时长.md)时保留整卷原时长。`--no-cap` 仅跳过 Windows 份额试验。围棋和双艇的 `--matches` 会制卷并启动真实预热或对照赛，只有需要这些操作时才按[专页](跨机自动校准.md)执行。
 
 ## 3. 验收本地作答条件
 

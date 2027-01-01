@@ -21,7 +21,7 @@ SCHEMA = "decathlonhard-calibration-1"
 CUSTOM = {"arena": "auto_arena", "go-engine": "auto_go", "sports": "auto_sports",
           "software": "auto_software"}
 MATCHES = {"go-engine": "diagnostic.json", "arena": "verification.json"}
-DEFAULT_REFERENCE = HERE / "reference/special.json"
+DEFAULT_REFERENCE = HERE / "reference/reference.json"
 RECOVERABLE = (OSError, ValueError, TypeError, KeyError, ImportError, RuntimeError, ArithmeticError,
                subprocess.SubprocessError)
 
