@@ -50,6 +50,8 @@ NOTES = {
     'html': ('单个网页文件，下载后用 Chrome 打开即可观看。', 'A single HTML file: download it and open it in Chrome.'),
     'web-zip': ('压缩包：解压后按包里的打开说明，用本地网页服务器打开。',
                 'ZIP archive: unzip it and open it through a local web server, as the included guide explains.'),
+    'no-entry': ('压缩包：模型交出的全部文件。作品缺少入口页面，不能作为网页打开。',
+                 'ZIP archive with everything the model handed in. The work has no entry page, so it cannot be opened as a web page.'),
     'zip': ('压缩包：作品的全部文件，PNG 等无损图转成 WebP。', "ZIP archive with all of the work's files; PNG and other lossless images are converted to WebP."),
 }
 GUIDE_NAME = '打开说明-How-to-open.txt'
@@ -308,7 +310,7 @@ def package(ident, task, answer: Path, force):
         file = f'{stem}.zip'
         write_zip(PACKAGES / file, stem, members)
         kind = 'zip'
-        note = NOTES['web-zip' if check else 'zip']
+        note = NOTES['web-zip' if check else 'no-entry' if 'index.html' in task.deliverable else 'zip']
     shutil.rmtree(copy)
     state = {'fingerprint': fp, 'model': ident.key, 'task': task.key, 'file': file,
              'bytes': (PACKAGES / file).stat().st_size, 'kind': kind, 'note': {'zh': note[0], 'en': note[1]},

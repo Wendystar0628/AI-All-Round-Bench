@@ -62,23 +62,31 @@ SETTINGS = {'full': FULL, 'thumb': THUMB, 'quality': QUALITY, 'rate': RATE, 'bin
 
 # 按题 key 定可选的时间窗（作品视频时间轴上的秒，[起, 止]）：pick 是候选帧能取的范围，cover 是封面取分最高一帧的范围。
 # 每个窗两头各让出 WINDOW_EDGE 秒，各家切镜早晚差几帧也不会取到相邻那一镜。窗写进这件作品缓存的挑图参数，改了自动重挑。
-# MV（半曲版，题面分镜 A–E）：作品从第 0 秒对齐音轨。不用开场光阑（A1–A2，没有插画），不用纯文字或大字的「nanana」那几镜
-# （D7、D9、E5、E7、E9、E11），也不用片尾的纯白字卡和关门冻帧（E12、E13）；封面落在两段副歌（D、E）里。
+# 两版的音轨起拍不同，分别按分镜选择。略过片头光阑、纯字卡和片尾定格，封面取副歌。
 WINDOW_EDGE = 0.25
-_MV_VERSE = [(2.43, 45.63)]                                         # A3–A9 前奏密室、B 主歌、C 预副歌
-_MV_CHORUS = [(45.63, 54.83), (57.33, 59.81), (62.43, 64.83),      # D1–D6、D8、D10–D11 第一副歌
-              (64.83, 74.03), (76.62, 78.90), (81.45, 83.65),      # E1–E4、E6、E8 终段连撞副歌
-              (86.27, 88.49)]                                      # E10 白门前回头
+_HALF_CHORUS = [(45.63, 54.83), (57.33, 59.81), (62.43, 64.83),
+                (64.83, 74.03), (76.62, 78.90), (81.45, 83.65), (86.27, 88.49)]
+_HALF_MV = {'pick': [(2.43, 45.63)] + _HALF_CHORUS, 'cover': _HALF_CHORUS}
+_MV_VERSE = [(2.66, 45.86), (65.06, 73.46), (77.66, 84.26), (84.88, 103.46),
+             (122.66, 131.06), (132.26, 150.86)]
+_MV_CHORUS = [(45.86, 55.06), (57.56, 60.04), (62.66, 65.06),       # D 第一副歌
+              (103.46, 113.96), (115.16, 117.56), (119.36, 122.66), # I 第二副歌
+              (155.06, 173.66), (174.26, 183.46), (186.05, 188.33),
+              (190.88, 193.08), (195.70, 197.92)]                    # L 终段
 TASK_WINDOWS = {
     'hibana-reloaded-mv': {'pick': _MV_VERSE + _MV_CHORUS, 'cover': _MV_CHORUS},
 }
 
 
-def settings_for(task_key: str | None = None) -> dict:
+def settings_for(task_key: str | None = None, folder: Path | None = None) -> dict:
     """一件作品的挑图参数：公共的 SETTINGS，题有自己的时间窗时再加上窗（只有这一题的缓存跟着变）。"""
     windows = TASK_WINDOWS.get(task_key)
     if not windows:
         return SETTINGS
+    if task_key == 'hibana-reloaded-mv' and folder and (folder / 'film.json').is_file():
+        receipt = json.loads((folder / 'film.json').read_text(encoding='utf-8-sig'))
+        if abs((receipt.get('seconds') or 0) - 95.06) < 1:
+            windows = _HALF_MV
     return SETTINGS | {'windows': {k: [list(w) for w in v] for k, v in windows.items()}, 'window_edge': WINDOW_EDGE}
 
 
@@ -202,8 +210,9 @@ def work(model_key: str, model_id: str, task_key: str, force=False) -> dict | No
     if src is None:
         return last(dest)
     files = [f for group in src.values() for f in group]
-    return build(dest, signature(folder, files), lambda: pick(src, folder, TASK_WINDOWS.get(task_key)),
-                 lambda n: f'{n:02d}', force, settings_for(task_key))
+    settings = settings_for(task_key, folder)
+    return build(dest, signature(folder, files), lambda: pick(src, folder, settings.get('windows')),
+                 lambda n: f'{n:02d}', force, settings)
 
 
 def portrait(kind: str, ident: str, source: Path, force=False) -> dict | None:

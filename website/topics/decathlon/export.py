@@ -48,7 +48,7 @@ def load_tasks(ctx):
                 'brief': t.get('brief', ''), 'brief_en': t.get('brief_en', ''),
                 'deliverable': t.get('deliverable', src.deliverable), 'deliverable_en': t.get('deliverable_en', ''),
                 'statement': src.statement.relative_to(layout.BENCH).as_posix(),
-                '_source': n, '_terms': t.get('terms', []),
+                '_source': n, '_terms': t.get('terms', []), '_score_notes': t.get('score_notes', {}),
             })
         name = category.get('name', category['key'])
         en = cat.get('en', name)
@@ -147,6 +147,8 @@ def display_order(graders, labels):
 
 
 def pending_state(ctx, model, name, row):
+    if row['state'] == 'no_score':
+        return 'unscored'
     if row['state'] in ('pending', 'grading'):
         return 'testing'
     why = row['note']
@@ -197,6 +199,15 @@ def model_record(ctx, model, categories, labels):
                 detail['state'] = pending_state(ctx, key, task.name, row)
             anomalies = [{'text': g['result']['anomaly']} for _, g in graders
                          if g.get('result') and g['result'].get('anomaly')]
+            note = meta.get('_score_notes', {}).get(key)
+            if row.get('source') in ('manual', 'no_score'):
+                detail['source'] = row['source']
+                if row['source'] == 'manual':
+                    note = note or row['reason']
+                else:
+                    note = f'无分数。{row["reason"]}'
+            if note:
+                anomalies.append({'text': note})
             if anomalies:
                 detail['anomaly'] = anomalies
             if detail:

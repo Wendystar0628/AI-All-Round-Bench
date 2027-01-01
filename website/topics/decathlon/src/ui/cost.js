@@ -165,6 +165,7 @@ export function costNotes(data, id) {
     ? 'common.cost.noteCreditsOffpeak' : 'common.cost.noteCredits'));
   else if (cost.method === 'quota') out.push(t('common.cost.noteQuota'));
   else if (cost.method === 'quota_usage') out.push(t('common.cost.noteQuotaUsage'));
+  else if (cost.method === 'quota_split') out.push(t('common.cost.noteQuotaSplit', { pct: cost.weekly_pct }));
   return out;
 }
 

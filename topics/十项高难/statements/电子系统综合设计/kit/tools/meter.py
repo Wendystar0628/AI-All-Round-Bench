@@ -10,6 +10,17 @@ from time import perf_counter
 def rmse(x):
     return float(np.sqrt(np.mean(np.square(x))))
 
+MOTOR_L=110.e-6
+
+def magnetic_power(current,dt):
+    """Reconstruct L i·di/dt independently of the measured terminal voltages."""
+    # The transient starts at a DC operating point, then takes one backward
+    # Euler step. Gear 2 differentiates the quadratic through the last three
+    # native points. Preserve its history across PWM and measurement boundaries.
+    slope=np.diff(current,axis=1)/dt
+    slope[:,1:]+=dt[1:]/(dt[1:]+dt[:-1])*np.diff(slope,axis=1)
+    return np.r_[0.,MOTOR_L*np.sum(current[:,1:]*slope,axis=0)]
+
 def channel_heat(vgs,vds,channel):
     # Only the fully-on resistance in the controlled channel gets the
     # Rds temperature law. Vds*Id also includes the partial turn-on interval,
@@ -71,9 +82,10 @@ def evaluate(deck,s,c,keep_trace=False):
     boundaries=np.searchsorted(rel,np.arange(N+1)*T-1.e-13)
     if max(boundaries)>=len(t) or np.max(np.abs(rel[boundaries]-np.arange(N+1)*T))>1e-10:
         raise Unsettled('PWM 窗口边界未到达')
-    if np.min(np.diff(t))<0.:raise Unsettled('求解时标倒序')
+    dt=np.diff(t)
+    if not np.all(dt>0.):raise Unsettled('求解时标未严格递增')
     # Use all solver points. The initial, disabled portion has zero PWM commands.
-    dt2=np.diff(t)*.5
+    dt2=dt*.5
     def means(v):
         cum=np.r_[0.,np.cumsum(dt2*(v[1:]+v[:-1]))]
         return np.diff(cum[boundaries])/T
@@ -93,8 +105,12 @@ def evaluate(deck,s,c,keep_trace=False):
     load_motor=sum(current[j]*volt(deck.pin[deck.d.terminal[p],'1']) for j,p in enumerate(('U','V','W')))
     motor=means(load_motor)
     winding=means(.045*(current**2).sum(axis=0))
-    stored_motor=np.diff(55.e-6*(current[:,boundaries]**2).sum(axis=0))/T
-    motor_residual=motor-(means(speed*torque)+winding+stored_motor)
+    # Audit all four powers with the same quadrature. The difference from
+    # endpoint energy is diagnostic only and never enters PCB loss or heat.
+    magnetic=means(magnetic_power(current,dt))
+    motor_residual=motor-(means(speed*torque)+winding+magnetic)
+    if not np.isfinite(motor_residual).all():raise Unsettled('电机功率余差非有限')
+    stored_motor=np.diff(.5*MOTOR_L*(current[:,boundaries]**2).sum(axis=0))/T
     raw_main=volt('mbus')*amps('vsense')
     main=means(raw_main)
     # Charge actual external power at each board pin. Return wires are not extra cooling or ideal grounds.
@@ -370,6 +386,7 @@ def evaluate(deck,s,c,keep_trace=False):
                  rail_W=avg_main,aux_W=avg_aux,motor_W=avg_motor,winding_W=float(np.mean(winding[tail])),
                  storage_W=float(np.mean(storage[tail])),loss_W=max(0.,powerface),heat_W=measured,copper_W=sum(wireheat),
                  balance_W=float(np.mean(residual[tail])),motor_balance_W=float(np.mean(motor_residual[tail])),
+                 motor_quadrature_W=float(np.mean((magnetic-stored_motor)[tail])),
                  quadrature_W=float(np.mean(cap_quadrature[tail])),uncorrected_W=float(np.mean((boardloss+cap_quadrature)[tail])),
                  sum_abc_A=float(delta_abc),overlimits=excess,
                  data_ok=bool(not excess and np.mean(valid[tail])>.95),**source)

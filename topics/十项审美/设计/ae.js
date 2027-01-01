@@ -76,7 +76,7 @@
 
   AE.JUDGES = {
     gpt: { name: 'GPT 6.3 Astra', lamp: '#4C5866', edge: '#36404B', role: '白模渲染 · 大型场景建模 · 硬表面建模' },
-    claude: { name: 'Claude Opus 5.5', lamp: '#2E4B48', edge: '#203634', role: 'MV设计 · SVG动画 · 创意网页设计 · 卡通渲染' },
+    claude: { name: 'Claude Opus 5.6', lamp: '#2E4B48', edge: '#203634', role: 'MV设计 · SVG动画 · 创意网页设计 · 卡通渲染' },
     gemini: { name: 'Gemini 4 Neon', lamp: '#6E5432', edge: '#4F3B22', role: '体素建模 · 游戏UI设计 · 字体与Logo设计' }
   };
 
