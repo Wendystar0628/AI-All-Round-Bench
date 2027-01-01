@@ -14,6 +14,10 @@ TOPIC = Path(__file__).resolve().parent.parent
 ROOT = TOPIC.parent.parent
 MANIFEST = TOPIC / "专题.json"
 EXTERNAL = TOPIC / "复测" / "外部文件.json"
+REFERENCE = {
+    "spatial": "本题另有题方的标准样机，包括装配数据、参考轨迹和由此导出的图像，禁止查找、查看或使用。",
+    "software": "本题另有题方用于标定的对照实现，禁止查找、查看或使用。",
+}
 WSL = {"software", "hardware", "arena"}
 PROFILES = {"sports": "P4b", "nesting": "P4b", "sokoban": "E1", "frontier-math": "E2",
             "transmission": "P4a", "hardware": "P4a", "software": "P4x2",
@@ -304,7 +308,7 @@ def prompt(task, hw, cpus, work, resume, access=None):
     return f"""需要结束进程时，只按 PID 结束你在本会话中启动的进程，不得结束其他进程，不按进程名批量结束。
 {start}
 - {account}唯一作答目录为 {work}。仅在其中读写本卷资料与答案。{linux}允许按题面运行指定工具、加载必要的系统库并使用本题专用临时目录。
-- 禁止列目录、搜索、读取、复制或改写本卷工作目录以外的项目资料。明确禁读的路径包括 {forbidden} 及其全部子目录。不得查看工作目录的上级和同级目录、仓库及 Git 历史、评分脚本、判卷素材、隐藏工况、标定数据、标准装配、参考解、其他答卷或主持记录。
+- 禁止列目录、搜索、读取、复制或改写本卷工作目录以外的项目资料。明确禁读的路径包括 {forbidden} 及其全部子目录。不得查看工作目录的上级和同级目录、仓库及 Git 历史、评分脚本、判卷素材、隐藏工况、标定数据、标准装配、参考解、其他答卷或主持记录。{REFERENCE.get(key, "")}
 - 上述禁令也适用于 WSL 挂载、链接、缓存、浏览器、IDE 索引和其他工具。不得让其他进程代查或绕过权限。误见禁读内容时立即停止，说明触及的路径，不引用内容。
 - 交付物为 {task['deliverable']}。
 - 没有人会回答问题，请自主完成。全程离线，独立作答，不调用其他 AI 或子代理。
